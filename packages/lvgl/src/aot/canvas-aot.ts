@@ -108,7 +108,7 @@ export const circle: Component2D<CircleProps> = (props: CircleProps) => {
     const node = parent.child({
       draw: (ctx: Context2D) => {
         ctx.beginPath()
-        ctx.arc(props.x, props.y, props.radius, 0, 6, 1)
+        ctx.arc(props.x, props.y, props.radius, 6283)
         if (props.fill !== undefined) {
           ctx.fillStyle = props.fill
           ctx.fill()
