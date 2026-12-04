@@ -58,16 +58,26 @@ static void button_task(void *arg) {
             ESP_LOGW(TAG, "LVGL lock timeout, dropping event");
             continue;
         }
+        // A widget that took the keys (a canvas) gets them raw: a game wants
+        // UP to flap, not to tab to the next widget.
+        uint32_t key = 0;
         switch (msg.btn) {
-            case BSP_BTN_UP:
-                rasen_focus_prev();
-                break;
-            case BSP_BTN_DOWN:
-                rasen_focus_next();
-                break;
-            case BSP_BTN_OK:
-                rasen_focus_activate();
-                break;
+            case BSP_BTN_UP: key = LV_KEY_UP; break;
+            case BSP_BTN_DOWN: key = LV_KEY_DOWN; break;
+            case BSP_BTN_OK: key = LV_KEY_ENTER; break;
+        }
+        if (!rasen_focus_key_sink(rasen_focus_focused(), key)) {
+            switch (msg.btn) {
+                case BSP_BTN_UP:
+                    rasen_focus_prev();
+                    break;
+                case BSP_BTN_DOWN:
+                    rasen_focus_next();
+                    break;
+                case BSP_BTN_OK:
+                    rasen_focus_activate();
+                    break;
+            }
         }
         bsp_lvgl_unlock();
         ESP_LOGI(TAG, "btn %d -> focus %d", (int)msg.btn, rasen_focus_current());

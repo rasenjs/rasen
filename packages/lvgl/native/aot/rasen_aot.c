@@ -1203,6 +1203,23 @@ void rasen_focus_activate(void) {
     lv_obj_send_event(focused, LV_EVENT_CLICKED, NULL);
 }
 
+/** The widget that wants raw keys instead of focus navigation, if any. */
+static lv_obj_t *s_key_sink;
+
+void rasen_focus_set_key_sink(lv_obj_t *obj) {
+    s_key_sink = obj;
+}
+
+bool rasen_focus_key_sink(lv_obj_t *obj, uint32_t key) {
+    if (!s_key_sink || s_key_sink != obj) return false;
+    lv_obj_send_event(s_key_sink, LV_EVENT_KEY, &key);
+    return true;
+}
+
+lv_obj_t *rasen_focus_focused(void) {
+    return lv_group_get_focused(focus_group());
+}
+
 /**
  * Step the focused widget's value by `delta`.
  *

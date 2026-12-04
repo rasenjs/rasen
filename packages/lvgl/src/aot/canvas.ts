@@ -513,3 +513,15 @@ export function canvasWidget(handle: number): number {
 export function flushCanvas(ctx: DeviceContext2D): any {
   rasen_canvas_flush(ctx.handle)
 }
+
+/**
+ * Ask the host for another frame.
+ *
+ * Wrapped rather than called directly: `declare function` is module-scoped in
+ * TypeScript but global in FireflyTS, so a second module cannot see the
+ * declaration and would have to repeat it — which FireflyTS rejects as a
+ * duplicate definition.
+ */
+export function scheduleFrame(cb: () => any): any {
+  rasen_canvas_schedule(cb)
+}

@@ -23,7 +23,7 @@
  * callback.
  */
 
-import { createCanvasHandle, createContext, canvasWidget, flushCanvas, createSceneNode } from './canvas'
+import { createCanvasHandle, createContext, canvasWidget, flushCanvas, createSceneNode, scheduleFrame } from './canvas'
 import type { CanvasNode, Context2D, DeviceContext2D } from './canvas'
 
 declare function rasen_canvas_reparent(widget: number, parent: number): any
@@ -168,5 +168,5 @@ function frameTick(): any {
   if (hook !== undefined) hook(ctx)
   root.draw(ctx as unknown as Context2D)
   flushCanvas(ctx)
-  rasen_canvas_schedule(frameTick)
+  scheduleFrame(frameTick)
 }

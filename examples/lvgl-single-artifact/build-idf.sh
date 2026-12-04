@@ -56,6 +56,14 @@ cp "$HERE/idf/ff_port.c" "$AOT/"
 cp "$HERE/idf/rasen_buttons.c" "$AOT/"
 cp "$HERE/idf/CMakeLists.txt" "$AOT/"
 
+# The canvas surface is a C++ component: LovyanGFX draws into the buffer LVGL
+# allocated for the `lv_canvas` object. It lives in the repo so the device tree
+# is reproducible from a clean checkout.
+CANVAS_DST="$PASSPORT/components/rasen_canvas"
+mkdir -p "$CANVAS_DST/src" "$CANVAS_DST/include"
+cp "$REPO/packages/lvgl/native/canvas/rasen_canvas.cpp" "$CANVAS_DST/src/"
+cp "$REPO/packages/lvgl/native/canvas/rasen_canvas.h" "$CANVAS_DST/include/"
+
 # FireflyTS runtime: the GC heap and the string helpers the generated code
 # calls. Both are target-independent; they live under runtime/gc and
 # runtime/esp8266 for historical reasons.

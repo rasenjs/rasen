@@ -451,6 +451,27 @@ void rasen_focus_prev(void);
 void rasen_focus_activate(void);
 
 /**
+ * Take raw key input away from the focus ring.
+ *
+ * A canvas is a single focus target that wants the arrow keys for itself: a
+ * game moves a bird with UP, it does not tab to the next widget. Registering a
+ * key sink makes the button bridge deliver `LV_KEY_*` codes to `obj` instead of
+ * walking the ring. Passing `NULL` gives the ring back.
+ */
+void rasen_focus_set_key_sink(lv_obj_t *obj);
+
+/**
+ * Deliver a key to the sink, if one is registered.
+ *
+ * Returns true when the key was consumed, so the caller knows not to fall back
+ * to focus navigation.
+ */
+bool rasen_focus_key_sink(lv_obj_t *obj, uint32_t key);
+
+/** The widget that currently holds focus, or NULL. */
+lv_obj_t *rasen_focus_focused(void);
+
+/**
  * Index of `obj` in the focus ring, or -1 if it is not in the ring.
  *
  * Diagnostics only: the board has no console, so the serial log is the only
