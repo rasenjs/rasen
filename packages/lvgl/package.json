@@ -45,8 +45,8 @@
   ],
   "bin": {
     "rasen-aot": "./bin/rasen-aot.cjs",
-    "rasen-lvgl": "./bin/rasen-lvgl.cjs",
-    "rasen-lower": "./bin/rasen-lower.cjs"
+    "rasen-lower": "./bin/rasen-lower.cjs",
+    "rasen-lvgl": "./bin/rasen-lvgl.cjs"
   },
   "scripts": {
     "build": "yarn clean && tsup && cp src/jsx-runtime.d.ts dist/jsx-runtime.d.ts",

@@ -6,16 +6,12 @@
  */
 
 import { rafSchedule } from '@rasenjs/core'
-import type { Context2D } from './node'
 import type { CanvasNode } from './node'
-import type { CanvasPointerEventType } from './events'
+import type { CanvasEventHandler, CanvasEventHandlers, CanvasPointerEventType } from './events'
+import type { Context2D } from './types-core'
 
-export interface Bounds {
-  x: number
-  y: number
-  width: number
-  height: number
-}
+// Re-exported so existing `import { Bounds } from './render-context'` keeps working.
+export type { Bounds } from './types-core'
 
 export interface RenderContextOptions {
   /**
@@ -42,6 +38,40 @@ export interface RenderContextOptions {
 }
 
 const contextMap = new WeakMap<Context2D, RenderContext>()
+
+/**
+ * The handler for one event type.
+ *
+ * A chain rather than `handlers?.[type]`: the handler bag is a fixed-shape
+ * interface, so a dynamic key would have to go through the dictionary path and
+ * lose the static layout the rest of the tree relies on. Naming the fields also
+ * makes the supported set visible at the dispatch site.
+ */
+function pickHandler(
+  handlers: CanvasEventHandlers | undefined,
+  type: CanvasPointerEventType
+): CanvasEventHandler | undefined {
+  if (!handlers) return undefined
+  if (type === 'click') return handlers.click
+  if (type === 'pointerdown') return handlers.pointerdown
+  if (type === 'pointerup') return handlers.pointerup
+  if (type === 'pointermove') return handlers.pointermove
+  return undefined
+}
+
+/**
+ * The context already attached to `ctx`.
+ *
+ * A module-level function rather than a `static` method: it reads a
+ * module-level map, so it never needed the class as a namespace, and a static
+ * factory that looks up a private map is the kind of indirection that makes a
+ * class look stateful when it is not.
+ */
+export function renderContextFor(ctx: Context2D): RenderContext {
+  const rc = contextMap.get(ctx)
+  if (!rc) throw new Error('[Rasen Canvas] RenderContext not initialized')
+  return rc
+}
 
 export function hasRenderContext(ctx: Context2D): boolean {
   return contextMap.has(ctx)
@@ -75,12 +105,6 @@ export class RenderContext {
   }
 
   /** 已初始化时取实例（node.ts 工厂使用） */
-  static for(ctx: Context2D): RenderContext {
-    const rc = contextMap.get(ctx)
-    if (!rc) throw new Error('[Rasen Canvas] RenderContext not initialized')
-    return rc
-  }
-
   /** 顶层组件挂载时注册为渲染根 */
   addRoot(node: CanvasNode): void {
     this.roots.push(node)
@@ -236,7 +260,7 @@ export class RenderContext {
     if (!target) return
     let node: CanvasNode | null = target
     while (node) {
-      const handler = node.on?.[type]
+      const handler = pickHandler(node.on, type)
       if (handler) {
         handler({ x, y, node: target, nativeEvent: undefined })
         return

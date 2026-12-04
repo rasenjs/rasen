@@ -32,6 +32,8 @@
 // ─── FFI to the C surface ──────────────────────────────────────────────────
 
 declare function rasen_canvas_create(w: number, h: number): number
+declare function rasen_canvas_band(c: number, index: number): any
+declare function rasen_canvas_band_count(c: number): number
 declare function rasen_canvas_widget(c: number): number
 declare function rasen_canvas_flush(c: number): any
 declare function rasen_canvas_schedule(cb: () => any): any
@@ -117,6 +119,25 @@ declare function rasen_canvas_measure_text(c: number, text: string, w: number, h
  * white, which is visible — a silently black shape is much harder to notice
  * than a wrong-coloured one.
  */
+/**
+ * Last `fillStyle` string and the colour it parsed to.
+ *
+ * A game sets `fillStyle` once per shape and draws many shapes, so the same
+ * string is re-parsed on every call — and `parseColor` walks the string one
+ * `charCodeAt` at a time, which on this target is the single most expensive
+ * thing in a `fillRect`. Comparing by identity first turns the common case into
+ * a pointer check.
+ */
+let lastFillCss: string = ''
+let lastFillRgb: number = 0xffffff
+
+export function parseFillColor(css: string): number {
+  if (css === lastFillCss) return lastFillRgb
+  lastFillCss = css
+  lastFillRgb = parseColor(css)
+  return lastFillRgb
+}
+
 export function parseColor(css: string): number {
   if (css.length === 0) return 0xffffff
   if (css.charCodeAt(0) === 35 /* '#' */) {
@@ -204,7 +225,7 @@ export interface DeviceContext2D {
    * implicit f64 -> i32 conversion, so a caller cannot pass `2 * Math.PI`
    * either. A full circle is 6283.
    */
-  arc(x: number, y: number, r: number, a1: number): any
+  arc(x: number, y: number, r: number, a0: number, a1: number): any
   arcTo(x1: number, y1: number, x2: number, y2: number, r: number): any
   rect(x: number, y: number, w: number, h: number): any
   fill(): any
@@ -272,14 +293,14 @@ export function createContext(handle: number, width: number, height: number): De
     // parameter would land in the FP argument registers, which the AOT caller
     // does not fill), and FireflyTS refuses an implicit f64 -> i32 conversion,
     // so a caller cannot pass `2 * Math.PI` either. A full circle is 6283.
-    arc: (x: number, y: number, r: number, a1: number) =>
-      rasen_canvas_arc(handle, x, y, r, 0, a1, a1 < 0),
+    arc: (x: number, y: number, r: number, a0: number, a1: number) =>
+      rasen_canvas_arc(handle, x, y, r, a0, a1, a1 < a0),
     arcTo: (x1: number, y1: number, x2: number, y2: number, r: number) =>
       rasen_canvas_arc_to(handle, x1, y1, x2, y2, r),
     rect: (x: number, y: number, w: number, h: number) => rasen_canvas_rect(handle, x, y, w, h),
 
     fill: () => {
-      rasen_canvas_set_fill(handle, parseColor(currentContext.fillStyle))
+      rasen_canvas_set_fill(handle, parseFillColor(currentContext.fillStyle))
       rasen_canvas_set_alpha(handle, currentContext.globalAlpha * 1000)
       rasen_canvas_fill(handle)
     },
@@ -290,7 +311,7 @@ export function createContext(handle: number, width: number, height: number): De
       rasen_canvas_stroke(handle)
     },
     fillRect: (x: number, y: number, w: number, h: number) => {
-      rasen_canvas_set_fill(handle, parseColor(currentContext.fillStyle))
+      rasen_canvas_set_fill(handle, parseFillColor(currentContext.fillStyle))
       rasen_canvas_set_alpha(handle, currentContext.globalAlpha * 1000)
       rasen_canvas_fill_rect(handle, x, y, w, h)
     },
@@ -308,7 +329,7 @@ export function createContext(handle: number, width: number, height: number): De
       rasen_canvas_fill_rect(handle, x, y, w, h)
     },
     fillText: (text: string, x: number, y: number) => {
-      rasen_canvas_set_fill(handle, parseColor(currentContext.fillStyle))
+      rasen_canvas_set_fill(handle, parseFillColor(currentContext.fillStyle))
       rasen_canvas_set_font_size(handle, parseFontSize(currentContext.font))
       rasen_canvas_set_text_align(handle, alignCode(currentContext.textAlign))
       rasen_canvas_set_text_baseline(handle, baselineCode(currentContext.textBaseline))
@@ -419,6 +440,22 @@ export function canvasWidget(handle: number): number {
   return rasen_canvas_widget(handle)
 }
 
+/**
+ * How many strips the surface is split into.
+ *
+ * One full-frame RGB565 buffer does not fit this board's heap, so the host
+ * allocates a band and redraws the scene once per band. The app never sees
+ * this: it draws against the canvas' declared width and height either way.
+ */
+export function canvasBandCount(handle: number): number {
+  return rasen_canvas_band_count(handle)
+}
+
+/** Select the band the next draw lands in. */
+export function selectCanvasBand(handle: number, index: number): any {
+  rasen_canvas_band(handle, index)
+}
+
 /** Mark the surface dirty so LVGL re-blits it. */
 export function flushCanvas(ctx: DeviceContext2D): any {
   rasen_canvas_flush(ctx.handle)
@@ -440,7 +477,7 @@ export function flushCanvas(ctx: DeviceContext2D): any {
  * coordinates do not fit, so the host calls this instead.
  */
 export function fillRect(ctx: DeviceContext2D, x: number, y: number, w: number, h: number): any {
-  rasen_canvas_set_fill(ctx.handle, parseColor(currentContext.fillStyle))
+  rasen_canvas_set_fill(ctx.handle, parseFillColor(currentContext.fillStyle))
   rasen_canvas_set_alpha(ctx.handle, currentContext.globalAlpha * 1000)
   rasen_canvas_fill_rect(ctx.handle, x, y, w, h)
 }
@@ -451,13 +488,13 @@ export function fillRect(ctx: DeviceContext2D, x: number, y: number, w: number, 
  * A free function for the same reason as `fillRect`: four arguments do not fit
  * the dynamic-call ABI. Angles are milliradians; a full circle is 6283.
  */
-export function arc(ctx: DeviceContext2D, x: number, y: number, r: number, a1: number): any {
-  rasen_canvas_arc(ctx.handle, x, y, r, 0, a1, a1 < 0)
+export function arc(ctx: DeviceContext2D, x: number, y: number, r: number, a0: number, a1: number): any {
+  rasen_canvas_arc(ctx.handle, x, y, r, a0, a1, a1 < a0)
 }
 
 /** Draw text at a point, using the context's current font and alignment. */
 export function fillText(ctx: DeviceContext2D, text: string, x: number, y: number): any {
-  rasen_canvas_set_fill(ctx.handle, parseColor(currentContext.fillStyle))
+  rasen_canvas_set_fill(ctx.handle, parseFillColor(currentContext.fillStyle))
   rasen_canvas_set_font_size(ctx.handle, parseFontSize(currentContext.font))
   rasen_canvas_set_text_align(ctx.handle, alignCode(currentContext.textAlign))
   rasen_canvas_set_text_baseline(ctx.handle, baselineCode(currentContext.textBaseline))

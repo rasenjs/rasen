@@ -23,9 +23,11 @@
  * callback.
  */
 
-import { createRoot, createNode, getRenderContext } from './canvas-2d'
-import { CanvasNode } from './canvas-2d'
-import { createCanvasHandle, createContext, canvasWidget, flushCanvas, clearSurface, scheduleFrame } from './canvas'
+import { createRoot, createNode } from '@rasenjs/canvas-2d/src/node'
+import { getRenderContext } from '@rasenjs/canvas-2d/src/render-context'
+import type { CanvasNode } from '@rasenjs/canvas-2d/src/node'
+import type { Context2D } from '@rasenjs/canvas-2d/src/types-core'
+import { createCanvasHandle, createContext, canvasWidget, flushCanvas, clearSurface, scheduleFrame, canvasBandCount, selectCanvasBand } from './canvas'
 import { DeviceContext2D } from './canvas'
 
 declare function rasen_canvas_reparent(widget: number, parent: number): any
@@ -120,7 +122,7 @@ export function canvas(
     // and a second implementation of the same three things is a second set of
     // bugs. The only thing this host supplies is *when* a frame runs — the LVGL
     // timer — and *where* the pixels go — the LovyanGFX surface.
-    const root = createRoot(ctx, { schedule: lvglSchedule })
+    const root = createRoot(ctx as unknown as Context2D, { schedule: lvglSchedule })
 
     // Mount the children. Each returns an unmount function, which this host
     // does not use: a canvas lives as long as the screen does.
@@ -143,6 +145,9 @@ export function canvas(
     frameHook = onFrame
     frameW = width
     frameH = height
+    // The band loop in `frameTick` needs the surface handle, and a module slot
+    // is the only place a fixed C-facing function can read it from.
+    frameHandleCanvas = handle
     if (onFrame !== undefined) createNode(root, { draw: hookDraw })
 
     // First frame: the tree exists but nothing has drawn it yet.
@@ -183,6 +188,8 @@ export function keyDispatch(key: number): any {
 }
 export let frameW = 0
 export let frameH = 0
+/** The surface the frame loop draws into. */
+export let frameHandleCanvas = 0
 
 /**
  * The frame source handed to `RenderContext`.
@@ -243,6 +250,17 @@ function makeKeyDispatch(fn: (key: number) => any): (key: number) => any {
   return fn
 }
 
+/** Draw the whole scene into whichever band is currently selected. */
+function drawBand(ctx: DeviceContext2D): any {
+  // Clear here, not inside `RenderContext.draw`: `clearRect` takes four
+  // arguments and a call through an interface member is a dynamic call, which
+  // the AOT ABI caps at three. The host owns the concrete context, so it calls
+  // the C function directly.
+  clearSurface(ctx)
+  const rc = getRenderContext(ctx as unknown as Context2D)
+  rc.requestRedraw()
+}
+
 /** The callback `RenderContext` wants run on the next tick. */
 export let pendingFrame: ((now: number) => void) | undefined = undefined
 
@@ -254,9 +272,9 @@ export let pendingFrame: ((now: number) => void) | undefined = undefined
  * Being the first child means the hook paints the background and the
  * declarative children land on top of it.
  */
-function hookDraw(ctx: DeviceContext2D): any {
+function hookDraw(ctx: Context2D): any {
   const hook = frameHook
-  if (hook !== undefined) hook(ctx)
+  if (hook !== undefined) hook(ctx as unknown as DeviceContext2D)
 }
 
 /**
@@ -269,14 +287,23 @@ function hookDraw(ctx: DeviceContext2D): any {
 function frameTick(): any {
   const ctx = frameCtx
   if (ctx === undefined) return
-  // Clear here, not inside `RenderContext.draw`: `clearRect` takes four
-  // arguments and a call through an interface member is a dynamic call, which
-  // the AOT ABI caps at three. The host owns the concrete context, so it calls
-  // the C function directly.
-  clearSurface(ctx)
-  const rc = getRenderContext(ctx)
-  rc.requestRedraw()
-  flushCanvas(ctx)
+  // Draw once per band and flush each one.
+  //
+  // The surface is one band tall, not a whole frame: a full 240x320 RGB565
+  // buffer is 153,600 B and no heap region on this board can serve a block that
+  // large (Retention RAM tops out at 114,688 B, and the main region is already
+  // 122 KB allocated at boot, never merging with it). Drawing the whole scene
+  // per band is cheap next to the alternative, which was an L8 canvas: LVGL
+  // converting 76,800 grey pixels to RGB565 on every refresh measured 49.7 ms.
+  //
+  // The app cannot see any of this — it still draws against `width` x `height`,
+  // exactly as a browser canvas would.
+  const bands = canvasBandCount(frameHandleCanvas)
+  for (let i = 0; i < bands; i++) {
+    selectCanvasBand(frameHandleCanvas, i)
+    drawBand(ctx)
+    flushCanvas(ctx)
+  }
   // Two things can want the next frame. A scene that marked itself dirty sets
   // `pendingFrame`; that is the reactive path, and it stops on its own once the
   // scene settles. An `onFrame` hook is the other: it is by definition an

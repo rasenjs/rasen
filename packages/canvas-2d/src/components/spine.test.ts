@@ -7,7 +7,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setReactiveRuntime } from '@rasenjs/core'
-import { createReactiveRuntime } from '@rasenjs/reactive-vue'
 
 import { createMockContext, createMockReactiveRuntime, waitForAsync } from '../test-utils'
 import { createRoot } from '../node'

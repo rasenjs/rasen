@@ -2,11 +2,11 @@
  * Rasen Canvas 2D - Canvas 2D 渲染适配器
  */
 
-import { SyncComponent } from '@rasenjs/core'
+import type { SyncComponent } from '@rasenjs/core'
 import type { CanvasNode } from './node'
 
 export type { CanvasNode, Context2D, CanvasSurface } from './node'
-export { createRoot, createNode } from './node'
+export { createRoot, createNode, requestRedraw } from './node'
 export { canvasHostHooks } from './host-hooks'
 
 export {
@@ -30,6 +30,7 @@ export {
 } from './components'
 export {
   RenderContext,
+  renderContextFor,
   getRenderContext,
   hasRenderContext,
   type Bounds,

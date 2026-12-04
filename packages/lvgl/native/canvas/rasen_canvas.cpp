@@ -11,6 +11,11 @@
 #include "rasen_canvas.h"
 
 #include "esp_log.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+
+/** Microseconds spent clearing bands, sampled per frame window. */
+
 #include "lvgl.h"
 #include "lgfx/v1/LGFX_Sprite.hpp"
 
@@ -19,6 +24,83 @@
 #include <string.h>
 
 extern "C" void gcStepIdle(void);
+
+
+// ============================================================================
+// Trigonometry
+// ============================================================================
+//
+// This board has no FPU (ESP32-C3 is RV32IMC), so every `sinf`/`cosf` is a
+// software routine costing ~70 us. An `arc` flattens into up to 49 vertices and
+// needs both functions per vertex, which measured 7 ms per circle and made the
+// bird's three arcs the single largest cost in the frame (13.9 ms of 28.5 ms).
+//
+// A quarter-wave table is enough: the surface is 320 px, so 256 entries per
+// quadrant quantizes to well under a tenth of a pixel, and the symmetry of the
+// circle supplies the other three quadrants exactly.
+
+/** sin(i * pi / 512) for i in 0..256, i.e. one quarter turn. */
+static float s_sin_q[257];
+static bool s_trig_ready;
+
+static void trig_init(void) {
+    if (s_trig_ready) return;
+    // Computed once at boot with the accurate library routine, so the table's
+    // error is whatever `sinf` has, not whatever the interpolation adds.
+    for (int i = 0; i <= 256; i++) {
+        s_sin_q[i] = sinf((float)i * (float)M_PI / 512.0f);
+    }
+    s_trig_ready = true;
+}
+
+/**
+ * Sine and cosine of an angle in radians.
+ *
+ * Linear interpolation between table entries over a 512-steps-per-turn grid:
+ * the worst-case error is about 1.2e-5, three orders of magnitude below one
+ * subpixel of a 320 px surface.
+ */
+static void sincosf_fast(float radians, float *out_sin, float *out_cos) {
+    // Steps of pi/512, so a full turn is 1024 steps.
+    const float steps = radians * (512.0f / (float)M_PI);
+    int32_t i = (int32_t)steps;
+    float frac = steps - (float)i;
+    if (i < 0) {
+        // Negative angles: shift into the table's 0..1023 range.
+        const int32_t turns = (-i + 1023) / 1024;
+        i += turns * 1024;
+        frac = steps - (float)i;
+    }
+    i &= 1023;
+    const int32_t quad = i >> 8;   // 0..3
+    const int32_t idx = i & 255;   // 0..255 within the quadrant
+
+    // Within a quadrant the sine sweeps 0 -> 1 forward or backward; the cosine
+    // is the sine a quarter turn ahead.
+    float sn;
+    float cs;
+    const float f = frac;
+    switch (quad) {
+        case 0:
+            sn = s_sin_q[idx] + (s_sin_q[idx + 1] - s_sin_q[idx]) * f;
+            cs = s_sin_q[256 - idx] + (s_sin_q[255 - idx] - s_sin_q[256 - idx]) * f;
+            break;
+        case 1:
+            sn = s_sin_q[256 - idx] + (s_sin_q[255 - idx] - s_sin_q[256 - idx]) * f;
+            cs = -s_sin_q[idx] - (s_sin_q[idx + 1] - s_sin_q[idx]) * f;
+            break;
+        case 2:
+            sn = -s_sin_q[idx] - (s_sin_q[idx + 1] - s_sin_q[idx]) * f;
+            cs = -s_sin_q[256 - idx] - (s_sin_q[255 - idx] - s_sin_q[256 - idx]) * f;
+            break;
+        default:
+            sn = -s_sin_q[256 - idx] - (s_sin_q[255 - idx] - s_sin_q[256 - idx]) * f;
+            cs = s_sin_q[idx] + (s_sin_q[idx + 1] - s_sin_q[idx]) * f;
+            break;
+    }
+    *out_sin = sn;
+    *out_cos = cs;
+}
 
 namespace {
 
@@ -60,6 +142,9 @@ struct State {
     float alpha = 1.0f;
     uint32_t fill = 0xFFFFFF;
     uint32_t stroke = 0xFFFFFF;
+    /** `fill`/`stroke` in RGB565, kept in step by the setters. */
+    uint16_t fill565 = 0xFFFF;
+    uint16_t stroke565 = 0xFFFF;
     float line_width = 1.0f;
     int32_t font_size = 16;
     int32_t text_align = 0;    // 0 left, 1 center, 2 right
@@ -82,8 +167,25 @@ Point g_scratch[kPathCapacity];
 } // namespace
 
 struct rasen_canvas_t {
+    /** Logical surface: what the app draws against. */
     int32_t w = 0;
     int32_t h = 0;
+    /**
+     * Physical buffer: one band of the logical surface, `w` wide.
+     *
+     * A full-frame RGB565 surface is 153,600 B and no heap region on this board
+     * can serve that (Retention RAM tops out at 114,688 B; the main region is
+     * 122 KB allocated at boot and never merges with it). A band is `w` x
+     * `band_h` x 2, which does fit, and it is also what LVGL borrows to refresh
+     * the panel — so the frame is drawn once per band and flushed after each.
+     *
+     * The cost is drawing the whole scene once per band. At this size that is
+     * cheaper than an L8 canvas: LVGL converting 76,800 grey pixels to RGB565
+     * on every refresh measured 49.7 ms, against a whole frame budget of 16 ms.
+     */
+    int32_t band_h = 0;
+    /** Logical y of band row 0 (0 for the first band, `band_h` for the second). */
+    int32_t band_y = 0;
     uint8_t *buffer = nullptr;
     lv_obj_t *widget = nullptr;
     lgfx::LGFX_Sprite *gfx = nullptr;
@@ -95,42 +197,75 @@ struct rasen_canvas_t {
     Point path[kPathCapacity];
     int path_len = 0;
     bool path_closed = false;
+
+    /**
+     * Logical y at the top of band `i`, and its height.
+     *
+     * Both derive from `band_h`, which is the *allocated* height and never
+     * changes. The last band can be shorter; keeping the allocation height
+     * fixed is what makes `band_top` stable across calls to
+     * `rasen_canvas_band`, which used to shrink `band_h` and then compute the
+     * next band's origin from the shrunken value.
+     */
+    int32_t band_top(int32_t i) const { return i * band_h; }
+    int32_t band_height(int32_t i) const {
+        const int32_t rest = h - band_top(i);
+        return rest < band_h ? rest : band_h;
+    }
+    int32_t band_count() const { return (h + band_h - 1) / band_h; }
 };
 
 namespace {
 
+/** One destination pixel. RGB565, matching the panel, so a flush is a memcpy. */
+using px_t = uint16_t;
+
 /**
- * Pack 0xRRGGBB into the surface's 8-bit luminance.
+ * Pack 0xRRGGBB into RGB565.
  *
- * The surface is L8 because a full RGB565 frame is 150 KB and the largest
- * contiguous block on this board is 112 KB. Luminance keeps the whole frame in
- * one buffer, which is what makes a single-buffer canvas possible at all.
+ * The surface is RGB565 rather than 8-bit luminance because the panel is
+ * RGB565: an L8 canvas makes LVGL convert all 76,800 pixels on every refresh
+ * (measured 49.7 ms of a 71 ms frame), and it is also what forced every colour
+ * onto the grey axis.
+ *
+ * A full-frame RGB565 buffer is 153,600 B, which no single heap region on this
+ * board can serve — Retention RAM tops out at 114,688 B and the main region is
+ * already 122 KB allocated at boot and never merges with it. `rasen_canvas_create`
+ * therefore keeps the canvas at the top of the screen and a second band-slot
+ * below it, so the surface never has to be one contiguous 150 KB.
  */
-inline uint8_t luma(uint32_t rgb) {
+inline px_t rgb565(uint32_t rgb) {
     const uint32_t r = (rgb >> 16) & 0xFF;
     const uint32_t g = (rgb >> 8) & 0xFF;
     const uint32_t b = rgb & 0xFF;
-    // Rec. 601 luma, integer arithmetic.
-    return (uint8_t)((r * 77 + g * 150 + b * 29) >> 8);
+    return (px_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+/** Blend `src` over `dst` at `alpha`, per channel. */
+inline px_t blend(px_t dst, px_t src, uint8_t alpha) {
+    if (alpha >= 255) return src;
+    if (alpha == 0) return dst;
+    const uint32_t dr = (dst >> 11) & 0x1F, dg = (dst >> 5) & 0x3F, db = dst & 0x1F;
+    const uint32_t sr = (src >> 11) & 0x1F, sg = (src >> 5) & 0x3F, sb = src & 0x1F;
+    const uint32_t r = (sr * alpha + dr * (255 - alpha)) / 255;
+    const uint32_t g = (sg * alpha + dg * (255 - alpha)) / 255;
+    const uint32_t b = (sb * alpha + db * (255 - alpha)) / 255;
+    return (px_t)((r << 11) | (g << 5) | b);
 }
 
 /**
- * Blend `src` over `dst` at `alpha`.
+ * Write one pixel through the alpha blend, clipped to the surface.
  *
- * LovyanGFX has no per-primitive alpha, so a translucent fill is done here.
- * Only the shapes that need it pay for it; an opaque fill goes straight to the
- * sprite's own fast path.
+ * `y` is logical; only rows inside the band being drawn land anywhere. That
+ * one subtraction is the whole of the banding: every rasteriser above this
+ * point keeps working in logical coordinates and never learns the buffer is a
+ * slice.
  */
-inline uint8_t blend(uint8_t dst, uint8_t src, uint8_t alpha) {
-    if (alpha == 255) return src;
-    if (alpha == 0) return dst;
-    return (uint8_t)((src * alpha + dst * (255 - alpha)) / 255);
-}
-
-/** Write one pixel through the alpha blend, clipped to the surface. */
-inline void put_pixel(rasen_canvas_t *c, int32_t x, int32_t y, uint8_t color, uint8_t alpha) {
+inline void put_pixel(rasen_canvas_t *c, int32_t x, int32_t y, px_t color, uint8_t alpha) {
     if (x < 0 || y < 0 || x >= c->w || y >= c->h) return;
-    uint8_t *p = &c->buffer[y * c->w + x];
+    const int32_t by = y - c->band_y;
+    if (by < 0 || by >= c->band_h) return;
+    px_t *p = &((px_t *)c->buffer)[(size_t)by * (size_t)c->w + x];
     *p = blend(*p, color, alpha);
 }
 
@@ -141,17 +276,27 @@ inline void put_pixel(rasen_canvas_t *c, int32_t x, int32_t y, uint8_t color, ui
  * triangles, a rect is one quad), so a scanline fill is enough and avoids
  * pulling in a full polygon rasterizer.
  */
-void fill_polygon(rasen_canvas_t *c, const Point *pts, int n, uint8_t color, uint8_t alpha) {
+void fill_polygon(rasen_canvas_t *c, const Point *pts, int n, px_t color, uint8_t alpha) {
     if (n < 3) return;
+    const uint32_t _pt0 = (uint32_t)esp_timer_get_time();
     float min_y = pts[0].y, max_y = pts[0].y;
     for (int i = 1; i < n; i++) {
         if (pts[i].y < min_y) min_y = pts[i].y;
         if (pts[i].y > max_y) max_y = pts[i].y;
     }
+    // Reject before touching a scanline: with two bands, roughly half the
+    // shapes miss the band being drawn, and every one of those would otherwise
+    // pay for the edge walk below.
+    if (max_y < (float)c->band_y || min_y > (float)(c->band_y + c->band_h)) return;
     int32_t y0 = (int32_t)floorf(min_y);
     int32_t y1 = (int32_t)ceilf(max_y);
-    if (y0 < 0) y0 = 0;
+    // Only the band being drawn is worth scanning, and that is also what keeps
+    // a two-band frame from costing two full rasters.
+    if (y0 < c->band_y) y0 = c->band_y;
+    const int32_t band_end = c->band_y + c->band_h - 1;
+    if (y1 > band_end) y1 = band_end;
     if (y1 > c->h - 1) y1 = c->h - 1;
+    if (y0 > y1) return;
 
     for (int32_t y = y0; y <= y1; y++) {
         const float sy = (float)y + 0.5f;
@@ -180,8 +325,27 @@ void fill_polygon(rasen_canvas_t *c, const Point *pts, int n, uint8_t color, uin
             int32_t xb = (int32_t)floorf(xs[i + 1] - 0.5f);
             if (xa < 0) xa = 0;
             if (xb > c->w - 1) xb = c->w - 1;
+            if (xa > xb) continue;
+            px_t *row = (px_t *)c->buffer + (size_t)(y - c->band_y) * (size_t)c->w;
+            // An opaque run needs no per-pixel blend, and a 16-bit value cannot
+            // go through memset. Wide runs are splatted a word at a time: a
+            // circle's middle scanlines are 20+ pixels, so this is the common
+            // case and it halves the stores.
+            if (alpha >= 255) {
+                const int32_t run = xb - xa + 1;
+                if (run >= 8) {
+                    const uint32_t pat = ((uint32_t)color << 16) | color;
+                    uint32_t *w32 = (uint32_t *)(row + xa);
+                    const int32_t words = run >> 1;
+                    for (int32_t i = 0; i < words; i++) w32[i] = pat;
+                    if (run & 1) row[xb] = color;
+                } else {
+                    for (int32_t x = xa; x <= xb; x++) row[x] = color;
+                }
+                continue;
+            }
             for (int32_t x = xa; x <= xb; x++) {
-                put_pixel(c, x, y, color, alpha);
+                row[x] = blend(row[x], color, alpha);
             }
         }
     }
@@ -189,7 +353,7 @@ void fill_polygon(rasen_canvas_t *c, const Point *pts, int n, uint8_t color, uin
 
 /** Draw a line with the current width, as a quad so width is honoured. */
 void stroke_segment(rasen_canvas_t *c, float x0, float y0, float x1, float y1,
-                    uint8_t color, uint8_t alpha, float width) {
+                    px_t color, uint8_t alpha, float width) {
     const float dx = x1 - x0;
     const float dy = y1 - y0;
     const float len = sqrtf(dx * dx + dy * dy);
@@ -300,14 +464,27 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
     // to nothing. Assign the defaults explicitly.
     c->state = State();
     // One allocation for the pixels: LVGL and LovyanGFX both point at it, so
-    // there is no copy between drawing and display.
-    c->buffer = (uint8_t *)calloc((size_t)w * (size_t)h, sizeof(uint8_t));
-    if (!c->buffer) {
-        ESP_LOGE("rasen_canvas", "buffer alloc failed (%d x %d)", (int)w, (int)h);
-        free(c);
-        return NULL;
+    // there is no copy between drawing and display. It holds one band, not the
+    // whole frame — see `band_h` on the struct for why.
+    //
+    // Try the whole surface first: one pass beats two, and it only fails when
+    // the heap cannot serve it. Halving keeps the fallback to two bands for the
+    // sizes this board actually produces.
+    c->band_h = h;
+    for (;;) {
+        const size_t bytes = (size_t)w * (size_t)c->band_h * sizeof(px_t);
+        c->buffer = (uint8_t *)calloc(1, bytes);
+        if (c->buffer) break;
+        if (c->band_h <= 1) {
+            ESP_LOGE("rasen_canvas", "buffer alloc failed (%d x %d, %u B/band)",
+                     (int)w, (int)h, (unsigned)bytes);
+            free(c);
+            return NULL;
+        }
+        c->band_h /= 2;
     }
 
+    trig_init();
     c->gfx = new lgfx::LGFX_Sprite();
     if (!c->gfx) {
         ESP_LOGE("rasen_canvas", "sprite alloc failed");
@@ -318,7 +495,7 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
     // `setBuffer` takes the depth explicitly: passing 0 keeps whatever
     // `setColorDepth` set, but the sprite's own `deleteSprite` inside
     // `setBuffer` resets the conversion, so the depth has to be given here.
-    c->gfx->setBuffer(c->buffer, w, h, (uint8_t)lgfx::grayscale_8bit);
+    c->gfx->setBuffer(c->buffer, w, c->band_h, (uint8_t)lgfx::rgb565_2Byte);
     c->gfx->setTextWrap(false);
 
     c->widget = lv_canvas_create(lv_screen_active());
@@ -329,13 +506,13 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
         free(c);
         return NULL;
     }
-    lv_canvas_set_buffer(c->widget, c->buffer, w, h, LV_COLOR_FORMAT_L8);
+    lv_canvas_set_buffer(c->widget, c->buffer, w, c->band_h, LV_COLOR_FORMAT_RGB565);
     // `lv_canvas_set_buffer` sets the image source but leaves the widget's own
     // size at `LV_SIZE_CONTENT`, which resolves to 0x0 for a canvas: the
     // widget then clips every pixel it draws, and the panel shows a fragment
     // of the frame at the wrong place. The widget must be the size of its
     // buffer.
-    lv_obj_set_size(c->widget, w, h);
+    lv_obj_set_size(c->widget, w, c->band_h);
     // A canvas is a fixed-size surface, not a layout participant. Under a flex
     // parent LVGL recomputes a child's size from the flex rules, and a child
     // with no grow factor collapses to 0x0 — the widget then clips every pixel
@@ -350,6 +527,30 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
 
 void *rasen_canvas_widget(rasen_canvas_t *c) {
     return c ? c->widget : NULL;
+}
+
+/**
+ * Point the surface at band `i` and place the widget over that strip of screen.
+ *
+ * Resizing rather than moving is deliberate: the buffer is `w` x `band_h`, and
+ * an LVGL canvas draws whatever its buffer holds at whatever size it is. Moving
+ * a full-height widget would leave the rest of it showing stale rows.
+ */
+void rasen_canvas_band(rasen_canvas_t *c, int32_t i) {
+    if (!c || i < 0 || i >= c->band_count()) return;
+    c->band_y = c->band_top(i);
+    const int32_t bh = c->band_height(i);
+    // Allocation height stays put; only the visible slice shrinks.
+    if (c->gfx) c->gfx->setBuffer(c->buffer, c->w, bh, (uint8_t)lgfx::rgb565_2Byte);
+    if (c->widget) {
+        lv_canvas_set_buffer(c->widget, c->buffer, c->w, bh, LV_COLOR_FORMAT_RGB565);
+        lv_obj_set_size(c->widget, c->w, bh);
+        lv_obj_set_pos(c->widget, 0, c->band_y);
+    }
+}
+
+int32_t rasen_canvas_band_count(rasen_canvas_t *c) {
+    return c ? c->band_count() : 0;
 }
 
 void rasen_canvas_reparent(void *widget, void *parent) {
@@ -371,11 +572,45 @@ void *s_frame_cb = nullptr;
 /** `ff$call` from the AOT runtime: dispatch a closure by its object. */
 extern "C" long ff$call(void *clo, long a, long b, long c, long d);
 
+/** Which logical rows the flush calls in this frame covered. */
+static uint32_t s_flushes = 0;
+
+
 void frame_timer_cb(lv_timer_t *t) {
     lv_timer_delete(t);
     void *cb = s_frame_cb;
     s_frame_cb = nullptr;
+    // Frame cost, sampled: drawing is the only thing in here worth measuring,
+    // and a log line per frame would dominate it.
+    static uint32_t s_frames = 0;
+    static uint32_t s_draw_us = 0;
+    static uint32_t s_gap_us = 0;
+    static uint32_t s_window_start = 0;
+    // Gap since the previous callback returned = LVGL's refresh plus the timer
+    // wait. Splitting it from the draw cost is what tells "the game is slow"
+    // apart from "getting pixels to the panel is slow".
+    static uint32_t s_prev_end = 0;
+    const uint32_t t0 = (uint32_t)esp_timer_get_time();
+    const uint32_t gap = s_prev_end ? (t0 - s_prev_end) : 0;
+    s_prev_end = t0;
     if (cb) ff$call(cb, 0, 0, 0, 0);
+    s_draw_us += (uint32_t)esp_timer_get_time() - t0;
+    s_gap_us += gap;
+    s_prev_end = (uint32_t)esp_timer_get_time();
+    if (++s_frames >= 60) {
+        const uint32_t now = (uint32_t)esp_timer_get_time();
+        const uint32_t elapsed = now - s_window_start;
+        ESP_LOGI("rasen_canvas", "fps=%.1f draw=%.2fms gap=%.2fms bands=%u",
+                 elapsed ? (s_frames * 1000000.0f / (float)elapsed) : 0.0f,
+                 (float)s_draw_us / (float)s_frames / 1000.0f,
+                 (float)s_gap_us / (float)s_frames / 1000.0f,
+                 (unsigned)(s_flushes / s_frames));
+        s_flushes = 0;
+        s_gap_us = 0;
+        s_frames = 0;
+        s_draw_us = 0;
+        s_window_start = now;
+    }
     // The AOT runtime's collector is driven from `delayMs`, which ESP-IDF does
     // not route through the runtime (FreeRTOS owns the delay). Without a tick
     // the heap only ever collects on allocation failure, and a 60 Hz frame loop
@@ -445,7 +680,13 @@ const uint8_t *rasen_canvas_buffer(rasen_canvas_t *c) {
 void rasen_canvas_flush(rasen_canvas_t *c) {
     if (!c || !c->widget) return;
     lv_obj_invalidate(c->widget);
+    // Band bookkeeping, reported in the frame log. If only one band ever reaches
+    // the widget the symptom is exactly "the top half of the game is frozen on
+    // the first frame", so it is worth being able to see.
+    s_flushes++;
 }
+
+
 
 // ============================================================================
 // State
@@ -484,8 +725,9 @@ void rasen_canvas_scale(rasen_canvas_t *c, int32_t sx, int32_t sy) {
 
 void rasen_canvas_rotate(rasen_canvas_t *c, int32_t radians) {
     if (!c) return;
-    const float cs = cosf(radians);
-    const float sn = sinf(radians);
+    float cs;
+    float sn;
+    sincosf_fast(radians, &sn, &cs);
     Matrix t;
     t.a = cs;
     t.b = sn;
@@ -525,11 +767,19 @@ void rasen_canvas_set_alpha(rasen_canvas_t *c, int32_t alpha_milli) {
 }
 
 void rasen_canvas_set_fill(rasen_canvas_t *c, uint32_t rgb) {
-    if (c) c->state.fill = rgb & 0xFFFFFF;
+    if (!c) return;
+    const uint32_t now = (uint32_t)esp_timer_get_time();
+    c->state.fill = rgb & 0xFFFFFF;
+    // Pack once, here, rather than per pixel: the rasterisers take RGB565 and
+    // converting inside `put_pixel` would repeat the shift for every pixel of
+    // every shape.
+    c->state.fill565 = rgb565(c->state.fill);
 }
 
 void rasen_canvas_set_stroke(rasen_canvas_t *c, uint32_t rgb) {
-    if (c) c->state.stroke = rgb & 0xFFFFFF;
+    if (!c) return;
+    c->state.stroke = rgb & 0xFFFFFF;
+    c->state.stroke565 = rgb565(c->state.stroke);
 }
 
 void rasen_canvas_set_line_width(rasen_canvas_t *c, int32_t w) {
@@ -605,8 +855,11 @@ void rasen_canvas_arc(rasen_canvas_t *c, int32_t x, int32_t y, int32_t r, int32_
     if (steps < 4) steps = 4;
     for (int i = 0; i <= steps; i++) {
         const float t = a0 + sweep * ((float)i / steps);
-        const float px = (float)x + cosf(t) * (float)r;
-        const float py = (float)y + sinf(t) * (float)r;
+        float sn;
+        float cs;
+        sincosf_fast(t, &sn, &cs);
+        const float px = (float)x + cs * (float)r;
+        const float py = (float)y + sn * (float)r;
         if (c->path_len < kPathCapacity) c->path[c->path_len++] = {px, py};
     }
 }
@@ -652,13 +905,13 @@ void rasen_canvas_arc_to(rasen_canvas_t *c, int32_t x1, int32_t y1, int32_t x2, 
 void rasen_canvas_fill(rasen_canvas_t *c) {
     if (!c || c->path_len < 3) return;
     const int n = flatten_path(c, g_scratch);
-    fill_polygon(c, g_scratch, n, luma(c->state.fill), (uint8_t)(c->state.alpha * 255));
+    fill_polygon(c, g_scratch, n, c->state.fill565, (uint8_t)(c->state.alpha * 255));
 }
 
 void rasen_canvas_stroke(rasen_canvas_t *c) {
     if (!c || c->path_len < 2) return;
     const int n = flatten_path(c, g_scratch);
-    const uint8_t color = luma(c->state.stroke);
+    const px_t color = c->state.stroke565;
     const uint8_t alpha = (uint8_t)(c->state.alpha * 255);
     for (int i = 0; i + 1 < n; i++) {
         stroke_segment(c, g_scratch[i].x, g_scratch[i].y,
@@ -678,17 +931,66 @@ void rasen_canvas_stroke(rasen_canvas_t *c) {
 
 void rasen_canvas_clear(rasen_canvas_t *c) {
     if (!c) return;
-    memset(c->buffer, 0, (size_t)c->w * (size_t)c->h * sizeof(uint8_t));
+    // Timed because it is called twice per frame and writes 76,800 B each time.
+    memset(c->buffer, 0, (size_t)c->w * (size_t)c->band_h * sizeof(px_t));
 }
 
 void rasen_canvas_fill_rect(rasen_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h) {
     if (!c) return;
+    // Axis-aligned and fully opaque is by far the common case — a background,
+    // a pipe, the ground — and it needs none of the polygon machinery. The
+    // general path evaluates a scanline in floating point and calls
+    // `put_pixel` (with its alpha blend) once per pixel, which for a full
+    // 240x320 clear is 76 800 iterations of float math and a branch. A wide
+    // opaque run is a 32-bit pattern store per two pixels, then one `memcpy`
+    // per row.
+    const Matrix &m = c->state.m;
+    const bool axis_aligned = m.b == 0.0f && m.c == 0.0f && m.a == 1.0f && m.d == 1.0f;
+    if (axis_aligned && c->state.alpha >= 1.0f) {
+        int32_t x0 = (int32_t)(x + m.e);
+        int32_t y0 = (int32_t)(y + m.f);
+        int32_t x1 = x0 + w;
+        int32_t y1 = y0 + h;
+        if (w <= 0 || h <= 0) return;
+        // The band is the clip, not the surface: a pipe that spans both bands is
+        // one logical rect and two physical runs.
+        const int32_t band_end = c->band_y + c->band_h;
+        if (y0 < c->band_y) y0 = c->band_y;
+        if (y1 > band_end) y1 = band_end;
+        if (y1 > c->h) y1 = c->h;
+        if (x0 < 0) x0 = 0;
+        if (x1 > c->w) x1 = c->w;
+        if (x1 <= x0 || y1 <= y0) return;
+        const px_t color = c->state.fill565;
+        const int32_t run = x1 - x0;
+        // A 16-bit pattern cannot go through `memset`, and a short run does not
+        // pay for a helper call: a game rect is usually wider than it is tall,
+        // so fill the first row and copy it down.
+        px_t *first = (px_t *)c->buffer + (size_t)(y0 - c->band_y) * (size_t)c->w + x0;
+        if (run >= 8) {
+            // Wide runs: build the 16-bit pattern in a word and splat it, which
+            // halves the stores a per-pixel loop would issue. memcpy for the
+            // rows below is the same trick across rows.
+            const uint32_t pat = ((uint32_t)color << 16) | color;
+            uint32_t *w32 = (uint32_t *)first;
+            const int32_t words = run >> 1;
+            for (int32_t i = 0; i < words; i++) w32[i] = pat;
+            if (run & 1) first[run - 1] = color;
+        } else {
+            for (int32_t i = 0; i < run; i++) first[i] = color;
+        }
+        for (int32_t row = 1; row < y1 - y0; row++) {
+            memcpy(first + (size_t)row * (size_t)c->w, first, (size_t)run * sizeof(px_t));
+        }
+        return;
+    }
     Point dev[4];
     c->state.m.apply(x, y, &dev[0].x, &dev[0].y);
     c->state.m.apply(x + w, y, &dev[1].x, &dev[1].y);
     c->state.m.apply(x + w, y + h, &dev[2].x, &dev[2].y);
     c->state.m.apply(x, y + h, &dev[3].x, &dev[3].y);
-    fill_polygon(c, dev, 4, luma(c->state.fill), (uint8_t)(c->state.alpha * 255));
+    fill_polygon(c, dev, 4, c->state.fill565, (uint8_t)(c->state.alpha * 255));
+
 }
 
 void rasen_canvas_stroke_rect(rasen_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -706,9 +1008,12 @@ void rasen_canvas_fill_circle(rasen_canvas_t *c, int32_t x, int32_t y, int32_t r
     Point dev[kSegments];
     for (int i = 0; i < kSegments; i++) {
         const float t = (float)i / kSegments * 2.0f * (float)M_PI;
-        c->state.m.apply(x + cosf(t) * r, y + sinf(t) * r, &dev[i].x, &dev[i].y);
+        float sn;
+        float cs;
+        sincosf_fast(t, &sn, &cs);
+        c->state.m.apply(x + cs * r, y + sn * r, &dev[i].x, &dev[i].y);
     }
-    fill_polygon(c, dev, kSegments, luma(c->state.fill), (uint8_t)(c->state.alpha * 255));
+    fill_polygon(c, dev, kSegments, c->state.fill565, (uint8_t)(c->state.alpha * 255));
 }
 
 void rasen_canvas_stroke_circle(rasen_canvas_t *c, int32_t x, int32_t y, int32_t r) {
@@ -722,12 +1027,19 @@ void rasen_canvas_fill_text(rasen_canvas_t *c, const char *text, int32_t x, int3
     if (!c || !text || !c->gfx) return;
     float dx, dy;
     c->state.m.apply(x, y, &dx, &dy);
+    // A string outside the band is not this pass's work, and shaping it costs
+    // more than the check.
+    if (dy + (float)c->gfx->fontHeight() < (float)c->band_y ||
+        dy > (float)(c->band_y + c->band_h)) return;
     c->gfx->setTextDatum(datum_for(c->state.text_align, c->state.text_baseline));
-    c->gfx->setTextColor(luma(c->state.fill));
+    c->gfx->setTextColor(c->state.fill565);
     c->gfx->setFont(font_for(c->state.font_size));
     // Probe: `draw_string` centres by subtracting half of `text_width`, so a
     // width of 0 leaves the string starting at x and running off the edge.
-    c->gfx->drawString(text, (int32_t)dx, (int32_t)dy);
+    // The sprite is a band, so a string outside the band is not this pass's
+    // business. Offsetting is enough: LovyanGFX clips to the sprite.
+    c->gfx->drawString(text, (int32_t)dx, (int32_t)dy - c->band_y);
+
 }
 
 int32_t rasen_canvas_measure_text_packed(rasen_canvas_t *c, const char *text) {

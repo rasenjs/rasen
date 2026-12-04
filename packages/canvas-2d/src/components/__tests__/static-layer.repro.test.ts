@@ -8,7 +8,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setReactiveRuntime } from '@rasenjs/core'
-// @ts-expect-error workspace 依赖在仓库根可用
 import { createReactiveRuntime } from '@rasenjs/reactive-signals'
 
 import { createMockContext, waitForAsync } from '../../test-utils'

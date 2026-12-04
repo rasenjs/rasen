@@ -16,29 +16,12 @@
  */
 
 import { getReactiveRuntime } from '@rasenjs/core'
-import {
-  RenderContext,
-  hasRenderContext,
-  type Bounds,
-  type RenderContextOptions
-} from './render-context'
+import { RenderContext, hasRenderContext, renderContextFor, type RenderContextOptions } from './render-context'
 import type { CanvasEventHandlers } from './events'
+import type { Bounds, Context2D } from './types-core'
 
-/**
- * domlike 画布表面 —— 替代 HTMLCanvasElement 的最小造型
- */
-export interface CanvasSurface {
-  readonly width: number
-  readonly height: number
-}
-
-/**
- * 复用 DOM 的 2D 绘制上下文，仅把 canvas 成员覆写为自实现的表面造型
- * （原生 canvas: HTMLCanvasElement 收窄为 width/height 视图）。
- */
-export type Context2D = Omit<CanvasRenderingContext2D, 'canvas'> & {
-  readonly canvas: CanvasSurface
-}
+// Re-exported so existing `import { Context2D } from './node'` keeps working.
+export type { Bounds, CanvasSurface, Context2D } from './types-core'
 
 /**
  * Canvas 宿主/场景节点
@@ -100,7 +83,7 @@ function ensureRenderContext(ctx: Context2D, options?: RenderContextOptions): Re
   if (!hasRenderContext(ctx)) {
     return new RenderContext(ctx, options)
   }
-  return RenderContext.for(ctx)
+  return renderContextFor(ctx)
 }
 
 /**
@@ -117,6 +100,11 @@ function attachNode(
   // The root has no drawing of its own: its default draw *is* the recursion.
   const drawSelf: (ctx: Context2D, drawChildren: () => void) => void =
     opts?.draw ?? ((_ctx, drawChildren) => drawChildren())
+
+  // Declared before the node literal: `remove()` closes over it, and a
+  // binding that is read by a closure should be visible where the closure is
+  // written, not only where it happens to run.
+  let stop: (() => void) | undefined
 
   const node: CanvasNode = {
     ctx,
@@ -165,7 +153,6 @@ function attachNode(
   }
 
   // 依赖 → 标脏（v1 全画布重绘；per-node 脏区后续优化）
-  let stop: (() => void) | undefined
   if (opts?.deps) {
     stop = getReactiveRuntime().subscribe(opts.deps, () => rc.markDirty())
   }
@@ -179,18 +166,28 @@ function attachNode(
  * dom <canvas> 桥与测试都经此把一个原始绘制上下文物化成真实的
  * 场景树根；组件一律通过 createNode 挂在这棵树下。
  *
- * 返回的根节点额外携带 `requestRedraw()`：宿主改了绘图缓冲尺寸等
- * 环境状态后显式请求重绘（替代旧的 'rasen:resize' 事件契约）。
+ * 根节点就是一个普通节点。宿主改绘图缓冲尺寸后要一帧重绘，用
+ * `requestRedraw(ctx)` —— 那本来就是 RenderContext 的能力，把它拷到根节点
+ * 上需要 `Object.assign`，而场景节点是静态布局对象、`Object.assign` 合并的是
+ * 字典：两套存储撞在同一个值上，读 `requestRedraw` 会按字典轨解析布局字段。
+ * 一个成员不值得给每个节点引入第二条存储路径。
  */
 export function createRoot(
   ctx: Context2D,
   options?: RenderContextOptions
-): CanvasNode & { requestRedraw(): void } {
+): CanvasNode {
   const rc = ensureRenderContext(ctx, options)
-  const root = attachNode(rc, ctx, null)
-  return Object.assign(root, {
-    requestRedraw: () => rc.requestRedraw()
-  })
+  return attachNode(rc, ctx, null)
+}
+
+/**
+ * 立刻同步重绘一帧。
+ *
+ * 宿主在改了绘图缓冲尺寸这类环境状态之后调用：尺寸变了就必须按新尺寸立刻
+ * 画一帧，否则会看到一帧拉伸或空白。
+ */
+export function requestRedraw(ctx: Context2D): void {
+  renderContextFor(ctx).requestRedraw()
 }
 
 /**

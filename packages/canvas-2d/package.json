@@ -11,6 +11,18 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
+    },
+    "./src/node": {
+      "types": "./src/node.ts",
+      "import": "./src/node.ts"
+    },
+    "./src/render-context": {
+      "types": "./src/render-context.ts",
+      "import": "./src/render-context.ts"
+    },
+    "./src/types-core": {
+      "types": "./src/types-core.ts",
+      "import": "./src/types-core.ts"
     }
   },
   "files": [
@@ -54,5 +66,6 @@
     "pixelmatch": "^5.3.0",
     "pngjs": "^7.0.0"
   },
-  "sideEffects": false
+  "sideEffects": false,
+  "fireflyts": "./src/index.ts"
 }

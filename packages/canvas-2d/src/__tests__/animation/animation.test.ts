@@ -10,9 +10,10 @@
 
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createCanvas } from '@napi-rs/canvas'
-import { ref } from '@vue/reactivity'
-import { rect, RenderContext, createRoot } from '../../index'
+import { ref as vueRef } from '@vue/reactivity'
+import { rect, RenderContext, createRoot, renderContextFor } from '../../index'
 import type { CanvasNode } from '../../node'
+import type { PropValue } from '@rasenjs/core'
 import {
   isRegionEmpty,
   hasContent,
@@ -23,6 +24,19 @@ import { useReactiveRuntime } from '@rasenjs/reactive-vue'
 
 // 设置响应式运行时
 useReactiveRuntime()
+
+/**
+ * Vue ref, typed so it is both writable (`.value`) and accepted as a
+ * `PropValue` by the canvas components. This file pulls in two adapter
+ * augmentations of core's `Ref` (vue here, signals via another test in the
+ * same program), so the merged interface no longer matches either shape
+ * structurally; the intersection keeps the writer working.
+ */
+function ref(value: number): { value: number } & PropValue<number>
+function ref(value: string): { value: string } & PropValue<string>
+function ref<T>(value: T): { value: T } & PropValue<T> {
+  return vueRef(value) as unknown as { value: T } & PropValue<T>
+}
 
 describe('动画和脏区域检测', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,7 +51,7 @@ describe('动画和脏区域检测', () => {
     ctx = canvas.getContext('2d')
     // 官方入口：从裸 ctx 物化渲染根（内部创建 RenderContext）
     root = createRoot(ctx)
-    renderContext = RenderContext.for(ctx)
+    renderContext = renderContextFor(ctx)
   })
 
   it('基础矩形移动 - 旧位置应被清除', async () => {

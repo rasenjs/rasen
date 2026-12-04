@@ -16,12 +16,12 @@
  */
 
 import type { HostHooks, TextHandle } from '@rasenjs/core'
-import { RenderContext } from './render-context'
+import { renderContextFor } from './render-context'
 import { createNode, type CanvasNode } from './node'
 
 /** 结构变化即标脏：场景树是数组，改数组不会自己触发重绘。 */
 function markDirty(node: CanvasNode): void {
-  RenderContext.for(node.ctx).markDirty()
+  renderContextFor(node.ctx).markDirty()
 }
 
 /**
@@ -32,7 +32,9 @@ function markDirty(node: CanvasNode): void {
  * 编码进节点本身的宿主（DOM 注释）有意义，场景节点以引用区分，故忽略。
  */
 function createMarker(parent: CanvasNode, kind: string): CanvasNode {
-  void kind
+  // `kind` is unused: a scene node is identified by reference, not by a marker
+  // payload. Referenced so the parameter stays part of the contract.
+  kind.length
   // Draws nothing, but stays transparent to the traversal: a marker is a
   // position, not a boundary — whatever ended up under it must still render.
   return createNode(parent, { draw: (_ctx, drawChildren) => drawChildren() })
@@ -115,7 +117,8 @@ function createText(
   parent: CanvasNode,
   content: string
 ): TextHandle<CanvasNode> {
-  void content
+  // The scene tree has no text nodes; `content` is part of the contract only.
+  content.length
   const node = createNode(parent, { draw: (_ctx, drawChildren) => drawChildren() })
   return { node, update: () => {} }
 }

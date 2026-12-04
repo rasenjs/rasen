@@ -56,6 +56,18 @@ void *rasen_canvas_widget(rasen_canvas_t *c);
 void rasen_canvas_reparent(void *widget, void *parent);
 
 /**
+ * How many strips the surface is split into, and which one to draw next.
+ *
+ * A full-frame RGB565 buffer is 153,600 B and no heap region on this board can
+ * serve a block that large, so the surface allocates one band and redraws the
+ * scene per band. Both functions are here (rather than hidden inside the flush)
+ * because the redraw has to happen between them: select, draw the whole scene,
+ * select the next.
+ */
+int32_t rasen_canvas_band_count(rasen_canvas_t *c);
+void rasen_canvas_band(rasen_canvas_t *c, int32_t index);
+
+/**
  * Run `cb` on the next LVGL timer tick.
  *
  * The frame source for `RenderContext`: drawing has to happen on the LVGL task,

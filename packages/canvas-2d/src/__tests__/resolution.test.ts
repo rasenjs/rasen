@@ -8,7 +8,7 @@
  * failure mode, so it is pinned here rather than left to a manual check.
  */
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { RenderContext } from '../render-context'
 
 /** A context that records the transform and clear calls it receives. */
