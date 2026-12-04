@@ -153,33 +153,65 @@ function tick(ctx: DeviceContext2D): any {
   draw(ctx)
 }
 
-/** Paint the current state. */
+/**
+ * Paint the current state.
+ *
+ * The surface is L8 — one byte per pixel, 256 levels of grey — because a
+ * 240x320 RGB565 frame is 150 KB and the C3 has no PSRAM. Colour therefore
+ * survives only as brightness, so the palette is chosen for **contrast**, not
+ * for hue: every element sits at least 40 levels from its neighbours. The
+ * original colours put the bird and the ground at the same luma (210), which
+ * is why the bird was invisible.
+ *
+ *   sky 58 · pipe 106 · ground 160 · bird 219 · eye 0 · score 255
+ */
 function draw(ctx: DeviceContext2D): any {
   const y = birdY / 100
   const px = pipeX / 100
 
   // Sky.
-  ctx.fillStyle = '#4EC0CA'
+  ctx.fillStyle = '#2C3E50'
   ctx.fillRect(0, 0, W, H)
 
   // Pipes: the gap is `gapY`..`gapY + PIPE_GAP`.
-  ctx.fillStyle = '#73BF2E'
+  ctx.fillStyle = '#5D6D7E'
   ctx.fillRect(px, 0, PIPE_W, gapY)
   ctx.fillRect(px, gapY + PIPE_GAP, PIPE_W, H - GROUND_H - gapY - PIPE_GAP)
+  // A darker lip on the gap edge so the opening reads as a pipe mouth rather
+  // than a plain rectangle.
+  ctx.fillStyle = '#3E4C5A'
+  ctx.fillRect(px - 3, gapY - 8, PIPE_W + 6, 8)
+  ctx.fillRect(px - 3, gapY + PIPE_GAP, PIPE_W + 6, 8)
 
   // Ground.
-  ctx.fillStyle = '#DED895'
+  ctx.fillStyle = '#A0A0A0'
   ctx.fillRect(0, H - GROUND_H, W, GROUND_H)
+  ctx.fillStyle = '#7A7A7A'
+  ctx.fillRect(0, H - GROUND_H, W, 4)
 
-  // Bird. A full circle is `0..2pi` clockwise; `6` with `ccw` would be a 16
-  // degree sliver, which is invisible at this size.
-  ctx.fillStyle = '#FFD93B'
+  // Bird: body, wing, beak, eye. At 11 px a bare circle reads as a dot, so the
+  // silhouette carries the shape.
+  ctx.fillStyle = '#FFE066'
   ctx.beginPath()
   ctx.arc(BIRD_X, y, BIRD_R, 6283)
   ctx.fill()
+  // Wing: a smaller circle offset back and down, in a darker tone.
+  ctx.fillStyle = '#D9A93B'
+  ctx.beginPath()
+  ctx.arc(BIRD_X - 4, y + 2, 6, 6283)
+  ctx.fill()
+  // Beak: a triangle pointing forward.
+  ctx.fillStyle = '#E07A2F'
+  ctx.beginPath()
+  ctx.moveTo(BIRD_X + BIRD_R - 2, y - 2)
+  ctx.lineTo(BIRD_X + BIRD_R + 7, y + 1)
+  ctx.lineTo(BIRD_X + BIRD_R - 2, y + 4)
+  ctx.closePath()
+  ctx.fill()
+  // Eye.
   ctx.fillStyle = '#000000'
   ctx.beginPath()
-  ctx.arc(BIRD_X + 4, y - 3, 3, 6283)
+  ctx.arc(BIRD_X + 4, y - 4, 3, 6283)
   ctx.fill()
 
   // Score.
@@ -189,8 +221,11 @@ function draw(ctx: DeviceContext2D): any {
   ctx.fillText(`${score}`, W / 2, 40)
 
   if (alive === 0) {
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(0, 130, W, 40)
+    ctx.fillStyle = '#FFFFFF'
     ctx.font = '16px sans-serif'
-    ctx.fillText('GAME OVER', W / 2, 140)
+    ctx.fillText('GAME OVER', W / 2, 145)
   }
 }
 
