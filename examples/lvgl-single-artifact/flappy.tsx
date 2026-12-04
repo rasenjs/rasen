@@ -221,21 +221,39 @@ function draw(ctx: DeviceContext2D): any {
   ctx.textAlign = 'center'
   fillText(ctx, `${score}`, W / 2, 40)
 
+  // The board has no touchscreen and no on-screen affordance, so the start
+  // condition has to be written down. Without this the first frame is a bird
+  // hanging motionless in the sky and nothing tells the player that a button
+  // exists.
+  if (started === 0 && alive === 1) {
+    ctx.fillStyle = '#000000'
+    fillRect(ctx, 0, 150, W, 44)
+    ctx.fillStyle = '#FFFFFF'
+    ctx.textAlign = 'center'
+    ctx.font = '16px sans-serif'
+    fillText(ctx, 'PRESS UP', W / 2, 158)
+    ctx.font = '14px sans-serif'
+    fillText(ctx, 'TO FLAP', W / 2, 178)
+  }
+
   if (alive === 0) {
     ctx.fillStyle = '#000000'
-    fillRect(ctx, 0, 130, W, 40)
+    fillRect(ctx, 0, 130, W, 44)
     ctx.fillStyle = '#FFFFFF'
+    ctx.textAlign = 'center'
     ctx.font = '16px sans-serif'
-    fillText(ctx, 'GAME OVER', W / 2, 145)
+    fillText(ctx, 'GAME OVER', W / 2, 138)
+    ctx.font = '14px sans-serif'
+    fillText(ctx, 'PRESS UP', W / 2, 158)
   }
 }
 
 /** Flap, or restart when dead. */
 function flap(): any {
-  if (alive === 0) {
-    reset()
-    return
-  }
+  // One press does both: a dead bird is reset *and* launched. Resetting alone
+  // left the player on the start screen needing a second press, which reads as
+  // "the button stopped working".
+  if (alive === 0) reset()
   started = 1
   birdV = FLAP
 }

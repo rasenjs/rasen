@@ -707,6 +707,25 @@ single widget and registers as the focus ring's **key sink**: the three physical
 buttons deliver `LV_KEY_*` codes to it instead of walking the ring. A game wants
 UP to flap, not to tab to the next widget.
 
+### The frame clock
+
+`onFrame` is an animation, so the host keeps the timer armed for as long as the
+hook exists. The reactive path is the other case: a scene that marked itself
+dirty sets a pending frame, and that stops on its own once the scene settles.
+
+Gating the re-arm on the pending frame alone is a trap. `RenderContext.requestRedraw`
+draws synchronously and never marks the scene dirty, so the first tick consumed
+the pending frame that `addRoot` had set, the second found nothing, and the loop
+stopped — the game froze on its opening frame with no error anywhere.
+
+### Text alignment
+
+`fillText` reads `textAlign` from the context, and the C side maps it onto a
+LovyanGFX text datum. A centred call passes `x = width / 2`, so leaving
+`textAlign` at its `left` default draws the string off the right edge: the
+prompt is painted, the pixels are outside the surface, and the screen shows an
+empty box. Set `textAlign` before every centred `fillText`.
+
 ### Fixed point
 
 FireflyTS refuses both implicit `f64 -> i32` and `i32 -> f64` conversions, and
@@ -745,6 +764,8 @@ and `rasen_canvas_on_key` therefore hold `void *` and dispatch through
 | Canvas on device | 240x320 L8, frame loop at ~110 ms, 35 s soak: 0 panics, 0 OOM |
 | Canvas pixels | `sky=58 ground=160 body=219 wing=170 eye=0` — the palette as designed |
 | Canvas input | `LV_KEY_UP` reaches `onKey` through the key sink; a flap starts the run |
+| Canvas frame loop | re-arms while an `onFrame` hook exists; the game animates without a key press |
+| Canvas text | `fillText` honours `textAlign`; the start and game-over prompts are centred and legible |
 
 ## 8. Usage
 

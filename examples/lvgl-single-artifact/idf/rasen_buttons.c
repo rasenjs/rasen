@@ -67,6 +67,7 @@ static void button_task(void *arg) {
             case BSP_BTN_OK: key = LV_KEY_ENTER; break;
         }
         if (!rasen_focus_key_sink(rasen_focus_focused(), key)) {
+            ESP_LOGI(TAG, "btn %d key %u -> focus nav", (int)msg.btn, (unsigned)key);
             switch (msg.btn) {
                 case BSP_BTN_UP:
                     rasen_focus_prev();
@@ -78,6 +79,8 @@ static void button_task(void *arg) {
                     rasen_focus_activate();
                     break;
             }
+        } else {
+            ESP_LOGI(TAG, "btn %d key %u -> key sink", (int)msg.btn, (unsigned)key);
         }
         bsp_lvgl_unlock();
         ESP_LOGI(TAG, "btn %d -> focus %d", (int)msg.btn, rasen_focus_current());

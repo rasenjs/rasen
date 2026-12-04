@@ -226,10 +226,14 @@ function frameTick(): any {
   const rc = getRenderContext(ctx)
   rc.requestRedraw()
   flushCanvas(ctx)
-  // Re-arm only if the scene asked for another frame. `RenderContext` sets
-  // `pendingFrame` through `lvglSchedule`; a static scene leaves it undefined
-  // and the timer stops, which is what keeps an idle canvas off the CPU.
+  // Two things can want the next frame. A scene that marked itself dirty sets
+  // `pendingFrame`; that is the reactive path, and it stops on its own once the
+  // scene settles. An `onFrame` hook is the other: it is by definition an
+  // animation, so it wants every frame until it is unmounted. Without the
+  // second case the loop ran exactly twice — the first tick consumed the
+  // `pendingFrame` that `addRoot` had set, the second found nothing and never
+  // re-armed, so the game froze on its opening frame.
   const next = pendingFrame
   pendingFrame = undefined
-  if (next !== undefined) scheduleFrame(frameTick)
+  if (next !== undefined || frameHook !== undefined) scheduleFrame(frameTick)
 }
