@@ -171,14 +171,15 @@ function draw(ctx: DeviceContext2D): any {
   ctx.fillStyle = '#DED895'
   ctx.fillRect(0, H - GROUND_H, W, GROUND_H)
 
-  // Bird.
+  // Bird. A full circle is `0..2pi` clockwise; `6` with `ccw` would be a 16
+  // degree sliver, which is invisible at this size.
   ctx.fillStyle = '#FFD93B'
   ctx.beginPath()
-  ctx.arc(BIRD_X, y, BIRD_R, 0, 6, 1)
+  ctx.arc(BIRD_X, y, BIRD_R, 6283)
   ctx.fill()
   ctx.fillStyle = '#000000'
   ctx.beginPath()
-  ctx.arc(BIRD_X + 4, y - 3, 3, 0, 6, 1)
+  ctx.arc(BIRD_X + 4, y - 3, 3, 6283)
   ctx.fill()
 
   // Score.

@@ -196,7 +196,15 @@ export interface DeviceContext2D {
   lineTo(x: number, y: number): any
   quadraticCurveTo(cx: number, cy: number, x: number, y: number): any
   bezierCurveTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): any
-  arc(x: number, y: number, r: number, a0: number, a1: number, ccw?: any): any
+  /**
+   * Angles are **milliradians**, not radians.
+   *
+   * The C side takes i32 (a float parameter would land in the FP argument
+   * registers, which the AOT caller does not fill), and FireflyTS refuses an
+   * implicit f64 -> i32 conversion, so a caller cannot pass `2 * Math.PI`
+   * either. A full circle is 6283.
+   */
+  arc(x: number, y: number, r: number, a1: number): any
   arcTo(x1: number, y1: number, x2: number, y2: number, r: number): any
   rect(x: number, y: number, w: number, h: number): any
   fill(): any
@@ -260,11 +268,12 @@ export function createContext(handle: number, width: number, height: number): De
       rasen_canvas_quadratic_to(handle, cx, cy, x, y),
     bezierCurveTo: (c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number) =>
       rasen_canvas_bezier_to(handle, c1x, c1y, c2x, c2y, x, y),
-    // Angles are radians in the DOM API; the C side takes milliradians because
-    // its parameters are i32 (a float parameter would land in the FP argument
-    // registers, which the AOT caller does not fill).
-    arc: (x: number, y: number, r: number, a0: number, a1: number, ccw: any) =>
-      rasen_canvas_arc(handle, x, y, r, (a0 * 1000) | 0, (a1 * 1000) | 0, ccw === 1),
+    // Angles are **milliradians**, not radians: the C side takes i32 (a float
+    // parameter would land in the FP argument registers, which the AOT caller
+    // does not fill), and FireflyTS refuses an implicit f64 -> i32 conversion,
+    // so a caller cannot pass `2 * Math.PI` either. A full circle is 6283.
+    arc: (x: number, y: number, r: number, a1: number) =>
+      rasen_canvas_arc(handle, x, y, r, 0, a1, a1 < 0),
     arcTo: (x1: number, y1: number, x2: number, y2: number, r: number) =>
       rasen_canvas_arc_to(handle, x1, y1, x2, y2, r),
     rect: (x: number, y: number, w: number, h: number) => rasen_canvas_rect(handle, x, y, w, h),
@@ -412,7 +421,7 @@ export interface Context2D {
   lineTo(x: number, y: number): any
   quadraticCurveTo(cx: number, cy: number, x: number, y: number): any
   bezierCurveTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): any
-  arc(x: number, y: number, r: number, a0: number, a1: number, ccw?: any): any
+  arc(x: number, y: number, r: number, a1: number): any
   arcTo(x1: number, y1: number, x2: number, y2: number, r: number): any
   rect(x: number, y: number, w: number, h: number): any
   fill(): any
