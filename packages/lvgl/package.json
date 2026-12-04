@@ -61,6 +61,7 @@
     "@babel/parser": "^7.29.0",
     "@babel/traverse": "^7.29.0",
     "@babel/types": "^7.29.0",
+    "@rasenjs/canvas-2d": "workspace:^",
     "@rasenjs/core": "workspace:^"
   },
   "devDependencies": {

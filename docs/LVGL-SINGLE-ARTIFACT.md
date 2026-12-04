@@ -596,6 +596,49 @@ used as a value into a closure object whose first word is a magic number. The
 call jumped to `0x3fc96d98` in the data segment. The C side now holds `void *`
 and dispatches through `ff$call`.
 
+**A method-shorthand literal was lowered to a dictionary under a static
+annotation.** This is the one that took the longest, and it is the root cause of
+the whole `0x00040030` family. `tsparse` lowers every object literal containing
+a method shorthand to `dictlit`, because a shorthand method's `this` needs a
+dynamically bound receiver. But when the annotation names a known interface the
+layout is static, and the literal stayed a dict while the variable carried a
+`refClass`. `o.m` then emitted `ldFld` with a layout index and read the dict's
+header word — `0x4000002B` — and the call jumped into it. `sema.ts` now has
+`staticLayoutOf`, which restores a static-key `dictlit` to an `objlit` and moves
+its shorthand methods to the closure-field track (`ff$call` carries no receiver,
+so `this` is captured). Both the `let` path and the assignment path use it.
+
+Three smaller bugs fell out of the same investigation:
+
+- **Nested object literals were not seeded.** `ctx: { width, height }` inside an
+  annotated literal stayed a dict, so `o.ctx.width` read the dict header.
+  `validateObjlit` now recurses when the field annotation names a known
+  interface.
+- **Interface method-slot arguments were not seeded.** `rc.addRoot(root)` passed
+  a literal that fell to the dict track. The `vfsig` path now calls
+  `seedArgObjlit` with the field's `fn` annotation.
+- **A function's return annotation did not carry its class.** `getRenderContext(ctx):
+  RenderContext` lost the class, so `rc.requestRedraw()` compiled to
+  `ff$dictGetStr` + `ff$callM` instead of `ldFld` + `ff$call`. `retRefClass` is
+  now set from the annotation — except for `any`, which is the "no class
+  information" annotation and would otherwise make the promise shims
+  (`p.then` / `p.catch`) think they had a static layout.
+
+**`declare` is a reserved word to the transpiler.** `sema.ts` had a local helper
+named `declare`, and Bun's TypeScript transpiler deletes `declare(...)` calls as
+type declarations. `declareLetsForInfer` therefore never registered `let`
+bindings, and any `let` inside an object-literal method body was invisible
+("未定义的标识符 'sum'"). Renamed to `declareVar`; five previously-failing tests
+pass. Never name a runtime function `declare`, `type`, `interface`, `namespace`,
+`module`, `abstract`, `readonly`, `keyof`, `infer`, `is`, `asserts`, `satisfies`,
+or `unique` in a `.ts` file.
+
+**Identity-only builtins demoted a class.** `roots.indexOf(node)` passes a class
+instance to a `ref` parameter with no `refClass`, and `taintClassOf` demoted the
+whole class to dict allocation — even though `indexOf` only compares the
+reference and never stores it. `ff$arrIndexOf` / `ff$arrLastIndexOf` /
+`ff$arrIncludes` are now exempt.
+
 ### 5.11 A diagnostic that lied
 
 `ESP_LOGI("rasen_canvas", "fill_rect %.0f,%.0f %.0fx%.0f", x, y, w, h)` printed
@@ -694,12 +737,13 @@ and `rasen_canvas_on_key` therefore hold `void *` and dispatch through
 | FireflyTS on the lowered TS | `✓ 汇编已写入 out.S（函数 24，全局 4，字符串 5）` |
 | `ff$gcRoots` marks every closure handle | 3 `ff$mark` calls for 3 closures |
 | C3 build script | only LVGL / rasen symbols unresolved — FireflyTS side complete |
-| FireflyTS regression | 74 pass / 6 fail (`exc`, missing xtensa toolchain — pre-existing) |
+| FireflyTS regression | 79 pass / 1 fail (`exc-linux break/continue 穿 finally` — pre-existing) |
 | Device, hoisted | 1 reset (the flash), 0 panics, 6 widgets, buttons drive signals |
 | Device, `--no-hoist` | same tree, same behaviour, styles resolved by name at runtime |
 | Erasure tests | 33 pass (`packages/compiler/src/__tests__/erase.test.ts`) |
 | Lowering tests | 45 pass (`packages/lvgl/src/aot/__tests__/`) |
-| Canvas on device | 240x320 L8, frame loop at ~110 ms, 30 s soak: 0 panics, 0 OOM |
+| Canvas on device | 240x320 L8, frame loop at ~110 ms, 35 s soak: 0 panics, 0 OOM |
+| Canvas pixels | `sky=58 ground=160 body=219 wing=170 eye=0` — the palette as designed |
 | Canvas input | `LV_KEY_UP` reaches `onKey` through the key sink; a flap starts the run |
 
 ## 8. Usage

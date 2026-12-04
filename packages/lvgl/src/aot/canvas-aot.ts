@@ -24,7 +24,9 @@
  * looks right in `examples/canvas-2d` looks right here.
  */
 
-import type { CanvasNode, Context2D } from './canvas'
+import { createNode } from './canvas-2d'
+import { CanvasNode } from './canvas-2d'
+import { DeviceContext2D } from './canvas'
 
 /** A component: props in, a mountable that draws into a scene node. */
 /**
@@ -62,8 +64,8 @@ export interface RectProps {
  */
 export const rect: Component2D<RectProps> = (props: RectProps) => {
   return (parent: CanvasNode): Mounted => {
-    const node = parent.child({
-      draw: (ctx: Context2D) => {
+    const node = createNode(parent, {
+      draw: (ctx: DeviceContext2D) => {
         const r = props.cornerRadius
         if (r !== undefined && r > 0) {
           roundedRectPath(ctx, props.x, props.y, props.width, props.height, r)
@@ -105,8 +107,8 @@ export interface CircleProps {
 
 export const circle: Component2D<CircleProps> = (props: CircleProps) => {
   return (parent: CanvasNode): Mounted => {
-    const node = parent.child({
-      draw: (ctx: Context2D) => {
+    const node = createNode(parent, {
+      draw: (ctx: DeviceContext2D) => {
         ctx.beginPath()
         ctx.arc(props.x, props.y, props.radius, 6283)
         if (props.fill !== undefined) {
@@ -137,11 +139,11 @@ export interface TextProps {
 
 export const text: Component2D<TextProps> = (props: TextProps) => {
   return (parent: CanvasNode): Mounted => {
-    const node = parent.child({
-      draw: (ctx: Context2D) => {
+    const node = createNode(parent, {
+      draw: (ctx: DeviceContext2D) => {
         ctx.font = props.font !== undefined ? props.font : '16px sans-serif'
-        ctx.textAlign = props.textAlign !== undefined ? props.textAlign : 'left'
-        ctx.textBaseline = props.textBaseline !== undefined ? props.textBaseline : 'top'
+        ctx.textAlign = (props.textAlign !== undefined ? props.textAlign : 'left') as CanvasTextAlign
+        ctx.textBaseline = (props.textBaseline !== undefined ? props.textBaseline : 'top') as CanvasTextBaseline
         ctx.fillStyle = props.fill !== undefined ? props.fill : '#ffffff'
         ctx.fillText(props.text, props.x, props.y)
       }
@@ -152,7 +154,7 @@ export const text: Component2D<TextProps> = (props: TextProps) => {
 
 /** The rounded-rectangle path, matching `@rasenjs/canvas-2d`'s `rect`. */
 function roundedRectPath(
-  ctx: Context2D,
+  ctx: DeviceContext2D,
   x: number,
   y: number,
   width: number,

@@ -373,105 +373,6 @@ function baselineCode(baseline: string): number {
   return 0
 }
 
-// ─── Scene tree ────────────────────────────────────────────────────────────
-//
-// A minimal scene tree, in the AOT subset. `@rasenjs/canvas-2d` has a richer
-// one (bounds, hit testing, pointer dispatch, reactive deps); none of that can
-// run here, and none of it is needed to draw. What is needed is a node that
-// knows how to draw itself and a parent that draws its children in order.
-
-/**
- * A node in the scene tree.
- *
- * `draw` receives the context and a `drawChildren` callback, so a container
- * decides *where* in its own state the subtree renders — the same contract
- * `@rasenjs/canvas-2d` uses, which is what lets a `group` compose transforms.
- */
-export interface CanvasNode {
-  readonly ctx: Context2D
-  readonly parent: CanvasNode | null
-  readonly children: CanvasNode[]
-  draw(ctx: Context2D): any
-  remove(): any
-  /** Create a child node. */
-  child(opts: { draw: (ctx: Context2D, drawChildren: () => any) => any }): any
-}
-
-/** The context interface the components are written against. */
-export interface Context2D {
-  readonly canvas: { width: number; height: number }
-  fillStyle: string
-  strokeStyle: string
-  lineWidth: number
-  globalAlpha: number
-  font: string
-  textAlign: string
-  textBaseline: string
-  save(): any
-  restore(): any
-  translate(x: number, y: number): any
-  scale(sx: number, sy: number): any
-  rotate(radians: number): any
-  transform(a: number, b: number, c: number, d: number, e: number, f: number): any
-  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): any
-  resetTransform(): any
-  beginPath(): any
-  closePath(): any
-  moveTo(x: number, y: number): any
-  lineTo(x: number, y: number): any
-  quadraticCurveTo(cx: number, cy: number, x: number, y: number): any
-  bezierCurveTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): any
-  arc(x: number, y: number, r: number, a1: number): any
-  arcTo(x1: number, y1: number, x2: number, y2: number, r: number): any
-  rect(x: number, y: number, w: number, h: number): any
-  fill(): any
-  stroke(): any
-  fillRect(x: number, y: number, w: number, h: number): any
-  strokeRect(x: number, y: number, w: number, h: number): any
-  clearRect(x: number, y: number, w: number, h: number): any
-  fillText(text: string, x: number, y: number): any
-  measureText(text: string): { width: number; height: number }
-}
-
-/**
- * Create a scene node.
- *
- * The root has no drawing of its own: its `draw` is the recursion. A child
- * decides where its subtree renders by calling `drawChildren` inside its own
- * `save`/`restore`.
- */
-export function createSceneNode(
-  ctx: Context2D,
-  parent: CanvasNode | null,
-  draw?: (ctx: Context2D, drawChildren: () => any) => any
-): CanvasNode {
-  const children: CanvasNode[] = []
-  const self: CanvasNode = {
-    ctx,
-    parent,
-    children,
-    draw(c: Context2D) {
-      const drawSelf = draw !== undefined ? draw : (_c: Context2D, dc: () => any) => dc()
-      drawSelf(c, () => {
-        for (let i = 0; i < children.length; i++) children[i].draw(c)
-      })
-    },
-    remove() {
-      if (parent !== null) {
-        const i = parent.children.indexOf(self)
-        if (i >= 0) parent.children.splice(i, 1)
-      }
-    },
-    child(opts) {
-      // No local: FireflyTS cannot read a local back after a nested call in the
-      // same scope. The node is pushed and returned in one expression.
-      children.push(createSceneNode(ctx, self, opts.draw))
-      return children[children.length - 1]
-    }
-  }
-  return self
-}
-
 // ─── Surface ───────────────────────────────────────────────────────────────
 
 /**
@@ -521,6 +422,52 @@ export function canvasWidget(handle: number): number {
 /** Mark the surface dirty so LVGL re-blits it. */
 export function flushCanvas(ctx: DeviceContext2D): any {
   rasen_canvas_flush(ctx.handle)
+}
+
+/**
+ * Paint the whole surface black.
+ *
+ * A direct C call rather than `ctx.clearRect(0, 0, w, h)`: a call through an
+ * interface member is a dynamic call, and the AOT ABI caps those at three
+ * arguments. The surface has no alpha channel, so "clear" is "paint the
+ * background" — there is no transparent hole to represent.
+ */
+/**
+ * Fill a rectangle.
+ *
+ * A free function, not `ctx.fillRect(...)`: a call through an interface member
+ * is a dynamic call, and the AOT ABI caps those at three arguments. Four
+ * coordinates do not fit, so the host calls this instead.
+ */
+export function fillRect(ctx: DeviceContext2D, x: number, y: number, w: number, h: number): any {
+  rasen_canvas_set_fill(ctx.handle, parseColor(currentContext.fillStyle))
+  rasen_canvas_set_alpha(ctx.handle, currentContext.globalAlpha * 1000)
+  rasen_canvas_fill_rect(ctx.handle, x, y, w, h)
+}
+
+/**
+ * Draw an arc.
+ *
+ * A free function for the same reason as `fillRect`: four arguments do not fit
+ * the dynamic-call ABI. Angles are milliradians; a full circle is 6283.
+ */
+export function arc(ctx: DeviceContext2D, x: number, y: number, r: number, a1: number): any {
+  rasen_canvas_arc(ctx.handle, x, y, r, 0, a1, a1 < 0)
+}
+
+/** Draw text at a point, using the context's current font and alignment. */
+export function fillText(ctx: DeviceContext2D, text: string, x: number, y: number): any {
+  rasen_canvas_set_fill(ctx.handle, parseColor(currentContext.fillStyle))
+  rasen_canvas_set_font_size(ctx.handle, parseFontSize(currentContext.font))
+  rasen_canvas_set_text_align(ctx.handle, alignCode(currentContext.textAlign))
+  rasen_canvas_set_text_baseline(ctx.handle, baselineCode(currentContext.textBaseline))
+  rasen_canvas_fill_text(ctx.handle, text, x, y)
+}
+
+export function clearSurface(ctx: DeviceContext2D): any {
+  rasen_canvas_set_fill(ctx.handle, 0x000000)
+  rasen_canvas_set_alpha(ctx.handle, 1000)
+  rasen_canvas_fill_rect(ctx.handle, 0, 0, ctx.canvas.width, ctx.canvas.height)
 }
 
 /**

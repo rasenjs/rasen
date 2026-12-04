@@ -33,6 +33,7 @@ cp "$REPO/packages/lvgl/src/aot/runtime.ts" "$AOT/rasen_lvgl.ts"
 cp "$REPO/packages/lvgl/src/aot/canvas.ts" "$AOT/canvas.ts"
 cp "$REPO/packages/lvgl/src/aot/canvas-host.ts" "$AOT/canvas-host.ts"
 cp "$REPO/packages/lvgl/src/aot/canvas-aot.ts" "$AOT/canvas-aot.ts"
+cp "$REPO/packages/lvgl/src/aot/canvas-2d.ts" "$AOT/canvas-2d.ts"
 
 # FireflyTS resolves a bare package name by walking up from the importing file
 # looking for node_modules. The generated app lives in the ai-passport tree, so

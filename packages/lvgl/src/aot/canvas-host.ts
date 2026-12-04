@@ -23,8 +23,10 @@
  * callback.
  */
 
-import { createCanvasHandle, createContext, canvasWidget, flushCanvas, createSceneNode, scheduleFrame } from './canvas'
-import type { CanvasNode, Context2D, DeviceContext2D } from './canvas'
+import { createRoot, createNode, getRenderContext } from './canvas-2d'
+import { CanvasNode } from './canvas-2d'
+import { createCanvasHandle, createContext, canvasWidget, flushCanvas, clearSurface, scheduleFrame } from './canvas'
+import { DeviceContext2D } from './canvas'
 
 declare function rasen_canvas_reparent(widget: number, parent: number): any
 declare function rasen_canvas_on_key(widget: number, handler: any): any
@@ -99,7 +101,12 @@ export function canvas(props: LvglCanvasProps, children: Array<(parent: CanvasNo
     keyHook = onKey
     rasen_canvas_on_key(canvasWidgetHandle, keyDispatch)
 
-    const root = createSceneNode(ctx as unknown as Context2D, null, undefined)
+    // The scene root comes from `@rasenjs/canvas-2d`, not from a local copy:
+    // that package owns the traversal, the dirty flag and the frame schedule,
+    // and a second implementation of the same three things is a second set of
+    // bugs. The only thing this host supplies is *when* a frame runs — the LVGL
+    // timer — and *where* the pixels go — the LovyanGFX surface.
+    const root = createRoot(ctx, { schedule: lvglSchedule })
 
     // Mount the children. Each returns an unmount function, which this host
     // does not use: a canvas lives as long as the screen does.
@@ -112,12 +119,19 @@ export function canvas(props: LvglCanvasProps, children: Array<(parent: CanvasNo
       mount(root)
     }
 
-    // First frame: the tree exists but nothing has drawn it yet.
+    // The per-frame hook is a scene node, and it is the *first* one: the
+    // traversal draws children in order, so the hook paints the background and
+    // the declarative children land on top of it. Putting the hook outside the
+    // tree would not work — `RenderContext.draw` clears the surface before it
+    // traverses, so anything painted before the call is erased.
     frameCtx = ctx
     frameRoot = root
     frameHook = onFrame
     frameW = width
     frameH = height
+    if (onFrame !== undefined) createNode(root, { draw: hookDraw })
+
+    // First frame: the tree exists but nothing has drawn it yet.
     frameTick()
 
     return canvasWidgetHandle
@@ -156,17 +170,66 @@ export function keyDispatch(key: number): any {
 export let frameW = 0
 export let frameH = 0
 
-/** One frame. Called by the C timer, not by a closure. */
-function frameTick(): any {
-  const ctx = frameCtx
-  const root = frameRoot
-  if (ctx === undefined || root === undefined) return
-  // Clear first: the hook paints the scene, and a clear afterwards would erase
-  // it. The declarative children draw on top of whatever the hook left behind.
-  ctx.clearRect(0, 0, frameW, frameH)
+/**
+ * The frame source handed to `RenderContext`.
+ *
+ * `@rasenjs/canvas-2d` asks its host for one thing: "call me before the next
+ * frame". On the device that is the LVGL timer — the same 60 Hz the panel
+ * refreshes at — so the contract is `rasen_canvas_schedule`, which arms a
+ * one-shot timer and returns nothing to cancel with.
+ *
+ * The cancel function is therefore a no-op: a scheduled frame that nobody wants
+ * still runs, and `RenderContext` guards against drawing twice by clearing its
+ * own pending flag first. A real cancel would need the C side to hand back a
+ * timer handle, which is a change to the surface API for a case that does not
+ * arise — the canvas lives as long as the screen does.
+ */
+function lvglSchedule(cb: (now: number) => void): () => void {
+  pendingFrame = cb
+  scheduleFrame(frameTick)
+  return noopCancel
+}
+
+function noopCancel(): any {}
+
+/** The callback `RenderContext` wants run on the next tick. */
+export let pendingFrame: ((now: number) => void) | undefined = undefined
+
+/**
+ * The scene node that runs the game hook.
+ *
+ * A node rather than a call before the traversal, because `RenderContext.draw`
+ * clears the surface first: anything painted outside the traversal is erased.
+ * Being the first child means the hook paints the background and the
+ * declarative children land on top of it.
+ */
+function hookDraw(ctx: DeviceContext2D): any {
   const hook = frameHook
   if (hook !== undefined) hook(ctx)
-  root.draw(ctx as unknown as Context2D)
+}
+
+/**
+ * One frame. Called by the C timer, not by a closure.
+ *
+ * `requestRedraw` is synchronous — it clears, traverses the roots and returns —
+ * which is what lets the frame be blitted immediately afterwards. A deferred
+ * draw would clear the buffer after the hook had already painted into it.
+ */
+function frameTick(): any {
+  const ctx = frameCtx
+  if (ctx === undefined) return
+  // Clear here, not inside `RenderContext.draw`: `clearRect` takes four
+  // arguments and a call through an interface member is a dynamic call, which
+  // the AOT ABI caps at three. The host owns the concrete context, so it calls
+  // the C function directly.
+  clearSurface(ctx)
+  const rc = getRenderContext(ctx)
+  rc.requestRedraw()
   flushCanvas(ctx)
-  scheduleFrame(frameTick)
+  // Re-arm only if the scene asked for another frame. `RenderContext` sets
+  // `pendingFrame` through `lvglSchedule`; a static scene leaves it undefined
+  // and the timer stops, which is what keeps an idle canvas off the CPU.
+  const next = pendingFrame
+  pendingFrame = undefined
+  if (next !== undefined) scheduleFrame(frameTick)
 }

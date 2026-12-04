@@ -32,7 +32,8 @@
 import { com } from '@rasenjs/core'
 import { run } from '@rasenjs/lvgl'
 import { canvas } from './canvas-host'
-import type { DeviceContext2D } from './canvas'
+import { fillRect, arc, fillText } from './canvas'
+import { DeviceContext2D } from './canvas'
 
 // ─── Host functions ────────────────────────────────────────────────────────
 
@@ -171,34 +172,34 @@ function draw(ctx: DeviceContext2D): any {
 
   // Sky.
   ctx.fillStyle = '#2C3E50'
-  ctx.fillRect(0, 0, W, H)
+  fillRect(ctx, 0, 0, W, H)
 
   // Pipes: the gap is `gapY`..`gapY + PIPE_GAP`.
   ctx.fillStyle = '#5D6D7E'
-  ctx.fillRect(px, 0, PIPE_W, gapY)
-  ctx.fillRect(px, gapY + PIPE_GAP, PIPE_W, H - GROUND_H - gapY - PIPE_GAP)
+  fillRect(ctx, px, 0, PIPE_W, gapY)
+  fillRect(ctx, px, gapY + PIPE_GAP, PIPE_W, H - GROUND_H - gapY - PIPE_GAP)
   // A darker lip on the gap edge so the opening reads as a pipe mouth rather
   // than a plain rectangle.
   ctx.fillStyle = '#3E4C5A'
-  ctx.fillRect(px - 3, gapY - 8, PIPE_W + 6, 8)
-  ctx.fillRect(px - 3, gapY + PIPE_GAP, PIPE_W + 6, 8)
+  fillRect(ctx, px - 3, gapY - 8, PIPE_W + 6, 8)
+  fillRect(ctx, px - 3, gapY + PIPE_GAP, PIPE_W + 6, 8)
 
   // Ground.
   ctx.fillStyle = '#A0A0A0'
-  ctx.fillRect(0, H - GROUND_H, W, GROUND_H)
+  fillRect(ctx, 0, H - GROUND_H, W, GROUND_H)
   ctx.fillStyle = '#7A7A7A'
-  ctx.fillRect(0, H - GROUND_H, W, 4)
+  fillRect(ctx, 0, H - GROUND_H, W, 4)
 
   // Bird: body, wing, beak, eye. At 11 px a bare circle reads as a dot, so the
   // silhouette carries the shape.
   ctx.fillStyle = '#FFE066'
   ctx.beginPath()
-  ctx.arc(BIRD_X, y, BIRD_R, 6283)
+  arc(ctx, BIRD_X, y, BIRD_R, 6283)
   ctx.fill()
   // Wing: a smaller circle offset back and down, in a darker tone.
   ctx.fillStyle = '#D9A93B'
   ctx.beginPath()
-  ctx.arc(BIRD_X - 4, y + 2, 6, 6283)
+  arc(ctx, BIRD_X - 4, y + 2, 6, 6283)
   ctx.fill()
   // Beak: a triangle pointing forward.
   ctx.fillStyle = '#E07A2F'
@@ -211,21 +212,21 @@ function draw(ctx: DeviceContext2D): any {
   // Eye.
   ctx.fillStyle = '#000000'
   ctx.beginPath()
-  ctx.arc(BIRD_X + 4, y - 4, 3, 6283)
+  arc(ctx, BIRD_X + 4, y - 4, 3, 6283)
   ctx.fill()
 
   // Score.
   ctx.fillStyle = '#FFFFFF'
   ctx.font = '24px sans-serif'
   ctx.textAlign = 'center'
-  ctx.fillText(`${score}`, W / 2, 40)
+  fillText(ctx, `${score}`, W / 2, 40)
 
   if (alive === 0) {
     ctx.fillStyle = '#000000'
-    ctx.fillRect(0, 130, W, 40)
+    fillRect(ctx, 0, 130, W, 40)
     ctx.fillStyle = '#FFFFFF'
     ctx.font = '16px sans-serif'
-    ctx.fillText('GAME OVER', W / 2, 145)
+    fillText(ctx, 'GAME OVER', W / 2, 145)
   }
 }
 
