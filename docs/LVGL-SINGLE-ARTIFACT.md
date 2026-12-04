@@ -656,8 +656,8 @@ object's pixel buffer through an `LGFX_Sprite` that wraps it.
 ```
 ST7789P3 panel
   └── LVGL display (flush callback owns SPI)
-        └── lv_canvas  (240x320, L8)
-              └── LGFX_Sprite  (wraps lv_canvas_get_buf())
+        └── lv_canvas  (240x320, RGB565, banded)
+              └── LGFX_Sprite  (wraps the band buffer)
                     └── LovyanGFX draw calls
 ```
 
@@ -666,12 +666,16 @@ allocation and no copy. After drawing, `lv_obj_invalidate` asks LVGL to blit the
 buffer to the panel — drawing and blitting stay separate because LVGL must not
 be written to from inside a draw callback.
 
-**L8, not RGB565.** The C3 has no PSRAM. A 240x320 RGB565 buffer is 150 KB, and
-the largest free block after LVGL and the BSP is about 96 KB. L8 is 75 KB and
-fits. The cost is that LovyanGFX draws in 8-bit greyscale, so the canvas API
-takes colours and reduces them to luma. That is enough for a game silhouette and
-not enough for a photo; a future revision could use a smaller RGB565 canvas or a
-paletted format.
+**RGB565, in bands.** A full 240x320 RGB565 buffer is 153,600 B and the largest
+contiguous heap block on this board is 114,688 B, so one allocation cannot hold
+a frame. The surface therefore holds one band at a time and the scene is drawn
+once per band; two bands of 240x160 fit comfortably. Banding is invisible to the
+app, which still draws against the full 240x320 area — see *Colour, banding, and
+the heap ceiling* below for the measurements and the design.
+
+An earlier revision used L8 to fit a whole frame. That was both grey and slow:
+LVGL has no I8 blend path, so it converted 76,800 grey pixels to RGB565 on every
+refresh, and that conversion alone was 49.7 ms of the frame.
 
 ### The canvas API
 
@@ -726,6 +730,91 @@ LovyanGFX text datum. A centred call passes `x = width / 2`, so leaving
 prompt is painted, the pixels are outside the surface, and the screen shows an
 empty box. Set `textAlign` before every centred `fillText`.
 
+### The canvas host imports `@rasenjs/canvas-2d`
+
+It used to keep a local reimplementation (`canvas-2d.ts`) because three
+constructor/field syntax rules were outside the AOT subset. Those are fixed, and
+the copy is gone: `canvas-host.ts` imports `createRoot`/`createNode` from
+`@rasenjs/canvas-2d/src/node`, `getRenderContext` from
+`@rasenjs/canvas-2d/src/render-context`, and the types from
+`@rasenjs/canvas-2d/src/types-core`.
+
+The imports use deep `src/` paths rather than the package entry point. The entry
+re-exports `./components`, `./utils` and `./types`, which pull in
+`@rasenjs/assets` and the spine renderer — a much larger surface than the scene
+tree the device uses. FireflyTS resolves whatever is imported, so importing
+three files directly keeps the artifact to what it actually runs.
+
+The host supplies the two things the package asks of a host: a `Context2D`
+implementation (`canvas.ts`) and a frame scheduler (`scheduleFrame`). Everything
+above that — node traversal, `draw(ctx, drawChildren)`, dirty propagation — is
+the shared package, so a component written against it compiles unchanged.
+
+### Colour, banding, and the heap ceiling
+
+The surface is RGB565. It has to be: LVGL 9.6's software blend has no I8 case,
+so a palette-indexed canvas cannot be blended at all, and the earlier L8 surface
+was not merely limited to grey — it made LVGL convert 76,800 L8 pixels to RGB565
+on every refresh, which measured 49.7 ms of the frame.
+
+A full 240x320 RGB565 frame is 153,600 B, and no single heap region on this
+board can serve that block:
+
+```
+heap_caps_print_heap_info (at canvas creation):
+  3FCC0000 len 116496  free 115624  largest 114688   <- Retention RAM
+  3FC97DC0 len 164416  free  40736  allocated 122036 <- main RAM (BLE/WiFi)
+  total    free 174272 largest 114688
+```
+
+The two regions never merge, and 116 KB already fails at the first line of
+`app_main` because BLE and WiFi allocate before the app runs. Making the
+FireflyTS heap a `malloc` instead of a `.bss` array did not change `largest`
+either. So the canvas allocates one band and runs the scene once per band:
+
+- `rasen_canvas_create` tries `band_h = h`, then halves until `calloc` succeeds
+  — two bands of 240x160 (76,800 B) on this board.
+- `rasen_canvas_band(c, i)` sets the logical origin; every primitive clamps to
+  the band, so the app still sees one 240x320 surface.
+- `canvasBandCount`/`selectCanvasBand` in `canvas.ts` expose that to
+  `frameTick`, which loops bands and invalidates after each one.
+
+Banding is not something the Canvas 2D API provides, and it should not be: the
+API describes *what* to paint and never *how pixels reach the panel*. `flappy.tsx`
+is identical to a browser version; the whole mechanism lives in the host. Note
+also that LVGL already renders in bands (`BSP_LVGL_DRAW_BUFFER_LINES`) — the
+original defect was registering the canvas as one full-surface image, which
+forced a full-frame allocation LVGL had not asked for.
+
+### Frame budget
+
+Measured on the FoloToy AI Passport (240x320, RGB565, 2 bands):
+
+```
+fps=25.9  draw=19.1ms  gap=19.6ms
+```
+
+`gap` is LVGL's blit plus SPI. The panel runs at 80 MHz (the ESP32-C3 ceiling),
+so 153,600 B is ~15.4 ms of wire time and the rest is window commands. Raising
+`BSP_LVGL_DRAW_BUFFER_LINES` from 40 to 60 cut `flush` count enough to move
+`gap` from 25.8 to 19.6 ms; 80 lines was slightly worse (20.9 ms) because each
+transfer gets longer and coarser. Double buffering at 20x2 lines measured
+*worse* (15.8 fps): twice the flushes more than cancelled the overlap.
+
+### No FPU: the trigonometry table
+
+The ESP32-C3 is RV32IMC — no floating-point unit, so every `sinf`/`cosf` is a
+software routine costing roughly 70 us. An `arc` flattens to up to 49 vertices
+and needs both functions per vertex, which measured **7 ms per circle**: the
+bird's three arcs were 13.9 ms of a 28.5 ms frame, by far the largest single
+cost. Replacing them with a 257-entry quarter-wave table plus linear
+interpolation (`sincosf_fast`) took `arc` to 4.7 ms and the frame from 18.2 to
+22.0 fps. The table's worst-case error is about 1.2e-5, three orders of
+magnitude below one subpixel of a 320 px surface.
+
+Anything hot on this target has to avoid libm. `sqrtf` in `stroke_segment` and
+`atan2f` in `arc_to` are still software calls, but neither is on the game's
+path; a future app that strokes or rounds corners will want the same treatment.
 ### The sprite that draws nothing
 
 `LGFX_Sprite::setBuffer` sizes the sprite but never tells the panel how wide a
@@ -778,7 +867,7 @@ and `rasen_canvas_on_key` therefore hold `void *` and dispatch through
 | Device, `--no-hoist` | same tree, same behaviour, styles resolved by name at runtime |
 | Erasure tests | 33 pass (`packages/compiler/src/__tests__/erase.test.ts`) |
 | Lowering tests | 45 pass (`packages/lvgl/src/aot/__tests__/`) |
-| Canvas on device | 240x320 L8, frame loop at ~110 ms, 35 s soak: 0 panics, 0 OOM |
+| Canvas on device | 240x320 RGB565 in 2 bands, 25.9 fps, 35 s soak: 0 panics, 0 OOM |
 | Canvas pixels | `sky=58 ground=160 body=219 wing=170 eye=0` — the palette as designed |
 | Canvas input | `LV_KEY_UP` reaches `onKey` through the key sink; a flap starts the run |
 | Canvas frame loop | re-arms while an `onFrame` hook exists; the game animates without a key press |

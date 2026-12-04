@@ -17,3 +17,16 @@ code = code.replace(
 
 open(dst, 'w').write(code)
 print("patched")
+
+# `clearTimeout` — heap.c's timer queue has no cancel path, and core/frame.ts's
+# setTimeout fallback cancels a scheduled frame through `clearTimeout(id)`. The
+# id is an index into a queue that is compacted on drain, so a real cancel would
+# have to track slots; a frame that runs at most once per tick needs none.
+if 'int clearTimeout(' not in code and 'void clearTimeout(' not in code:
+    marker = 'void ff$drainTimers(void)'
+    add = (
+        'void clearTimeout(int id) { (void)id; }\n\n'
+    )
+    code = code.replace(marker, add + marker, 1)
+open(dst, 'w').write(code)
+print("patched clearTimeout")

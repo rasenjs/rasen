@@ -24,7 +24,7 @@
  * ## What is drawn
  *
  * The frame hook paints the current state imperatively — the same
- * `fillRect`/`arc`/`fillText` calls a browser canvas takes. Declarative
+ * `ctx.fillRect`/`ctx.arc`/`ctx.fillText` calls a browser canvas takes. Declarative
  * children are mounted once and capture their props at mount time, so they
  * cannot animate; a hook that draws is the only way to move something every
  * frame. Nothing is allocated per frame.
@@ -32,7 +32,6 @@
 import { com } from '@rasenjs/core'
 import { run } from '@rasenjs/lvgl'
 import { canvas } from './canvas-host'
-import { fillRect, arc, fillText } from './canvas'
 import { DeviceContext2D } from './canvas'
 
 // ─── Host functions ────────────────────────────────────────────────────────
@@ -157,52 +156,53 @@ function tick(ctx: DeviceContext2D): any {
 /**
  * Paint the current state.
  *
- * The surface is L8 — one byte per pixel, 256 levels of grey — because a
- * 240x320 RGB565 frame is 150 KB and the C3 has no PSRAM. Colour therefore
- * survives only as brightness, so the palette is chosen for **contrast**, not
- * for hue: every element sits at least 40 levels from its neighbours. The
- * original colours put the bird and the ground at the same luma (210), which
- * is why the bird was invisible.
+ * The surface is RGB565, so colour is real. A full-frame buffer of that format
+ * is 153,600 B, which no single heap region on this board can serve, so the
+ * host splits the surface into bands and runs this function once per band —
+ * invisible from here, `ctx` still addresses the whole 240x320 area.
  *
- *   sky 58 · pipe 106 · ground 160 · bird 219 · eye 0 · score 255
+ * The palette is the ordinary one: an evening sky, green pipes, a yellow bird.
+ * It used to be a set of near-equal greys chosen for contrast when the surface
+ * could only express brightness, and those values are still fine to keep, but
+ * hue now costs nothing.
  */
 function draw(ctx: DeviceContext2D): any {
   const y = birdY / 100
   const px = pipeX / 100
 
   // Sky.
-  ctx.fillStyle = '#2C3E50'
-  fillRect(ctx, 0, 0, W, H)
+  ctx.fillStyle = '#4EC0CA'
+  ctx.fillRect(0, 0, W, H)
 
   // Pipes: the gap is `gapY`..`gapY + PIPE_GAP`.
-  ctx.fillStyle = '#5D6D7E'
-  fillRect(ctx, px, 0, PIPE_W, gapY)
-  fillRect(ctx, px, gapY + PIPE_GAP, PIPE_W, H - GROUND_H - gapY - PIPE_GAP)
+  ctx.fillStyle = '#73BF2E'
+  ctx.fillRect(px, 0, PIPE_W, gapY)
+  ctx.fillRect(px, gapY + PIPE_GAP, PIPE_W, H - GROUND_H - gapY - PIPE_GAP)
   // A darker lip on the gap edge so the opening reads as a pipe mouth rather
   // than a plain rectangle.
-  ctx.fillStyle = '#3E4C5A'
-  fillRect(ctx, px - 3, gapY - 8, PIPE_W + 6, 8)
-  fillRect(ctx, px - 3, gapY + PIPE_GAP, PIPE_W + 6, 8)
+  ctx.fillStyle = '#558022'
+  ctx.fillRect(px - 3, gapY - 8, PIPE_W + 6, 8)
+  ctx.fillRect(px - 3, gapY + PIPE_GAP, PIPE_W + 6, 8)
 
   // Ground.
-  ctx.fillStyle = '#A0A0A0'
-  fillRect(ctx, 0, H - GROUND_H, W, GROUND_H)
-  ctx.fillStyle = '#7A7A7A'
-  fillRect(ctx, 0, H - GROUND_H, W, 4)
+  ctx.fillStyle = '#DED895'
+  ctx.fillRect(0, H - GROUND_H, W, GROUND_H)
+  ctx.fillStyle = '#C9C46F'
+  ctx.fillRect(0, H - GROUND_H, W, 4)
 
   // Bird: body, wing, beak, eye. At 11 px a bare circle reads as a dot, so the
   // silhouette carries the shape.
-  ctx.fillStyle = '#FFE066'
+  ctx.fillStyle = '#FFD93B'
   ctx.beginPath()
-  arc(ctx, BIRD_X, y, BIRD_R, 6283)
+  ctx.arc(BIRD_X, y, BIRD_R, 0, 6283)
   ctx.fill()
   // Wing: a smaller circle offset back and down, in a darker tone.
-  ctx.fillStyle = '#D9A93B'
+  ctx.fillStyle = '#F0A500'
   ctx.beginPath()
-  arc(ctx, BIRD_X - 4, y + 2, 6, 6283)
+  ctx.arc(BIRD_X - 4, y + 2, 6, 0, 6283)
   ctx.fill()
   // Beak: a triangle pointing forward.
-  ctx.fillStyle = '#E07A2F'
+  ctx.fillStyle = '#FF6B35'
   ctx.beginPath()
   ctx.moveTo(BIRD_X + BIRD_R - 2, y - 2)
   ctx.lineTo(BIRD_X + BIRD_R + 7, y + 1)
@@ -212,14 +212,14 @@ function draw(ctx: DeviceContext2D): any {
   // Eye.
   ctx.fillStyle = '#000000'
   ctx.beginPath()
-  arc(ctx, BIRD_X + 4, y - 4, 3, 6283)
+  ctx.arc(BIRD_X + 4, y - 4, 3, 0, 6283)
   ctx.fill()
 
   // Score.
   ctx.fillStyle = '#FFFFFF'
   ctx.font = '24px sans-serif'
   ctx.textAlign = 'center'
-  fillText(ctx, `${score}`, W / 2, 40)
+  ctx.fillText(`${score}`, W / 2, 40)
 
   // The board has no touchscreen and no on-screen affordance, so the start
   // condition has to be written down. Without this the first frame is a bird
@@ -227,24 +227,24 @@ function draw(ctx: DeviceContext2D): any {
   // exists.
   if (started === 0 && alive === 1) {
     ctx.fillStyle = '#000000'
-    fillRect(ctx, 0, 150, W, 44)
+    ctx.fillRect(0, 150, W, 44)
     ctx.fillStyle = '#FFFFFF'
     ctx.textAlign = 'center'
     ctx.font = '16px sans-serif'
-    fillText(ctx, 'PRESS UP', W / 2, 158)
+    ctx.fillText('PRESS UP', W / 2, 158)
     ctx.font = '14px sans-serif'
-    fillText(ctx, 'TO FLAP', W / 2, 178)
+    ctx.fillText('TO FLAP', W / 2, 178)
   }
 
   if (alive === 0) {
     ctx.fillStyle = '#000000'
-    fillRect(ctx, 0, 130, W, 44)
+    ctx.fillRect(0, 130, W, 44)
     ctx.fillStyle = '#FFFFFF'
     ctx.textAlign = 'center'
     ctx.font = '16px sans-serif'
-    fillText(ctx, 'GAME OVER', W / 2, 138)
+    ctx.fillText('GAME OVER', W / 2, 138)
     ctx.font = '14px sans-serif'
-    fillText(ctx, 'PRESS UP', W / 2, 158)
+    ctx.fillText('PRESS UP', W / 2, 158)
   }
 }
 
