@@ -32,8 +32,6 @@ cp "$REPO/packages/lvgl/src/aot/runtime.ts" "$AOT/rasen_lvgl.ts"
 # generated app imports it by relative path.
 cp "$REPO/packages/lvgl/src/aot/canvas.ts" "$AOT/canvas.ts"
 cp "$REPO/packages/lvgl/src/aot/canvas-host.ts" "$AOT/canvas-host.ts"
-cp "$REPO/packages/lvgl/src/aot/canvas-aot.ts" "$AOT/canvas-aot.ts"
-cp "$REPO/packages/lvgl/src/aot/canvas-2d.ts" "$AOT/canvas-2d.ts"
 
 # FireflyTS resolves a bare package name by walking up from the importing file
 # looking for node_modules. The generated app lives in the ai-passport tree, so
@@ -45,7 +43,7 @@ done
 
 echo "── 2/4 FireflyTS ───────────────────────────"
 bun "$FIREFLY/src/cli/fireflyc.ts" "$AOT/app.ts" \
-  --target=esp32c3 --lib --emit=asm -o "$AOT/app"
+  --target=esp32c3 --lib --exceptions --emit=asm -o "$AOT/app"
 
 echo "── 3/4 stage sources ───────────────────────"
 cp "$AOT/app.styles.c" "$AOT/app_styles.c"
@@ -69,6 +67,14 @@ cp "$REPO/packages/lvgl/native/canvas/rasen_canvas.h" "$CANVAS_DST/include/"
 # panel's pixel width, so every glyph is dropped. The fix is applied here
 # because the component is a managed dependency and a clean checkout would
 # otherwise reintroduce the bug.
+# The stock BSP allocates 40 draw lines. The panel link is the second half of
+# the frame budget on this device, and 60 lines measured 6.2 ms better; the
+# comment in `patch-bsp.py` records the sweep.
+BSP_LVGL="$PASSPORT/components/bsp/src/bsp_display_lvgl.c"
+if [ -f "$BSP_LVGL" ]; then
+  python3 "$HERE/idf/patch-bsp.py" "$BSP_LVGL"
+fi
+
 LOVYANGFX_SPRITE="$PASSPORT/components/lovyangfx/src/lgfx/v1/LGFX_Sprite.hpp"
 if [ -f "$LOVYANGFX_SPRITE" ]; then
   python3 "$HERE/idf/patch-lovyangfx.py" "$LOVYANGFX_SPRITE"
@@ -116,7 +122,7 @@ idf_component_register(
          "aot/ffrt/common/strf64.c"
          "aot/ffrt/bigint.c"
     INCLUDE_DIRS "." "aot"
-    REQUIRES bsp
+    REQUIRES bsp esp_timer
 )
 CMAKE
 
