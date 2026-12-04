@@ -726,6 +726,23 @@ LovyanGFX text datum. A centred call passes `x = width / 2`, so leaving
 prompt is painted, the pixels are outside the surface, and the screen shows an
 empty box. Set `textAlign` before every centred `fillText`.
 
+### The sprite that draws nothing
+
+`LGFX_Sprite::setBuffer` sizes the sprite but never tells the panel how wide a
+pixel is. `_write_bits` stays 0, so every `writeFillRectPreclipped` falls
+through its `bits >= 8` branch and drops the pixels — while the sprite still
+reports a sane colour, a correct clip rect, a correct font advance and a
+correct text width. Nothing in the API says "I am not drawing".
+
+The failure is easy to misread because shapes drawn straight into the buffer
+are unaffected: `fillRect` and `arc` write `c->buffer` themselves, so the sky,
+the pipes and the bird all appear. Only text goes through LovyanGFX, so the
+symptom is "the box is there but the words are missing".
+
+`idf/patch-lovyangfx.py` applies the one-line fix (`setColorDepth` after
+`setBuffer`) and `build-idf.sh` runs it on every build, because the component is
+a managed dependency and a clean checkout would otherwise reintroduce the bug.
+
 ### Fixed point
 
 FireflyTS refuses both implicit `f64 -> i32` and `i32 -> f64` conversions, and
@@ -766,6 +783,7 @@ and `rasen_canvas_on_key` therefore hold `void *` and dispatch through
 | Canvas input | `LV_KEY_UP` reaches `onKey` through the key sink; a flap starts the run |
 | Canvas frame loop | re-arms while an `onFrame` hook exists; the game animates without a key press |
 | Canvas text | `fillText` honours `textAlign`; the start and game-over prompts are centred and legible |
+| Canvas glyphs | `lit=22/23/13` pixels in the buffer after the LovyanGFX `setBuffer` fix |
 
 ## 8. Usage
 

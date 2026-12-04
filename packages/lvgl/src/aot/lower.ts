@@ -583,6 +583,32 @@ function emitPassthrough(
   // props field of array type is checked element-by-element against `ref`, and
   // a component application is typed `any`. A positional argument has no such
   // check.
+  //
+  // `canvas` gets its props as *positional* arguments rather than an object.
+  // An interface the compiler has not registered falls to the dictionary track
+  // at the object literal while the host still reads fixed offsets, and the
+  // two disagreed by one slot — the key hook was initialised from the word
+  // after the props object.
+  if (tag === 'canvas') {
+    const byKey: Record<string, string> = {}
+    let childrenArg = ''
+    for (const p of props.properties) {
+      if (p.type !== 'ObjectProperty') continue
+      const key =
+        p.key.type === 'Identifier'
+          ? p.key.name
+          : p.key.type === 'StringLiteral'
+            ? p.key.value
+            : null
+      if (key && key !== 'children') byKey[key] = printExpr(ctx, p.value)
+    }
+    const children = childrenArg === '' ? '[]' : childrenArg
+    ctx.lines.push(
+      `  ${varName} = ${tag}(${byKey['width'] ?? '0'}, ${byKey['height'] ?? '0'}, ` +
+        `${byKey['onFrame'] ?? 'undefined'}, ${byKey['onKey'] ?? 'undefined'}, ${children})(${parentVar})`
+    )
+    return varName
+  }
   const args: string[] = []
   let childrenArg = ''
   for (const p of props.properties) {

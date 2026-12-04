@@ -65,6 +65,15 @@ mkdir -p "$CANVAS_DST/src" "$CANVAS_DST/include"
 cp "$REPO/packages/lvgl/native/canvas/rasen_canvas.cpp" "$CANVAS_DST/src/"
 cp "$REPO/packages/lvgl/native/canvas/rasen_canvas.h" "$CANVAS_DST/include/"
 
+# LovyanGFX ships a sprite whose write path is dead: `setBuffer` never sets the
+# panel's pixel width, so every glyph is dropped. The fix is applied here
+# because the component is a managed dependency and a clean checkout would
+# otherwise reintroduce the bug.
+LOVYANGFX_SPRITE="$PASSPORT/components/lovyangfx/src/lgfx/v1/LGFX_Sprite.hpp"
+if [ -f "$LOVYANGFX_SPRITE" ]; then
+  python3 "$HERE/idf/patch-lovyangfx.py" "$LOVYANGFX_SPRITE"
+fi
+
 # FireflyTS runtime: the GC heap and the string helpers the generated code
 # calls. Both are target-independent; they live under runtime/gc and
 # runtime/esp8266 for historical reasons.

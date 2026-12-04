@@ -330,6 +330,17 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
         return NULL;
     }
     lv_canvas_set_buffer(c->widget, c->buffer, w, h, LV_COLOR_FORMAT_L8);
+    // `lv_canvas_set_buffer` sets the image source but leaves the widget's own
+    // size at `LV_SIZE_CONTENT`, which resolves to 0x0 for a canvas: the
+    // widget then clips every pixel it draws, and the panel shows a fragment
+    // of the frame at the wrong place. The widget must be the size of its
+    // buffer.
+    lv_obj_set_size(c->widget, w, h);
+    // A canvas is a fixed-size surface, not a layout participant. Under a flex
+    // parent LVGL recomputes a child's size from the flex rules, and a child
+    // with no grow factor collapses to 0x0 — the widget then clips every pixel
+    // it draws. Opting out of layout keeps the buffer's own geometry.
+    lv_obj_add_flag(c->widget, LV_OBJ_FLAG_IGNORE_LAYOUT);
     ESP_LOGI("rasen_canvas", "buffer=%p sprite=%p w=%d h=%d depth=%d",
              (void *)c->buffer, c->gfx->getBuffer(), (int)w, (int)h,
              (int)c->gfx->getColorDepth());
@@ -713,9 +724,9 @@ void rasen_canvas_fill_text(rasen_canvas_t *c, const char *text, int32_t x, int3
     c->state.m.apply(x, y, &dx, &dy);
     c->gfx->setTextDatum(datum_for(c->state.text_align, c->state.text_baseline));
     c->gfx->setTextColor(luma(c->state.fill));
-    // LovyanGFX's built-in fonts are fixed sizes; pick the closest one that is
-    // not larger than the requested size, so text never overflows its box.
     c->gfx->setFont(font_for(c->state.font_size));
+    // Probe: `draw_string` centres by subtracting half of `text_width`, so a
+    // width of 0 leaves the string starting at x and running off the edge.
     c->gfx->drawString(text, (int32_t)dx, (int32_t)dy);
 }
 

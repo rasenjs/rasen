@@ -75,16 +75,24 @@ export interface LvglCanvasProps {
  */
 export let canvasWidgetHandle: number = 0
 
-export function canvas(props: LvglCanvasProps, children: Array<(parent: CanvasNode) => any>): (parent: number) => number {
-  // Read the props once, outside the closure. FireflyTS compiles a captured
-  // object's field access as a fixed-offset load, but a props object is a dict
-  // at runtime — the two disagree, and the load lands on the dict's key array
-  // instead of the value. Copying the numbers out first keeps the closure over
-  // plain values, which have no such ambiguity.
-  const width = props.width
-  const height = props.height
-  const onFrame = props.onFrame
-  const onKey = props.onKey
+export function canvas(
+  width: number,
+  height: number,
+  onFrame: ((ctx: DeviceContext2D) => any) | undefined,
+  onKey: ((key: number) => any) | undefined,
+  children: Array<(parent: CanvasNode) => any>
+): (parent: number) => number {
+  // Plain scalars and closures as direct arguments: no props object in
+  // between. An interface the compiler has not registered falls to the
+  // dictionary track at the call site while the consumer still reads fixed
+  // offsets, and the two disagree by one slot — the key hook was initialised
+  // from the word after the props object.
+  // Root the fixed frame callback as well: `scheduleFrame` hands it to C and C
+  // calls it forever, so it needs the same GC anchor the key dispatch needs.
+  // Same subtlety as the key path: the *specific* closure object referenced
+  // here is what must live, so it goes into the slot once and every later use
+  // reads the slot.
+  frameHandle = frameTick
   return (parent: number) => {
     const handle = createCanvasHandle(width, height)
     const ctx: DeviceContext2D = createContext(handle, width, height)
@@ -99,7 +107,13 @@ export function canvas(props: LvglCanvasProps, children: Array<(parent: CanvasNo
     // Focus and the key hook are installed before the first frame so a press
     // that arrives while the opening frame is still drawing is not lost.
     keyHook = onKey
-    rasen_canvas_on_key(canvasWidgetHandle, keyDispatch)
+    // Root the closure that C actually holds *before* handing it over. The C
+    // static is invisible to the collector, and an unrooted closure dies in
+    // the next collection — the probe showed its fnId flip from the dispatch
+    // wrapper to whatever was allocated in its place once the game loop had
+    // run a few collections.
+    keyHandle = makeKeyDispatch(keyDispatch)
+    rasen_canvas_on_key(canvasWidgetHandle, keyHandle)
 
     // The scene root comes from `@rasenjs/canvas-2d`, not from a local copy:
     // that package owns the traversal, the dirty flag and the frame schedule,
@@ -186,11 +200,48 @@ export let frameH = 0
  */
 function lvglSchedule(cb: (now: number) => void): () => void {
   pendingFrame = cb
-  scheduleFrame(frameTick)
+  scheduleFrameFrame()
   return noopCancel
 }
 
 function noopCancel(): any {}
+
+/**
+ * The closures this host has handed to C.
+ *
+ * The C side holds them in statics the collector cannot see, so from the
+ * heap's point of view they are unreachable: a `cloNew` whose only referrer is
+ * a C global dies in the next collection, and the timer then calls into
+ * recycled memory — the key dispatch silently did nothing and the frame loop
+ * died. Rooting them in module-level slots keeps the collector honest; the
+ * slots live as long as the canvas does, which is as long as the closures do.
+ */
+export let rootedKeyDispatch: ((key: number) => any) | undefined = undefined
+export let rootedFrameTick: (() => any) | undefined = undefined
+/**
+ * The exact closure object handed to C for key events.
+ *
+ * `keyDispatch` as a value is itself a fresh thunk closure every time it is
+ * referenced; rooting *a* reference is not enough — C must hold the same
+ * object the root holds, so the reference goes through one module slot and
+ * that slot's value is what crosses the boundary.
+ */
+export let keyHandle: ((key: number) => any) | undefined = undefined
+export let frameHandle: (() => any) | undefined = undefined
+
+/**
+ * Schedule the rooted frame closure, never a fresh reference: a new thunk
+ * object per call site would be unrooted and could die mid-animation.
+ */
+function scheduleFrameFrame(): any {
+  const h = frameHandle
+  if (h !== undefined) scheduleFrame(h)
+}
+
+/** Box a key dispatch function into a stable, rootable closure object. */
+function makeKeyDispatch(fn: (key: number) => any): (key: number) => any {
+  return fn
+}
 
 /** The callback `RenderContext` wants run on the next tick. */
 export let pendingFrame: ((now: number) => void) | undefined = undefined
@@ -235,5 +286,5 @@ function frameTick(): any {
   // re-armed, so the game froze on its opening frame.
   const next = pendingFrame
   pendingFrame = undefined
-  if (next !== undefined || frameHook !== undefined) scheduleFrame(frameTick)
+  if (next !== undefined || frameHook !== undefined) scheduleFrameFrame()
 }
