@@ -1,0 +1,515 @@
+/**
+ * @file canvas.ts
+ * @brief A Canvas 2D surface on the device, for `@rasenjs/canvas-2d`.
+ *
+ * `@rasenjs/canvas-2d` is written against `CanvasRenderingContext2D`: it calls
+ * `fillRect`, `beginPath`, `arc`, `fill`, `save`, `translate` and so on, and it
+ * never touches the DOM. That is what makes it portable — the only thing a host
+ * has to supply is an object with those methods.
+ *
+ * On the device that object is this file. Each method is a `declare function`
+ * into `rasen_canvas.cpp`, which owns the affine stack and rasterizes through
+ * LovyanGFX. So the same `rect({ x, y, width, height })` component draws on a
+ * browser canvas and on a 240x320 panel, unchanged.
+ *
+ * ## What is deliberately missing
+ *
+ * The DOM context has ~60 members. This one has the ones the components use,
+ * plus the state properties they read. Anything absent is absent on purpose:
+ * gradients, patterns, shadows and `drawImage` need either a second buffer or a
+ * decoder, and neither fits in the 100 KB of heap this board has left after the
+ * frame buffer. A component that needs them reports it at build time rather
+ * than silently drawing nothing.
+ *
+ * ## Why the surface is a number
+ *
+ * FireflyTS has no way to give a number a method, and a class instance would be
+ * a heap object the collector has to trace. The C side keeps the surface in its
+ * own allocation and hands back an opaque handle, which is the same shape as
+ * every other binding in this package.
+ */
+
+// ─── FFI to the C surface ──────────────────────────────────────────────────
+
+declare function rasen_canvas_create(w: number, h: number): number
+declare function rasen_canvas_widget(c: number): number
+declare function rasen_canvas_flush(c: number): any
+declare function rasen_canvas_schedule(cb: () => any): any
+declare function rasen_canvas_save(c: number): any
+declare function rasen_canvas_restore(c: number): any
+declare function rasen_canvas_reset_transform(c: number): any
+declare function rasen_canvas_translate(c: number, x: number, y: number): any
+declare function rasen_canvas_scale(c: number, sx: number, sy: number): any
+declare function rasen_canvas_rotate(c: number, radians: number): any
+declare function rasen_canvas_transform(
+  c: number,
+  a: number,
+  b: number,
+  cc: number,
+  d: number,
+  e: number,
+  f: number
+): any
+declare function rasen_canvas_set_transform(
+  c: number,
+  a: number,
+  b: number,
+  cc: number,
+  d: number,
+  e: number,
+  f: number
+): any
+declare function rasen_canvas_set_alpha(c: number, alpha: number): any
+declare function rasen_canvas_set_fill(c: number, rgb: number): any
+declare function rasen_canvas_set_stroke(c: number, rgb: number): any
+declare function rasen_canvas_set_line_width(c: number, w: number): any
+declare function rasen_canvas_set_font_size(c: number, px: number): any
+declare function rasen_canvas_set_text_align(c: number, align: number): any
+declare function rasen_canvas_set_text_baseline(c: number, baseline: number): any
+declare function rasen_canvas_begin_path(c: number): any
+declare function rasen_canvas_close_path(c: number): any
+declare function rasen_canvas_move_to(c: number, x: number, y: number): any
+declare function rasen_canvas_line_to(c: number, x: number, y: number): any
+declare function rasen_canvas_quadratic_to(
+  c: number,
+  cx: number,
+  cy: number,
+  x: number,
+  y: number
+): any
+declare function rasen_canvas_bezier_to(
+  c: number,
+  c1x: number,
+  c1y: number,
+  c2x: number,
+  c2y: number,
+  x: number,
+  y: number
+): any
+declare function rasen_canvas_arc(
+  c: number,
+  x: number,
+  y: number,
+  r: number,
+  a0: number,
+  a1: number,
+  ccw: boolean
+): any
+declare function rasen_canvas_rect(c: number, x: number, y: number, w: number, h: number): any
+declare function rasen_canvas_fill(c: number): any
+declare function rasen_canvas_stroke(c: number): any
+declare function rasen_canvas_clear(c: number): any
+declare function rasen_canvas_fill_rect(c: number, x: number, y: number, w: number, h: number): any
+declare function rasen_canvas_stroke_rect(c: number, x: number, y: number, w: number, h: number): any
+declare function rasen_canvas_fill_circle(c: number, x: number, y: number, r: number): any
+declare function rasen_canvas_stroke_circle(c: number, x: number, y: number, r: number): any
+declare function rasen_canvas_fill_text(c: number, text: string, x: number, y: number): any
+declare function rasen_canvas_measure_text(c: number, text: string, w: number, h: number): any
+
+// ─── Colour parsing ────────────────────────────────────────────────────────
+
+/**
+ * Parse a CSS colour into 0xRRGGBB.
+ *
+ * The components pass `fillStyle` as a string, exactly as they would to a
+ * browser. Only the forms a UI actually uses are accepted: `#rgb`, `#rrggbb`,
+ * and the handful of names that appear in the examples. Anything else returns
+ * white, which is visible — a silently black shape is much harder to notice
+ * than a wrong-coloured one.
+ */
+export function parseColor(css: string): number {
+  if (css.length === 0) return 0xffffff
+  if (css.charCodeAt(0) === 35 /* '#' */) {
+    if (css.length === 4) {
+      // #rgb → #rrggbb
+      const r = hexDigit(css.charCodeAt(1))
+      const g = hexDigit(css.charCodeAt(2))
+      const b = hexDigit(css.charCodeAt(3))
+      return (r * 17) * 65536 + (g * 17) * 256 + b * 17
+    }
+    if (css.length === 7) {
+      const r = hexDigit(css.charCodeAt(1)) * 16 + hexDigit(css.charCodeAt(2))
+      const g = hexDigit(css.charCodeAt(3)) * 16 + hexDigit(css.charCodeAt(4))
+      const b = hexDigit(css.charCodeAt(5)) * 16 + hexDigit(css.charCodeAt(6))
+      return r * 65536 + g * 256 + b
+    }
+    return 0xffffff
+  }
+  // Named colours. A lookup table would be 150 entries of .rodata for names no
+  // UI on this screen uses; these are the ones the examples do.
+  if (css === 'white') return 0xffffff
+  if (css === 'black') return 0x000000
+  if (css === 'red') return 0xff0000
+  if (css === 'green') return 0x00ff00
+  if (css === 'blue') return 0x0000ff
+  if (css === 'yellow') return 0xffff00
+  if (css === 'orange') return 0xffa500
+  if (css === 'gray' || css === 'grey') return 0x808080
+  if (css === 'transparent') return 0x000000
+  return 0xffffff
+}
+
+function hexDigit(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48
+  if (code >= 97 && code <= 102) return code - 87
+  if (code >= 65 && code <= 70) return code - 55
+  return 0
+}
+
+// ─── The context ───────────────────────────────────────────────────────────
+
+/**
+ * A `CanvasRenderingContext2D` backed by the device surface.
+ *
+ * The shape is the DOM's, so `@rasenjs/canvas-2d` cannot tell the difference.
+ * The state properties (`fillStyle`, `lineWidth`, …) are plain fields that the
+ * methods read: the C side has no getters, and a property write is cheaper than
+ * a call.
+ */
+/**
+ * A context over a device surface.
+ *
+ * The fields are spelled out rather than inherited: FireflyTS does not resolve
+ * an inherited interface member, so `extends Context2D` would hide every method.
+ */
+export interface DeviceContext2D {
+  readonly handle: number
+  readonly canvas: { width: number; height: number }
+  fillStyle: string
+  strokeStyle: string
+  lineWidth: number
+  globalAlpha: number
+  font: string
+  textAlign: string
+  textBaseline: string
+  save(): any
+  restore(): any
+  translate(x: number, y: number): any
+  scale(sx: number, sy: number): any
+  rotate(radians: number): any
+  transform(a: number, b: number, c: number, d: number, e: number, f: number): any
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): any
+  resetTransform(): any
+  beginPath(): any
+  closePath(): any
+  moveTo(x: number, y: number): any
+  lineTo(x: number, y: number): any
+  quadraticCurveTo(cx: number, cy: number, x: number, y: number): any
+  bezierCurveTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): any
+  arc(x: number, y: number, r: number, a0: number, a1: number, ccw?: any): any
+  arcTo(x1: number, y1: number, x2: number, y2: number, r: number): any
+  rect(x: number, y: number, w: number, h: number): any
+  fill(): any
+  stroke(): any
+  fillRect(x: number, y: number, w: number, h: number): any
+  strokeRect(x: number, y: number, w: number, h: number): any
+  clearRect(x: number, y: number, w: number, h: number): any
+  fillText(text: string, x: number, y: number): any
+  measureText(text: string): { width: number; height: number }
+}
+
+/**
+ * Create a context over a surface handle.
+ *
+ * A factory, not a class: FireflyTS has no `this`, so a method cannot be
+ * compiled. The state lives in the closure, which is the same shape every other
+ * binding in this package uses.
+ *
+ * The state properties (`fillStyle`, `lineWidth`, …) are plain fields the
+ * methods read. The C side has no getters, and a property write is cheaper than
+ * a call.
+ */
+/**
+ * The context being built. Module-level: FireflyTS cannot capture a local.
+ *
+ * Typed, not `any`: an `any` field read goes through the dictionary path, while
+ * the object literal above is a fixed-layout object. The two disagree, and the
+ * read lands on the dict's key array — `textAlign` came back as the bytes of
+ * `"left"` interpreted as a pointer.
+ */
+export let currentContext: DeviceContext2D = null as unknown as DeviceContext2D
+
+export function createContext(handle: number, width: number, height: number): DeviceContext2D {
+  const ctx: DeviceContext2D = {
+    handle: handle,
+    canvas: { width: width, height: height },
+    fillStyle: '#ffffff',
+    strokeStyle: '#ffffff',
+    lineWidth: 1,
+    globalAlpha: 1,
+    font: '16px sans-serif',
+    textAlign: 'left',
+    textBaseline: 'top',
+
+    save: () => rasen_canvas_save(handle),
+    restore: () => rasen_canvas_restore(handle),
+    translate: (x: number, y: number) => rasen_canvas_translate(handle, x, y),
+    scale: (sx: number, sy: number) => rasen_canvas_scale(handle, sx, sy),
+    rotate: (radians: number) => rasen_canvas_rotate(handle, radians),
+    transform: (a: number, b: number, c: number, d: number, e: number, f: number) =>
+      rasen_canvas_transform(handle, a, b, c, d, e, f),
+    setTransform: (a: number, b: number, c: number, d: number, e: number, f: number) =>
+      rasen_canvas_set_transform(handle, a, b, c, d, e, f),
+    resetTransform: () => rasen_canvas_reset_transform(handle),
+
+    beginPath: () => rasen_canvas_begin_path(handle),
+    closePath: () => rasen_canvas_close_path(handle),
+    moveTo: (x: number, y: number) => rasen_canvas_move_to(handle, x, y),
+    lineTo: (x: number, y: number) => rasen_canvas_line_to(handle, x, y),
+    quadraticCurveTo: (cx: number, cy: number, x: number, y: number) =>
+      rasen_canvas_quadratic_to(handle, cx, cy, x, y),
+    bezierCurveTo: (c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number) =>
+      rasen_canvas_bezier_to(handle, c1x, c1y, c2x, c2y, x, y),
+    // Angles are radians in the DOM API; the C side takes milliradians because
+    // its parameters are i32 (a float parameter would land in the FP argument
+    // registers, which the AOT caller does not fill).
+    arc: (x: number, y: number, r: number, a0: number, a1: number, ccw: any) =>
+      rasen_canvas_arc(handle, x, y, r, (a0 * 1000) | 0, (a1 * 1000) | 0, ccw === 1),
+    arcTo: (x1: number, y1: number, x2: number, y2: number, r: number) =>
+      rasen_canvas_arc_to(handle, x1, y1, x2, y2, r),
+    rect: (x: number, y: number, w: number, h: number) => rasen_canvas_rect(handle, x, y, w, h),
+
+    fill: () => {
+      rasen_canvas_set_fill(handle, parseColor(currentContext.fillStyle))
+      rasen_canvas_set_alpha(handle, currentContext.globalAlpha * 1000)
+      rasen_canvas_fill(handle)
+    },
+    stroke: () => {
+      rasen_canvas_set_stroke(handle, parseColor(currentContext.strokeStyle))
+      rasen_canvas_set_line_width(handle, currentContext.lineWidth)
+      rasen_canvas_set_alpha(handle, currentContext.globalAlpha * 1000)
+      rasen_canvas_stroke(handle)
+    },
+    fillRect: (x: number, y: number, w: number, h: number) => {
+      rasen_canvas_set_fill(handle, parseColor(currentContext.fillStyle))
+      rasen_canvas_set_alpha(handle, currentContext.globalAlpha * 1000)
+      rasen_canvas_fill_rect(handle, x, y, w, h)
+    },
+    strokeRect: (x: number, y: number, w: number, h: number) => {
+      rasen_canvas_set_stroke(handle, parseColor(currentContext.strokeStyle))
+      rasen_canvas_set_line_width(handle, currentContext.lineWidth)
+      rasen_canvas_set_alpha(handle, currentContext.globalAlpha * 1000)
+      rasen_canvas_stroke_rect(handle, x, y, w, h)
+    },
+    clearRect: (x: number, y: number, w: number, h: number) => {
+      // The surface has one buffer and no alpha channel, so "clear" means
+      // "paint the background". A transparent hole is not representable in L8.
+      rasen_canvas_set_fill(handle, 0x000000)
+      rasen_canvas_set_alpha(handle, 1000)
+      rasen_canvas_fill_rect(handle, x, y, w, h)
+    },
+    fillText: (text: string, x: number, y: number) => {
+      rasen_canvas_set_fill(handle, parseColor(currentContext.fillStyle))
+      rasen_canvas_set_font_size(handle, parseFontSize(currentContext.font))
+      rasen_canvas_set_text_align(handle, alignCode(currentContext.textAlign))
+      rasen_canvas_set_text_baseline(handle, baselineCode(currentContext.textBaseline))
+      rasen_canvas_fill_text(handle, text, x, y)
+    },
+    measureText: (text: string) => {
+      rasen_canvas_set_font_size(handle, parseFontSize(currentContext.font))
+      // The C side writes through pointers; FireflyTS has no out-parameters, so
+      // the measurement comes back packed: width high 16 bits, height low 16.
+      return measureTextPacked(handle, text)
+    }
+  }
+  currentContext = ctx
+  return ctx
+}
+
+declare function rasen_canvas_measure_text_packed(c: number, text: string): number
+declare function rasen_canvas_arc_to(
+  c: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  r: number
+): any
+
+/** Measure text, unpacked from the C side's packed result. */
+function measureTextPacked(handle: number, text: string): { width: number; height: number } {
+  const packed = rasen_canvas_measure_text_packed(handle, text)
+  return { width: (packed >> 16) & 0xffff, height: packed & 0xffff }
+}
+
+/** `"16px sans-serif"` → 16. */
+function parseFontSize(font: string): number {
+  let n = 0
+  // `1`/`0` rather than `true`/`false`: FireflyTS parses a bare `false` as a
+  // unary operator, and the AOT subset has no boolean literals.
+  let seen = 0
+  for (let i = 0; i < font.length; i++) {
+    const code = font.charCodeAt(i)
+    if (code >= 48 && code <= 57) {
+      n = n * 10 + (code - 48)
+      seen = 1
+    } else if (seen === 1) {
+      break
+    }
+  }
+  return seen === 1 ? n : 16
+}
+
+/** `textAlign` → the C side's 0/1/2. */
+function alignCode(align: string): number {
+  if (align === 'center') return 1
+  if (align === 'right' || align === 'end') return 2
+  return 0
+}
+
+/** `textBaseline` → the C side's 0/1/2. */
+function baselineCode(baseline: string): number {
+  if (baseline === 'middle') return 1
+  if (baseline === 'bottom' || baseline === 'alphabetic' || baseline === 'ideographic') return 2
+  return 0
+}
+
+// ─── Scene tree ────────────────────────────────────────────────────────────
+//
+// A minimal scene tree, in the AOT subset. `@rasenjs/canvas-2d` has a richer
+// one (bounds, hit testing, pointer dispatch, reactive deps); none of that can
+// run here, and none of it is needed to draw. What is needed is a node that
+// knows how to draw itself and a parent that draws its children in order.
+
+/**
+ * A node in the scene tree.
+ *
+ * `draw` receives the context and a `drawChildren` callback, so a container
+ * decides *where* in its own state the subtree renders — the same contract
+ * `@rasenjs/canvas-2d` uses, which is what lets a `group` compose transforms.
+ */
+export interface CanvasNode {
+  readonly ctx: Context2D
+  readonly parent: CanvasNode | null
+  readonly children: CanvasNode[]
+  draw(ctx: Context2D): any
+  remove(): any
+  /** Create a child node. */
+  child(opts: { draw: (ctx: Context2D, drawChildren: () => any) => any }): any
+}
+
+/** The context interface the components are written against. */
+export interface Context2D {
+  readonly canvas: { width: number; height: number }
+  fillStyle: string
+  strokeStyle: string
+  lineWidth: number
+  globalAlpha: number
+  font: string
+  textAlign: string
+  textBaseline: string
+  save(): any
+  restore(): any
+  translate(x: number, y: number): any
+  scale(sx: number, sy: number): any
+  rotate(radians: number): any
+  transform(a: number, b: number, c: number, d: number, e: number, f: number): any
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): any
+  resetTransform(): any
+  beginPath(): any
+  closePath(): any
+  moveTo(x: number, y: number): any
+  lineTo(x: number, y: number): any
+  quadraticCurveTo(cx: number, cy: number, x: number, y: number): any
+  bezierCurveTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): any
+  arc(x: number, y: number, r: number, a0: number, a1: number, ccw?: any): any
+  arcTo(x1: number, y1: number, x2: number, y2: number, r: number): any
+  rect(x: number, y: number, w: number, h: number): any
+  fill(): any
+  stroke(): any
+  fillRect(x: number, y: number, w: number, h: number): any
+  strokeRect(x: number, y: number, w: number, h: number): any
+  clearRect(x: number, y: number, w: number, h: number): any
+  fillText(text: string, x: number, y: number): any
+  measureText(text: string): { width: number; height: number }
+}
+
+/**
+ * Create a scene node.
+ *
+ * The root has no drawing of its own: its `draw` is the recursion. A child
+ * decides where its subtree renders by calling `drawChildren` inside its own
+ * `save`/`restore`.
+ */
+export function createSceneNode(
+  ctx: Context2D,
+  parent: CanvasNode | null,
+  draw?: (ctx: Context2D, drawChildren: () => any) => any
+): CanvasNode {
+  const children: CanvasNode[] = []
+  const self: CanvasNode = {
+    ctx,
+    parent,
+    children,
+    draw(c: Context2D) {
+      const drawSelf = draw !== undefined ? draw : (_c: Context2D, dc: () => any) => dc()
+      drawSelf(c, () => {
+        for (let i = 0; i < children.length; i++) children[i].draw(c)
+      })
+    },
+    remove() {
+      if (parent !== null) {
+        const i = parent.children.indexOf(self)
+        if (i >= 0) parent.children.splice(i, 1)
+      }
+    },
+    child(opts) {
+      // No local: FireflyTS cannot read a local back after a nested call in the
+      // same scope. The node is pushed and returned in one expression.
+      children.push(createSceneNode(ctx, self, opts.draw))
+      return children[children.length - 1]
+    }
+  }
+  return self
+}
+
+// ─── Surface ───────────────────────────────────────────────────────────────
+
+/**
+ * Create a canvas surface and its context.
+ *
+ * Returns the context, which carries the surface handle and the widget handle.
+ * The caller mounts the widget into the LVGL tree and hands the context to
+ * `createRoot` from `@rasenjs/canvas-2d`.
+ *
+ * @example
+ * ```ts
+ * const ctx = createCanvas(240, 320)
+ * const root = createCanvas2DRoot(ctx)
+ * rect({ x: 10, y: 10, width: 50, height: 50, fill: '#f00' })(root, canvasHostHooks)
+ * ```
+ */
+export function createCanvas(width: number, height: number): DeviceContext2D {
+  const handle = rasen_canvas_create(width, height)
+  return createContext(handle, width, height)
+}
+
+/**
+ * Create a surface and return only its handle.
+ *
+ * The host needs the handle on its own: it passes it to `canvasWidget` and to
+ * `rasen_canvas_reparent`, and reading it back off the context is the field
+ * access that FireflyTS compiles inconsistently (see `canvasWidget`).
+ */
+export function createCanvasHandle(width: number, height: number): number {
+  return rasen_canvas_create(width, height)
+}
+
+/** The LVGL widget that displays a surface. */
+/**
+ * The LVGL widget that displays a surface.
+ *
+ * Takes the handle rather than the context: FireflyTS compiles an object
+ * literal into a fixed-layout block but reads a field of an interface-typed
+ * value through the dictionary path, and the two disagree — `ctx.handle` came
+ * back as the dict's key array, which faulted on the first frame. A number
+ * parameter has no such ambiguity.
+ */
+export function canvasWidget(handle: number): number {
+  return rasen_canvas_widget(handle)
+}
+
+/** Mark the surface dirty so LVGL re-blits it. */
+export function flushCanvas(ctx: DeviceContext2D): any {
+  rasen_canvas_flush(ctx.handle)
+}

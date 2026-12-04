@@ -16,6 +16,26 @@
         "types": "./dist/index.d.cts",
         "default": "./dist/index.cjs"
       }
+    },
+    "./aot": {
+      "types": "./dist/aot/index.d.ts",
+      "import": "./dist/aot/index.js",
+      "require": "./dist/aot/index.cjs"
+    },
+    "./jsx-runtime": {
+      "types": "./dist/jsx-runtime.d.ts",
+      "import": "./dist/jsx-runtime.js",
+      "require": "./dist/jsx-runtime.cjs"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./dist/jsx-runtime.d.ts",
+      "import": "./dist/jsx-runtime.js",
+      "require": "./dist/jsx-runtime.cjs"
+    },
+    "./lower": {
+      "types": "./dist/aot/lower.d.ts",
+      "import": "./dist/aot/lower.js",
+      "require": "./dist/aot/lower.cjs"
     }
   },
   "files": [
@@ -24,18 +44,23 @@
     "native"
   ],
   "bin": {
-    "rasen-lvgl": "./bin/rasen-lvgl.cjs"
+    "rasen-aot": "./bin/rasen-aot.cjs",
+    "rasen-lvgl": "./bin/rasen-lvgl.cjs",
+    "rasen-lower": "./bin/rasen-lower.cjs"
   },
   "scripts": {
-    "build": "yarn clean && tsup",
+    "build": "yarn clean && tsup && cp src/jsx-runtime.d.ts dist/jsx-runtime.d.ts",
     "setup": "npx tsx native/scripts/setup-deps.ts",
     "build:simulator": "cd native/simulator/build && cmake --build . --config Release --target rasen_simulator",
     "dev": "tsup --watch",
-    "test": "echo 'No tests configured'",
+    "test": "vitest --run",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@babel/parser": "^7.29.0",
+    "@babel/traverse": "^7.29.0",
+    "@babel/types": "^7.29.0",
     "@rasenjs/core": "workspace:^"
   },
   "devDependencies": {

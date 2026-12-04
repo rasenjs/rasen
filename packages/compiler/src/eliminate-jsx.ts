@@ -88,7 +88,11 @@ function memberCallee(node: any): t.Expression {
  * plugin reports the offending module instead of shipping code that renders
  * the wrong thing.
  */
-export function eliminateJsx(code: string, filename: string): string | null {
+export function eliminateJsx(
+  code: string,
+  filename: string,
+  options: EliminateOptions = {}
+): string | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let ast: any
   try {
@@ -101,7 +105,7 @@ export function eliminateJsx(code: string, filename: string): string | null {
     return null
   }
 
-  const jsxCount = eliminateJsxFromFile(ast, filename)
+  const jsxCount = eliminateJsxFromFile(ast, filename, options)
   if (jsxCount === 0) return null
   return generate(ast, { sourceMaps: false }).code
 }
@@ -117,7 +121,31 @@ export function eliminateJsx(code: string, filename: string): string | null {
  * the caller should leave it untouched. Throws the same build errors as the
  * string entry point (uncallable or locally shadowed tags).
  */
-export function eliminateJsxFromFile(file: t.File, filename: string): number {
+export interface EliminateOptions {
+  /**
+   * Emit children as a plain array instead of `[…].flat(Infinity).filter(…)`.
+   *
+   * The flatten-and-filter form is what the runtime hosts need: a child may be
+   * an array (a `.map()` result), `null` (a false `&&` branch), or a boolean,
+   * and the factory has to normalize all of them. An AOT backend has already
+   * resolved the shape at build time — every child is a known element or a
+   * known text run — so the normalization is dead code there, and worse, it is
+   * code the backend cannot fold: `flat` and `filter` are array methods, and a
+   * bare-metal target has no array runtime.
+   *
+   * With this on, `children: [a, b]` is emitted as written. A dynamic child
+   * (a `.map()` call, a `&&` expression) is still emitted as-is, so the
+   * backend sees it and can reject it with a diagnostic instead of silently
+   * producing a call it cannot compile.
+   */
+  staticChildren?: boolean
+}
+
+export function eliminateJsxFromFile(
+  file: t.File,
+  filename: string,
+  options: EliminateOptions = {}
+): number {
   /**
    * The emitted call resolves `name` through normal scope rules: it must be a
    * legal call name and free at this site (or imported — an explicit import
@@ -207,7 +235,7 @@ export function eliminateJsxFromFile(file: t.File, filename: string): number {
     }
     if (childExprs.length > 0) {
       let value: t.Expression = t.arrayExpression(childExprs as t.Expression[])
-      if (dynamic) {
+      if (dynamic && !options.staticChildren) {
         // core's normalizeChildren rule, inlined so no helper name needs
         // binding: flatten every nesting depth, drop nullish/booleans;
         // text, refs and getters ride through to the factory unchanged.

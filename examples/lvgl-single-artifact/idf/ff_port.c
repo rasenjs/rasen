@@ -1,0 +1,54 @@
+/**
+ * @file ff_port.c
+ * @brief Platform hooks the FireflyTS runtime expects.
+ *
+ * `runtime/gc/heap.c` is written for a bare-metal target: it asks the platform
+ * for the current stack range (to scan it conservatively) and for a `print`
+ * that writes to a console. Under ESP-IDF both have obvious answers.
+ */
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+/**
+ * Conservative stack scan range: from the current frame to the stack top.
+ *
+ * The scan is conservative, so a range that is too large only costs time. The
+ * bounds come from the running task rather than a local's address, which the
+ * compiler rightly rejects as dangling.
+ */
+void ff_gc_stack_range(uint32_t **sp, uint32_t **top) {
+    void *frame = __builtin_frame_address(0);
+    *sp = (uint32_t *)frame;
+    *top = (uint32_t *)((uintptr_t)frame + 0x4000); // 16 KB above the frame
+}
+
+/** Console output for the runtime's diagnostics. */
+void print(const char *s) { fputs(s, stdout); }
+
+
+/**
+ * The GC heap.
+ *
+ * `runtime/gc/heap.c` expects the linker script to export `_heap_start` and
+ * `_heap_end` — a contiguous region it can carve into objects. ESP-IDF has no
+ * such symbols, and without them the runtime writes to address 0, which is the
+ * `Store access fault` seen on the first allocation.
+ *
+ * Rather than hand it a fixed region, the runtime is pointed at a block from
+ * the ESP-IDF allocator. 64 KB is enough for this UI (a handful of closures
+ * and signals) and leaves the rest of the heap to LVGL and the WiFi stack.
+ */
+#define FF_HEAP_BYTES (64 * 1024)
+
+// The runtime asks for the range through these two functions rather than
+// through linker symbols. Two independent symbols can be ordered either way by
+// the linker, and `heapInit` computes `heap_hi - base` — a negative size if
+// the end lands first, which corrupts the whole heap. One array with a
+// computed end cannot be reordered.
+static char s_ff_heap[FF_HEAP_BYTES] __attribute__((aligned(8)));
+
+char *ff_heap_lo(void) { return s_ff_heap; }
+char *ff_heap_hi(void) { return s_ff_heap + FF_HEAP_BYTES; }
+

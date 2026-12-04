@@ -155,3 +155,10 @@ scratch/
 # unplugin-auto-import's generated declarations — the example tsconfigs only
 # include src/, so these are build artifacts, not sources:
 auto-imports.d.ts
+
+# rasen-lower output (generated from app.tsx)
+examples/*/*.lowered.ts
+examples/*/*.lowered.styles.c
+
+# ESP-IDF build tree for the LVGL example
+examples/lvgl-single-artifact/idf/build

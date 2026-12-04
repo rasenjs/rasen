@@ -10,7 +10,12 @@
  * Users choose their own reactivity (e.g., @rasenjs/reactive-signals).
  */
 
-import type { SyncComponent, PropValue, Mountable, Ref } from '@rasenjs/core'
+import {
+  getReactiveRuntime,
+  toValue,
+  type PropValue,
+  type Mountable
+} from '@rasenjs/core'
 
 // ============ LVGL Host Type ============
 
@@ -20,8 +25,13 @@ import type { SyncComponent, PropValue, Mountable, Ref } from '@rasenjs/core'
 export interface LvglHost {
   /** Append a child element descriptor */
   appendChild(element: ElementDescriptor): void
-  /** Request a re-render */
-  requestRender(): void
+  /**
+   * Write one property of an already-mounted element.
+   *
+   * This is the only update primitive. A binding calls it when its source
+   * changes; nothing else is touched, so there is no diff and no re-render.
+   */
+  update(element: ElementDescriptor, prop: string, value: unknown): void
   /** Register event handler */
   on(event: string, handler: () => void): () => void
 }
@@ -159,442 +169,545 @@ export interface RollerProps {
   onChange?: (index: number) => void
 }
 
-// ============ Utility Functions ============
+// ============ Binding ============
 
-function toValue<T>(value: PropValue<T>): T {
-  if (value && typeof value === 'object' && 'value' in value) {
-    return (value as Ref<T>).value
+/**
+ * Bind one property of a mounted element to a reactive source.
+ *
+ * This is the whole update model. A Rasen component is a *binding* tree, not a
+ * render function: the element is created once, and each reactive prop gets a
+ * subscription that writes that one property when its source changes. Nothing
+ * is diffed, nothing is rebuilt, and the component body never runs again.
+ *
+ * `PropValue` covers all three source shapes, so the same call handles them:
+ *
+ * ```ts
+ * label({ children: 'static' })        // plain value  → one write, no subscription
+ * label({ children: count })           // ref/signal    → subscribed
+ * label({ children: () => `${n}` })    // getter        → subscribed
+ * ```
+ *
+ * The runtime's `subscribe` contract makes the static case free: a source that
+ * collects no dependencies yields a no-op stop, and an unchanged value never
+ * fires the callback. So there is no need to classify the source up front.
+ */
+function bindProp<T>(
+  host: LvglHost,
+  descriptor: ElementDescriptor,
+  prop: string,
+  source: PropValue<T>,
+  transform?: (value: T) => unknown
+): () => void {
+  const read = (): T => toValue(source)
+  const apply = (value: T): void => {
+    host.update(descriptor, prop, transform ? transform(value) : value)
   }
-  return value as T
+
+  // Seed the first frame. `subscribe` deliberately does not fire on setup, so
+  // without this the element would stay at its constructor default until the
+  // first change.
+  apply(read())
+
+  return getReactiveRuntime().subscribe(read, apply)
+}
+
+/** Bind a prop only when the author supplied it. */
+function bindOptional<T>(
+  host: LvglHost,
+  descriptor: ElementDescriptor,
+  prop: string,
+  source: PropValue<T> | undefined,
+  transform?: (value: T) => unknown
+): (() => void) | undefined {
+  if (source === undefined) return undefined
+  return bindProp(host, descriptor, prop, source, transform)
+}
+
+/** Collect the stop functions a mount produced. */
+function runStops(stops: ((() => void) | undefined)[]): () => void {
+  return () => {
+    for (const stop of stops) stop?.()
+  }
+}
+
+/**
+ * Create a child host that appends into the parent descriptor.
+ *
+ * `update` is forwarded to the root host: a child element's native object is
+ * owned by the root, so the child host is only a placement channel.
+ */
+function createChildHost(
+  parentDescriptor: ElementDescriptor,
+  root: LvglHost
+): LvglHost {
+  return {
+    appendChild(element: ElementDescriptor) {
+      parentDescriptor.children!.push(element)
+    },
+    update(element: ElementDescriptor, prop: string, value: unknown) {
+      root.update(element, prop, value)
+    },
+    on(event: string, handler: () => void) {
+      return root.on(event, handler)
+    }
+  }
+}
+
+/** Mount a list of children into `descriptor`, returning their stops. */
+function mountChildren(
+  children: Mountable<LvglHost>[] | undefined,
+  descriptor: ElementDescriptor,
+  host: LvglHost
+): (() => void)[] {
+  if (!children) return []
+  const childHost = createChildHost(descriptor, host)
+  const stops: (() => void)[] = []
+  for (const child of children) {
+    const stop = child(childHost, undefined)
+    if (stop) stops.push(stop)
+  }
+  return stops
+}
+
+/** Register the event handlers a descriptor carries. */
+function bindHandlers(
+  host: LvglHost,
+  descriptor: ElementDescriptor,
+  handlers: Record<string, (() => void) | undefined>
+): (() => void)[] {
+  const stops: (() => void)[] = []
+  for (const [event, handler] of Object.entries(handlers)) {
+    if (!handler) continue
+    descriptor.handlers![event] = handler
+    stops.push(host.on(event, handler))
+  }
+  return stops
 }
 
 // ============ Components (Three-Phase Pattern) ============
 
 /**
- * Create a child host that collects elements into parent's children array
+ * div - Container component (lv_obj)
+ *
+ * Setup creates nothing; mount creates the descriptor once and binds its
+ * reactive props. The body runs exactly once per instance.
  */
-function createChildHost(parentDescriptor: ElementDescriptor): LvglHost {
-  return {
-    appendChild(element: ElementDescriptor) {
-      parentDescriptor.children!.push(element)
-    },
-    requestRender() {
-      // Propagates to root
-    },
-    on(_event: string, _handler: () => void) {
-      // Event binding handled by native
-      return () => {}
-    }
-  }
-}
-
-/**
- * div - Container component (lv_obj) following Rasen three-phase pattern
- */
-export const div: SyncComponent<LvglHost, [DivProps]> = (props) => {
-  // === Setup Phase ===
-
-  // === Return Mount Function ===
+export const div: (props: DivProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
-    // === Mount Phase ===
-    const childUnmounts: ((() => void) | undefined)[] = []
-
     const descriptor: ElementDescriptor = {
       type: 'obj',
-      class: toValue(props.class) || '',
+      class: '',
       children: [],
       handlers: {}
     }
 
-    const cleanups: (() => void)[] = []
-
-    if (props.onClick) {
-      descriptor.handlers!.click = props.onClick
-      cleanups.push(host.on('click', props.onClick))
-    }
-    if (props.onLongPress) {
-      descriptor.handlers!.long_press = props.onLongPress
-      cleanups.push(host.on('long_press', props.onLongPress))
-    }
-
-    // Mount children into this descriptor's children array
-    if (props.children) {
-      const childHost = createChildHost(descriptor)
-      for (const childMountable of props.children) {
-        childUnmounts.push(childMountable(childHost))
-      }
-    }
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      ...bindHandlers(host, descriptor, {
+        click: props.onClick,
+        long_press: props.onLongPress
+      })
+    ]
 
     host.appendChild(descriptor)
+    stops.push(...mountChildren(props.children, descriptor, host))
 
-    // === Return Unmount Function ===
-    return () => {
-      cleanups.forEach((cleanup) => cleanup())
-      childUnmounts.forEach((unmount) => unmount?.())
-    }
+    return runStops(stops)
   }
 }
 
 /**
- * label - Label component (lv_label) following Rasen three-phase pattern
+ * label - Label component (lv_label)
+ *
+ * `children` is bound to `text`, so `children: count` and
+ * `children: () => \`${count.value}\`` both update in place.
  */
-export const label: SyncComponent<LvglHost, [LabelProps]> = (props) => {
-  // === Setup Phase ===
-
-  // === Return Mount Function ===
+export const label: (props: LabelProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
-    // === Mount Phase ===
     const descriptor: ElementDescriptor = {
       type: 'label',
-      class: toValue(props.class) || '',
-      text: String(toValue(props.children))
+      class: '',
+      text: ''
     }
+
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      bindProp(host, descriptor, 'text', props.children, (v) => String(v))
+    ]
 
     host.appendChild(descriptor)
 
-    // === Return Unmount Function ===
-    return () => {
-      // cleanup
-    }
+    return runStops(stops)
   }
 }
 
-/**
- * text - Text component (alias for label)
- */
-export const text: SyncComponent<LvglHost, [TextProps]> = (props) => {
+/** text - Text component (alias for label) */
+export const text: (props: TextProps) => Mountable<LvglHost> = (props) => {
   return label(props as LabelProps)
 }
 
-/**
- * button - Button component (lv_btn) following Rasen three-phase pattern
- */
-export const button: SyncComponent<LvglHost, [ButtonProps]> = (props) => {
+/** button - Button component (lv_btn) */
+export const button: (props: ButtonProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
-    const childUnmounts: ((() => void) | undefined)[] = []
-
     const descriptor: ElementDescriptor = {
       type: 'btn',
-      class: toValue(props.class) || '',
+      class: '',
       children: [],
       handlers: {}
     }
 
-    const cleanups: (() => void)[] = []
-
-    if (props.onClick) {
-      descriptor.handlers!.click = props.onClick
-      cleanups.push(host.on('click', props.onClick))
-    }
-    if (props.onLongPress) {
-      descriptor.handlers!.long_press = props.onLongPress
-      cleanups.push(host.on('long_press', props.onLongPress))
-    }
-
-    // Mount children into this descriptor's children array
-    if (props.children) {
-      const childHost = createChildHost(descriptor)
-      for (const childMountable of props.children) {
-        childUnmounts.push(childMountable(childHost))
-      }
-    }
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      ...bindHandlers(host, descriptor, {
+        click: props.onClick,
+        long_press: props.onLongPress
+      })
+    ]
 
     host.appendChild(descriptor)
+    stops.push(...mountChildren(props.children, descriptor, host))
 
-    return () => {
-      cleanups.forEach((cleanup) => cleanup())
-      childUnmounts.forEach((unmount) => unmount?.())
-    }
+    return runStops(stops)
   }
 }
 
-/**
- * image - Image component (lv_img)
- */
-export const image: SyncComponent<LvglHost, [ImageProps]> = (props) => {
+/** image - Image component (lv_img) */
+export const image: (props: ImageProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
     const descriptor: ElementDescriptor = {
       type: 'img',
-      class: toValue(props.class) || '',
-      src: toValue(props.src),
+      class: '',
+      src: '',
       handlers: {}
     }
 
-    const cleanups: (() => void)[] = []
-
-    if (props.onClick) {
-      descriptor.handlers!.click = props.onClick
-      cleanups.push(host.on('click', props.onClick))
-    }
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      bindProp(host, descriptor, 'src', props.src),
+      ...bindHandlers(host, descriptor, { click: props.onClick })
+    ]
 
     host.appendChild(descriptor)
 
-    return () => {
-      cleanups.forEach((cleanup) => cleanup())
-    }
+    return runStops(stops)
   }
 }
 
 /**
  * slider - Slider component (lv_slider)
+ *
+ * `value` is bound to the widget, and `onChange` reports the widget's own value
+ * back to the author. The handler reads the widget rather than the prop: the
+ * prop is the *source*, and during a drag the widget is ahead of it.
  */
-export const slider: SyncComponent<LvglHost, [SliderProps]> = (props) => {
+export const slider: (props: SliderProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
     const descriptor: ElementDescriptor = {
       type: 'slider',
-      class: toValue(props.class) || '',
-      value: toValue(props.value) ?? 0,
+      class: '',
+      value: 0,
       min: props.min ?? 0,
       max: props.max ?? 100,
       handlers: {}
     }
 
-    const cleanups: (() => void)[] = []
-
-    if (props.onChange) {
-      descriptor.handlers!.change = () =>
-        props.onChange!(toValue(props.value) ?? 0)
-      cleanups.push(host.on('change', descriptor.handlers!.change))
-    }
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      bindOptional(host, descriptor, 'value', props.value),
+      ...bindHandlers(host, descriptor, {
+        change: props.onChange
+          ? () => props.onChange!(Number(descriptor.value ?? 0))
+          : undefined
+      })
+    ]
 
     host.appendChild(descriptor)
 
-    return () => {
-      cleanups.forEach((cleanup) => cleanup())
-    }
+    return runStops(stops)
   }
 }
 
-/**
- * switch - Toggle switch component (lv_switch)
- */
-export const lvSwitch: SyncComponent<LvglHost, [SwitchProps]> = (props) => {
+/** switch - Toggle switch component (lv_switch) */
+export const lvSwitch: (props: SwitchProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
     const descriptor: ElementDescriptor = {
       type: 'switch',
-      class: toValue(props.class) || '',
-      value: toValue(props.checked) ? 1 : 0,
+      class: '',
+      value: 0,
       handlers: {}
     }
 
-    const cleanups: (() => void)[] = []
-
-    if (props.onChange) {
-      descriptor.handlers!.change = () =>
-        props.onChange!(!toValue(props.checked))
-      cleanups.push(host.on('change', descriptor.handlers!.change))
-    }
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      bindOptional(host, descriptor, 'value', props.checked, (v) => (v ? 1 : 0)),
+      ...bindHandlers(host, descriptor, {
+        change: props.onChange
+          ? () => props.onChange!(Number(descriptor.value ?? 0) !== 0)
+          : undefined
+      })
+    ]
 
     host.appendChild(descriptor)
 
-    return () => {
-      cleanups.forEach((cleanup) => cleanup())
-    }
+    return runStops(stops)
   }
 }
 
-/**
- * checkbox - Checkbox component (lv_checkbox)
- */
-export const checkbox: SyncComponent<LvglHost, [CheckboxProps]> = (props) => {
+/** checkbox - Checkbox component (lv_checkbox) */
+export const checkbox: (props: CheckboxProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
     const descriptor: ElementDescriptor = {
       type: 'checkbox',
-      class: toValue(props.class) || '',
-      text: toValue(props.label) || '',
-      value: toValue(props.checked) ? 1 : 0,
+      class: '',
+      text: '',
+      value: 0,
       handlers: {}
     }
 
-    const cleanups: (() => void)[] = []
-
-    if (props.onChange) {
-      descriptor.handlers!.change = () =>
-        props.onChange!(!toValue(props.checked))
-      cleanups.push(host.on('change', descriptor.handlers!.change))
-    }
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      bindOptional(host, descriptor, 'text', props.label, (v) => String(v)),
+      bindOptional(host, descriptor, 'value', props.checked, (v) => (v ? 1 : 0)),
+      ...bindHandlers(host, descriptor, {
+        change: props.onChange
+          ? () => props.onChange!(Number(descriptor.value ?? 0) !== 0)
+          : undefined
+      })
+    ]
 
     host.appendChild(descriptor)
 
-    return () => {
-      cleanups.forEach((cleanup) => cleanup())
-    }
+    return runStops(stops)
   }
 }
 
-/**
- * textarea - Text input component (lv_textarea)
- */
-export const textarea: SyncComponent<LvglHost, [TextAreaProps]> = (props) => {
+/** textarea - Text input component (lv_textarea) */
+export const textarea: (props: TextAreaProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
     const descriptor: ElementDescriptor = {
       type: 'textarea',
-      class: toValue(props.class) || '',
-      text: toValue(props.value) || '',
+      class: '',
+      text: '',
       handlers: {}
     }
 
-    const cleanups: (() => void)[] = []
-
-    if (props.onChange) {
-      descriptor.handlers!.change = () =>
-        props.onChange!(toValue(props.value) || '')
-      cleanups.push(host.on('change', descriptor.handlers!.change))
-    }
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      bindOptional(host, descriptor, 'text', props.value, (v) => String(v)),
+      ...bindHandlers(host, descriptor, {
+        change: props.onChange
+          ? () => props.onChange!(String(descriptor.text ?? ''))
+          : undefined
+      })
+    ]
 
     host.appendChild(descriptor)
 
-    return () => {
-      cleanups.forEach((cleanup) => cleanup())
-    }
+    return runStops(stops)
   }
 }
 
-/**
- * arc - Arc/gauge component (lv_arc)
- */
-export const arc: SyncComponent<LvglHost, [ArcProps]> = (props) => {
+/** arc - Arc/gauge component (lv_arc) */
+export const arc: (props: ArcProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
     const descriptor: ElementDescriptor = {
       type: 'arc',
-      class: toValue(props.class) || '',
-      value: toValue(props.value) ?? 0,
+      class: '',
+      value: 0,
       min: props.min ?? 0,
       max: props.max ?? 100,
       handlers: {}
     }
 
-    const cleanups: (() => void)[] = []
-
-    if (props.onChange) {
-      descriptor.handlers!.change = () =>
-        props.onChange!(toValue(props.value) ?? 0)
-      cleanups.push(host.on('change', descriptor.handlers!.change))
-    }
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      bindOptional(host, descriptor, 'value', props.value),
+      ...bindHandlers(host, descriptor, {
+        change: props.onChange
+          ? () => props.onChange!(Number(descriptor.value ?? 0))
+          : undefined
+      })
+    ]
 
     host.appendChild(descriptor)
 
-    return () => {
-      cleanups.forEach((cleanup) => cleanup())
-    }
+    return runStops(stops)
   }
 }
 
-/**
- * bar - Progress bar component (lv_bar)
- */
-export const bar: SyncComponent<LvglHost, [BarProps]> = (props) => {
+/** bar - Progress bar component (lv_bar) */
+export const bar: (props: BarProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
     const descriptor: ElementDescriptor = {
       type: 'bar',
-      class: toValue(props.class) || '',
-      value: toValue(props.value) ?? 0,
+      class: '',
+      value: 0,
       min: props.min ?? 0,
       max: props.max ?? 100
     }
 
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      bindOptional(host, descriptor, 'value', props.value)
+    ]
+
     host.appendChild(descriptor)
 
-    return () => {}
+    return runStops(stops)
   }
 }
 
-/**
- * spinner - Loading spinner component (lv_spinner)
- */
-export const spinner: SyncComponent<LvglHost, [SpinnerProps]> = (props) => {
+/** spinner - Loading spinner component (lv_spinner) */
+export const spinner: (props: SpinnerProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
     const descriptor: ElementDescriptor = {
       type: 'spinner',
-      class: toValue(props.class) || ''
+      class: ''
     }
+
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class)
+    ]
 
     host.appendChild(descriptor)
 
-    return () => {}
+    return runStops(stops)
   }
 }
 
-/**
- * dropdown - Dropdown component (lv_dropdown)
- */
-export const dropdown: SyncComponent<LvglHost, [DropdownProps]> = (props) => {
+/** dropdown - Dropdown component (lv_dropdown) */
+export const dropdown: (props: DropdownProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
     const descriptor: ElementDescriptor = {
       type: 'dropdown',
-      class: toValue(props.class) || '',
-      options: toValue(props.options),
-      value: toValue(props.selected) ?? 0,
+      class: '',
+      options: [],
+      value: 0,
       handlers: {}
     }
 
-    const cleanups: (() => void)[] = []
-
-    if (props.onChange) {
-      descriptor.handlers!.change = () =>
-        props.onChange!(toValue(props.selected) ?? 0)
-      cleanups.push(host.on('change', descriptor.handlers!.change))
-    }
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      bindProp(host, descriptor, 'options', props.options),
+      bindOptional(host, descriptor, 'value', props.selected),
+      ...bindHandlers(host, descriptor, {
+        change: props.onChange
+          ? () => props.onChange!(Number(descriptor.value ?? 0))
+          : undefined
+      })
+    ]
 
     host.appendChild(descriptor)
 
-    return () => {
-      cleanups.forEach((cleanup) => cleanup())
-    }
+    return runStops(stops)
   }
 }
 
-/**
- * roller - Roller picker component (lv_roller)
- */
-export const roller: SyncComponent<LvglHost, [RollerProps]> = (props) => {
+/** roller - Roller picker component (lv_roller) */
+export const roller: (props: RollerProps) => Mountable<LvglHost> = (props) => {
   return (host: LvglHost) => {
     const descriptor: ElementDescriptor = {
       type: 'roller',
-      class: toValue(props.class) || '',
-      options: toValue(props.options),
-      value: toValue(props.selected) ?? 0,
+      class: '',
+      options: [],
+      value: 0,
       handlers: {}
     }
 
-    const cleanups: (() => void)[] = []
-
-    if (props.onChange) {
-      descriptor.handlers!.change = () =>
-        props.onChange!(toValue(props.selected) ?? 0)
-      cleanups.push(host.on('change', descriptor.handlers!.change))
-    }
+    const stops: ((() => void) | undefined)[] = [
+      bindOptional(host, descriptor, 'class', props.class),
+      bindProp(host, descriptor, 'options', props.options),
+      bindOptional(host, descriptor, 'value', props.selected),
+      ...bindHandlers(host, descriptor, {
+        change: props.onChange
+          ? () => props.onChange!(Number(descriptor.value ?? 0))
+          : undefined
+      })
+    ]
 
     host.appendChild(descriptor)
 
-    return () => {
-      cleanups.forEach((cleanup) => cleanup())
-    }
+    return runStops(stops)
   }
 }
+
+// ============ Tag names as data ============
+
+/**
+ * Every lowercase tag the LVGL host owns — pure data, for an app's
+ * `unplugin-auto-import` bindings.
+ *
+ * This is the same contract `DOM_TAGS` from `@rasenjs/dom` provides: the host
+ * ships its names, and *how* they bind is auto-import's own declarative
+ * `imports` map. The AOT compiler resolves tags by name, so listing them here
+ * is what lets a `.tsx` entry point use `<div>` / `<label>` with no import
+ * statement — and what makes the same source compile for both hosts.
+ *
+ * ```ts
+ * AutoImport({
+ *   include: [/\.tsx$/],
+ *   imports: [{ '@rasenjs/lvgl': [...LVGL_TAGS] }],
+ * })
+ * ```
+ *
+ * `switch` is a reserved word, so the tag is spelled `lvSwitch` — the same
+ * alias the factory uses.
+ */
+export const LVGL_TAGS: readonly string[] = [
+  'div',
+  'label',
+  'text',
+  'button',
+  'image',
+  'slider',
+  'lvSwitch',
+  'checkbox',
+  'textarea',
+  'arc',
+  'bar',
+  'spinner',
+  'dropdown',
+  'roller',
+  'Fragment',
+]
 
 // ============ App Runner ============
 
 export type LvglApp = Mountable<LvglHost>
 
-// Internal state for re-rendering
-let __mountFn: LvglApp | null = null
+/**
+ * The host the native side supplies.
+ *
+ * `update` is the whole native bridge: it writes one property of one
+ * already-created LVGL object. The AOT runtime implements the same contract in
+ * C, so the component layer is identical on both paths.
+ */
+export interface LvglRootHost extends LvglHost {
+  /** Descriptors appended at the root, in order. */
+  getElements(): ElementDescriptor[]
+}
+
+/** Root descriptor of the mounted tree, for the native host to consume. */
+let __rootElement: ElementDescriptor | null = null
 let __unmountFn: (() => void) | null = null
 
 /**
- * Create a minimal host for collecting element descriptors
+ * Create the default host.
+ *
+ * Used when the caller does not supply one — a test, or a host that only wants
+ * the descriptor tree. `update` is a no-op here because there is no native
+ * object to write to; a real host overrides it.
  */
-function createHost(): LvglHost & { getElements(): ElementDescriptor[] } {
+function createHost(): LvglRootHost {
   const elements: ElementDescriptor[] = []
   return {
     appendChild(element: ElementDescriptor) {
       elements.push(element)
     },
-    requestRender() {
-      // Will be called by native runtime
+    update(_element: ElementDescriptor, _prop: string, _value: unknown) {
+      // No native object behind this host.
     },
     on(_event: string, _handler: () => void) {
-      // Event binding handled by native
       return () => {}
     },
     getElements() {
@@ -604,43 +717,44 @@ function createHost(): LvglHost & { getElements(): ElementDescriptor[] } {
 }
 
 /**
- * Re-render function - called by native runtime on state changes
+ * run - Mount a LVGL application.
+ *
+ * Mounts once. There is no re-render: every reactive prop is a subscription
+ * that writes its own property, so the component body never runs again. This is
+ * the difference between a binding tree and a render function — a second call
+ * to the body would rebuild the tree and throw away the native objects.
+ *
+ * `host` is optional. Supply one to receive `update` calls (the native bridge);
+ * omit it to get the descriptor tree only.
  */
-function __rerender(): ElementDescriptor | null {
-  if (!__mountFn) return null
-
-  // Call previous unmount if exists
+export function run(App: () => LvglApp, host?: LvglRootHost): void {
   if (__unmountFn) {
     __unmountFn()
+    __unmountFn = null
   }
 
-  // Create fresh host and mount
-  const rootHost = createHost()
-  const result = __mountFn(rootHost)
-  __unmountFn = typeof result === 'function' ? result : null
+  const rootHost = host ?? createHost()
+  const stop = App()(rootHost, undefined)
+  __unmountFn = stop ?? null
 
   const elements = rootHost.getElements()
-  const rootElement = elements[0] || null
+  __rootElement = elements[0] ?? null
 
-  // Store globally for native runtime
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const g = globalThis as unknown as Record<string, unknown>
-  g.__rootElement = rootElement
-
-  return rootElement
+  ;(globalThis as unknown as Record<string, unknown>).__rootElement = __rootElement
 }
-
-// Make __rerender globally accessible
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-;(globalThis as unknown as Record<string, unknown>).__rerender = __rerender
 
 /**
- * run - Start a LVGL application
+ * __rerender - kept for the native host's ABI, but no longer re-renders.
+ *
+ * The native loop used to call this on every event, which unmounted and
+ * rebuilt the whole tree. Bindings make that unnecessary: the tree is already
+ * up to date by the time the event returns. Returning the existing root keeps
+ * the native side working without reintroducing the rebuild.
  */
-export function run(App: () => LvglApp): void {
-  // Get the mount function from App
-  __mountFn = App()
-
-  // Initial render
-  __rerender()
+export function __rerender(): ElementDescriptor | null {
+  return __rootElement
 }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+;(globalThis as unknown as Record<string, unknown>).__rerender = __rerender

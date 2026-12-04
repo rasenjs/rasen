@@ -63,6 +63,8 @@ export interface TwStyle {
   fontWeight?: number
   fontFamily?: string
   textDecoration?: 'none' | 'underline' | 'line-through'
+  /** Horizontal alignment. LVGL and RN both have a native equivalent. */
+  textAlign?: 'left' | 'center' | 'right'
 
   // ---- Effects ------------------------------------------------------------
   shadowColor?: string

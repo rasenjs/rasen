@@ -21,3 +21,21 @@ export { transformJsxExpressions } from './jsx-transform'
 export { eliminateJsx, eliminateJsxFromFile } from './eliminate-jsx'
 export { transformStructural, type StructuralTransformOptions } from './structural'
 export { injectHmr, usesCom, hasHmrWrapping } from './hmr'
+
+export {
+  buildTemplateLiteral,
+  call,
+  collectCellDeps,
+  collectCellWrites,
+  erase,
+  id,
+  iife,
+  inlineHelpers,
+  mapChildren,
+  member,
+  normaliseExpression,
+  numericLiteral,
+  staticString,
+  templateFormat,
+  type EraseResult,
+} from './erase'

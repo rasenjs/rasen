@@ -1,7 +1,7 @@
 {
   "name": "@rasenjs/tw",
   "version": "0.1.0-alpha",
-  "description": "High-performance Tailwind-style class interpreter — converts class strings into a standard camelCase style record",
+  "description": "High-performance Tailwind-style class interpreter \u2014 converts class strings into a standard camelCase style record",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -16,6 +16,11 @@
       "types": "./dist/perry.d.ts",
       "import": "./dist/perry.js",
       "require": "./dist/perry.cjs"
+    },
+    "./lvgl": {
+      "types": "./dist/lvgl.d.ts",
+      "import": "./dist/lvgl.js",
+      "require": "./dist/lvgl.cjs"
     }
   },
   "bin": {
