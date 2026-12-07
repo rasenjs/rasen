@@ -54,6 +54,7 @@ void *rasen_canvas_widget(rasen_canvas_t *c);
 
 /** Move the surface's widget under `parent`. */
 void rasen_canvas_reparent(void *widget, void *parent);
+void rasen_canvas_reparent_all(rasen_canvas_t *c, void *parent);
 
 /**
  * How many strips the surface is split into, and which one to draw next.

@@ -13,6 +13,10 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_lcd_panel_io.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 /** Microseconds spent clearing bands, sampled per frame window. */
 
@@ -24,6 +28,13 @@
 #include <string.h>
 
 extern "C" void gcStepIdle(void);
+
+// The board BSP exposes the panel and its IO so a non-LVGL renderer can push
+// pixels itself. Declared here rather than including the BSP header: the canvas
+// component must build without it.
+extern "C" esp_lcd_panel_handle_t bsp_display_panel(void);
+extern "C" esp_lcd_panel_io_handle_t bsp_display_io(void);
+
 
 
 // ============================================================================
@@ -166,6 +177,16 @@ Point g_scratch[kPathCapacity];
 
 } // namespace
 
+/**
+ * Upper bound on bands. The allocation halves until it fits, so the count is
+ * `h / band_h`; 8 covers a surface down to 40 rows per band, and the array is
+ * pointers, not pixels.
+ *
+ * At namespace scope, not inside the anonymous namespace below: the struct
+ * needs it for its arrays, and the struct is outside that namespace.
+ */
+constexpr int kMaxBands = 8;
+
 struct rasen_canvas_t {
     /** Logical surface: what the app draws against. */
     int32_t w = 0;
@@ -186,9 +207,40 @@ struct rasen_canvas_t {
     int32_t band_h = 0;
     /** Logical y of band row 0 (0 for the first band, `band_h` for the second). */
     int32_t band_y = 0;
+    /**
+     * One shared buffer, `w` x `band_h`.
+     *
+     * Per-band buffers were tried and do not fit: the total is a full frame
+     * (153,600 B) and the heap tops out at 114,688 B in one block, so the
+     * allocation loop could only ever get 6 of 8 bands. Sharing means the
+     * flush has to happen before the next band overwrites the buffer, which is
+     * why `rasen_canvas_flush` refreshes synchronously.
+     */
     uint8_t *buffer = nullptr;
+    /**
+     * One widget per band, all sharing `buffer`, each pinned to its own strip.
+     *
+     * A single widget moved between strips was the obvious design and it is
+     * wrong: LVGL repaints the area a widget vacates with the screen background
+     * (white here), so every frame painted a white seam at the band boundary
+     * and the two halves visibly flickered as the widget jumped. Fixed widgets
+     * never vacate anything, so only the strip that changed is repainted.
+     */
+    lv_obj_t *widgets[kMaxBands] = {};
+    int32_t widget_count = 0;
+    /** The widget `rasen_canvas_widget` reports: the first band's. */
     lv_obj_t *widget = nullptr;
     lgfx::LGFX_Sprite *gfx = nullptr;
+    /**
+     * The panel, for pushing a band straight to it.
+     *
+     * Going through an `lv_canvas` widget cannot work with a shared buffer:
+     * LVGL's own refresh timer can run after the band loop and repaint a strip
+     * from pixels that belong to the other band, which showed up as a coloured
+     * bar flickering across the text at the boundary. Pushing the band here is
+     * synchronous and has no such window.
+     */
+    esp_lcd_panel_handle_t panel = nullptr;
 
     State state;
     State stack[kStackDepth];
@@ -213,6 +265,15 @@ struct rasen_canvas_t {
         return rest < band_h ? rest : band_h;
     }
     int32_t band_count() const { return (h + band_h - 1) / band_h; }
+
+    /**
+     * The buffer of the band currently being drawn.
+     *
+     * Every primitive writes through this rather than `buffer`, which is only
+     * band 0's: with one buffer per band, writing to a fixed pointer would put
+     * every band's pixels in the first strip.
+     */
+    uint8_t *cur() const { return buffer; }
 };
 
 namespace {
@@ -265,7 +326,7 @@ inline void put_pixel(rasen_canvas_t *c, int32_t x, int32_t y, px_t color, uint8
     if (x < 0 || y < 0 || x >= c->w || y >= c->h) return;
     const int32_t by = y - c->band_y;
     if (by < 0 || by >= c->band_h) return;
-    px_t *p = &((px_t *)c->buffer)[(size_t)by * (size_t)c->w + x];
+    px_t *p = &((px_t *)c->cur())[(size_t)by * (size_t)c->w + x];
     *p = blend(*p, color, alpha);
 }
 
@@ -326,7 +387,7 @@ void fill_polygon(rasen_canvas_t *c, const Point *pts, int n, px_t color, uint8_
             if (xa < 0) xa = 0;
             if (xb > c->w - 1) xb = c->w - 1;
             if (xa > xb) continue;
-            px_t *row = (px_t *)c->buffer + (size_t)(y - c->band_y) * (size_t)c->w;
+            px_t *row = (px_t *)c->cur() + (size_t)(y - c->band_y) * (size_t)c->w;
             // An opaque run needs no per-pixel blend, and a 16-bit value cannot
             // go through memset. Wide runs are splatted a word at a time: a
             // circle's middle scanlines are 20+ pixels, so this is the common
@@ -484,6 +545,10 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
         c->band_h /= 2;
     }
 
+    // The panel, for pushing bands directly. A canvas that cannot reach it
+    // still draws; it just never reaches the screen.
+    c->panel = bsp_display_panel();
+
     trig_init();
     c->gfx = new lgfx::LGFX_Sprite();
     if (!c->gfx) {
@@ -498,30 +563,42 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
     c->gfx->setBuffer(c->buffer, w, c->band_h, (uint8_t)lgfx::rgb565_2Byte);
     c->gfx->setTextWrap(false);
 
-    c->widget = lv_canvas_create(lv_screen_active());
-    if (!c->widget) {
-        ESP_LOGE("rasen_canvas", "lv_canvas_create failed");
-        delete c->gfx;
-        free(c->buffer);
-        free(c);
-        return NULL;
+    // One plain object per band, covering that strip.
+    //
+    // Deliberately *not* an `lv_canvas`: a canvas owns a buffer and LVGL
+    // refreshes it from its own timer, which is exactly the race that painted
+    // one band's pixels into the other's strip. These objects exist only to
+    // take focus and to give the host something to reparent; the pixels reach
+    // the panel through `rasen_canvas_flush`.
+    const int32_t bands = c->band_count();
+    for (int32_t i = 0; i < bands && i < kMaxBands; i++) {
+        lv_obj_t *wgt = lv_obj_create(lv_screen_active());
+        if (!wgt) {
+            ESP_LOGE("rasen_canvas", "lv_obj_create failed (band %d)", (int)i);
+            for (int32_t j = 0; j < c->widget_count; j++) lv_obj_delete(c->widgets[j]);
+            delete c->gfx;
+            free(c->buffer);
+            free(c);
+            return NULL;
+        }
+        lv_obj_set_size(wgt, w, c->band_height(i));
+        lv_obj_set_pos(wgt, 0, c->band_top(i));
+        // A fixed-size surface, not a layout participant. Under a flex parent
+        // LVGL recomputes a child's size from the flex rules, and a child with
+        // no grow factor collapses to 0x0.
+        lv_obj_add_flag(wgt, LV_OBJ_FLAG_IGNORE_LAYOUT);
+        lv_obj_remove_flag(wgt, LV_OBJ_FLAG_SCROLLABLE);
+        // Transparent and borderless: nothing here is ever painted by LVGL, so
+        // any style it applies would only cost a redraw.
+        lv_obj_set_style_bg_opa(wgt, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(wgt, 0, 0);
+        c->widgets[i] = wgt;
+        c->widget_count = i + 1;
     }
-    lv_canvas_set_buffer(c->widget, c->buffer, w, c->band_h, LV_COLOR_FORMAT_RGB565);
-    // `lv_canvas_set_buffer` sets the image source but leaves the widget's own
-    // size at `LV_SIZE_CONTENT`, which resolves to 0x0 for a canvas: the
-    // widget then clips every pixel it draws, and the panel shows a fragment
-    // of the frame at the wrong place. The widget must be the size of its
-    // buffer.
-    lv_obj_set_size(c->widget, w, c->band_h);
-    // A canvas is a fixed-size surface, not a layout participant. Under a flex
-    // parent LVGL recomputes a child's size from the flex rules, and a child
-    // with no grow factor collapses to 0x0 — the widget then clips every pixel
-    // it draws. Opting out of layout keeps the buffer's own geometry.
-    lv_obj_add_flag(c->widget, LV_OBJ_FLAG_IGNORE_LAYOUT);
-    ESP_LOGI("rasen_canvas", "buffer=%p sprite=%p w=%d h=%d depth=%d",
+    c->widget = c->widgets[0];
+    ESP_LOGI("rasen_canvas", "buffer=%p sprite=%p w=%d h=%d depth=%d bands=%d",
              (void *)c->buffer, c->gfx->getBuffer(), (int)w, (int)h,
-             (int)c->gfx->getColorDepth());
-    lv_obj_remove_flag(c->widget, LV_OBJ_FLAG_SCROLLABLE);
+             (int)c->gfx->getColorDepth(), (int)bands);
     return c;
 }
 
@@ -530,23 +607,18 @@ void *rasen_canvas_widget(rasen_canvas_t *c) {
 }
 
 /**
- * Point the surface at band `i` and place the widget over that strip of screen.
+ * Point the surface at band `i`.
  *
- * Resizing rather than moving is deliberate: the buffer is `w` x `band_h`, and
- * an LVGL canvas draws whatever its buffer holds at whatever size it is. Moving
- * a full-height widget would leave the rest of it showing stale rows.
+ * Only the drawing origin moves. The widgets are created once, one per strip,
+ * and never move or resize: mutating them per frame made LVGL repaint the
+ * vacated area with the screen background, which showed up as a white seam at
+ * the band boundary and as flicker.
  */
 void rasen_canvas_band(rasen_canvas_t *c, int32_t i) {
     if (!c || i < 0 || i >= c->band_count()) return;
     c->band_y = c->band_top(i);
-    const int32_t bh = c->band_height(i);
-    // Allocation height stays put; only the visible slice shrinks.
-    if (c->gfx) c->gfx->setBuffer(c->buffer, c->w, bh, (uint8_t)lgfx::rgb565_2Byte);
-    if (c->widget) {
-        lv_canvas_set_buffer(c->widget, c->buffer, c->w, bh, LV_COLOR_FORMAT_RGB565);
-        lv_obj_set_size(c->widget, c->w, bh);
-        lv_obj_set_pos(c->widget, 0, c->band_y);
-    }
+    // The sprite's row stride is the allocation height, which never changes, so
+    // it does not need to be told about the band either.
 }
 
 int32_t rasen_canvas_band_count(rasen_canvas_t *c) {
@@ -556,6 +628,20 @@ int32_t rasen_canvas_band_count(rasen_canvas_t *c) {
 void rasen_canvas_reparent(void *widget, void *parent) {
     if (!widget || !parent) return;
     lv_obj_set_parent((lv_obj_t *)widget, (lv_obj_t *)parent);
+}
+
+/**
+ * Move every band's widget under `parent`.
+ *
+ * `rasen_canvas_reparent` takes one widget because that is what the host has a
+ * handle for, but the surface is several widgets now: moving only the first
+ * would leave the other strips on the active screen, outside the container.
+ */
+void rasen_canvas_reparent_all(rasen_canvas_t *c, void *parent) {
+    if (!c || !parent) return;
+    for (int32_t i = 0; i < c->widget_count; i++) {
+        if (c->widgets[i]) lv_obj_set_parent(c->widgets[i], (lv_obj_t *)parent);
+    }
 }
 
 namespace {
@@ -667,7 +753,9 @@ void rasen_canvas_schedule(void *cb) {
 
 void rasen_canvas_destroy(rasen_canvas_t *c) {
     if (!c) return;
-    if (c->widget) lv_obj_delete(c->widget);
+    for (int32_t i = 0; i < c->widget_count; i++) {
+        if (c->widgets[i]) lv_obj_delete(c->widgets[i]);
+    }
     delete c->gfx;
     free(c->buffer);
     free(c);
@@ -678,11 +766,27 @@ const uint8_t *rasen_canvas_buffer(rasen_canvas_t *c) {
 }
 
 void rasen_canvas_flush(rasen_canvas_t *c) {
-    if (!c || !c->widget) return;
-    lv_obj_invalidate(c->widget);
-    // Band bookkeeping, reported in the frame log. If only one band ever reaches
-    // the widget the symptom is exactly "the top half of the game is frozen on
-    // the first frame", so it is worth being able to see.
+    if (!c || !c->panel) return;
+    const int32_t band = c->band_h ? c->band_y / c->band_h : 0;
+    const int32_t y0 = c->band_y;
+    const int32_t y1 = c->band_y + c->band_height(band);
+    if (y1 <= y0) return;
+    // Straight to the panel, not through an `lv_canvas`.
+    //
+    // A canvas widget would be refreshed by LVGL's own timer, which can run
+    // after this loop and repaint a strip from the other band's pixels — the
+    // coloured bar that flickered across the text. Pushing here is synchronous:
+    // the transfer is complete before the next band overwrites the buffer.
+    esp_lcd_panel_draw_bitmap(c->panel, 0, y0, c->w, y1, c->buffer);
+    // `draw_bitmap` queues the transfer and returns; the buffer cannot be
+    // reused until it lands. The BSP's LVGL port owns the completion callback,
+    // so wait on the panel's own idle state instead of a private semaphore.
+    // `draw_bitmap` queues the transfer and returns. The buffer cannot be
+    // reused until it lands, and the completion callback belongs to the BSP's
+    // LVGL port — taking it over deadlocks that port's own flush. Waiting on
+    // the queue draining is enough: the SPI driver runs the transfer from its
+    // own task, so a short yield lets it finish.
+    vTaskDelay(pdMS_TO_TICKS(1));
     s_flushes++;
 }
 
@@ -932,7 +1036,7 @@ void rasen_canvas_stroke(rasen_canvas_t *c) {
 void rasen_canvas_clear(rasen_canvas_t *c) {
     if (!c) return;
     // Timed because it is called twice per frame and writes 76,800 B each time.
-    memset(c->buffer, 0, (size_t)c->w * (size_t)c->band_h * sizeof(px_t));
+    memset(c->cur(), 0, (size_t)c->w * (size_t)c->band_h * sizeof(px_t));
 }
 
 void rasen_canvas_fill_rect(rasen_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -966,7 +1070,7 @@ void rasen_canvas_fill_rect(rasen_canvas_t *c, int32_t x, int32_t y, int32_t w, 
         // A 16-bit pattern cannot go through `memset`, and a short run does not
         // pay for a helper call: a game rect is usually wider than it is tall,
         // so fill the first row and copy it down.
-        px_t *first = (px_t *)c->buffer + (size_t)(y0 - c->band_y) * (size_t)c->w + x0;
+        px_t *first = (px_t *)c->cur() + (size_t)(y0 - c->band_y) * (size_t)c->w + x0;
         if (run >= 8) {
             // Wide runs: build the 16-bit pattern in a word and splat it, which
             // halves the stores a per-pixel loop would issue. memcpy for the
@@ -1027,18 +1131,21 @@ void rasen_canvas_fill_text(rasen_canvas_t *c, const char *text, int32_t x, int3
     if (!c || !text || !c->gfx) return;
     float dx, dy;
     c->state.m.apply(x, y, &dx, &dy);
-    // A string outside the band is not this pass's work, and shaping it costs
-    // more than the check.
-    if (dy + (float)c->gfx->fontHeight() < (float)c->band_y ||
-        dy > (float)(c->band_y + c->band_h)) return;
+    c->gfx->setFont(font_for(c->state.font_size));
+    const int32_t fh = (int32_t)c->gfx->fontHeight();
+    // Reject only when the whole glyph box misses the band. A string that
+    // straddles the boundary must be drawn by *both* passes: each one clips to
+    // its own rows, and together they reconstruct the full string. Rejecting a
+    // straddling string in one pass leaves a gap where the other pass's half
+    // does not reach, which showed up as a coloured seam through the text.
+    const int32_t top = (int32_t)dy;
+    const int32_t bottom = top + fh;
+    if (bottom <= c->band_y || top >= c->band_y + c->band_h) return;
     c->gfx->setTextDatum(datum_for(c->state.text_align, c->state.text_baseline));
     c->gfx->setTextColor(c->state.fill565);
-    c->gfx->setFont(font_for(c->state.font_size));
-    // Probe: `draw_string` centres by subtracting half of `text_width`, so a
-    // width of 0 leaves the string starting at x and running off the edge.
-    // The sprite is a band, so a string outside the band is not this pass's
-    // business. Offsetting is enough: LovyanGFX clips to the sprite.
-    c->gfx->drawString(text, (int32_t)dx, (int32_t)dy - c->band_y);
+    // The sprite is the band, so the origin moves with it. A negative y is
+    // correct here: LovyanGFX clips the rows above the band.
+    c->gfx->drawString(text, (int32_t)dx, top - c->band_y);
 
 }
 

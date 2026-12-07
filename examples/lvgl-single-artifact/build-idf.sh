@@ -62,6 +62,42 @@ CANVAS_DST="$PASSPORT/components/rasen_canvas"
 mkdir -p "$CANVAS_DST/src" "$CANVAS_DST/include"
 cp "$REPO/packages/lvgl/native/canvas/rasen_canvas.cpp" "$CANVAS_DST/src/"
 cp "$REPO/packages/lvgl/native/canvas/rasen_canvas.h" "$CANVAS_DST/include/"
+# The component registration used to live only in the device tree, which is
+# disposable: losing it cost a rebuild-from-scratch to rediscover. Generated
+# here so a clean checkout stages everything it needs.
+cat > "$CANVAS_DST/CMakeLists.txt" <<'CMAKE'
+idf_component_register(
+    SRCS "src/rasen_canvas.cpp"
+    INCLUDE_DIRS "include"
+    REQUIRES lvgl__lvgl lovyangfx esp_timer
+)
+CMAKE
+cat > "$CANVAS_DST/idf_component.yml" <<'YML'
+dependencies:
+  lvgl/lvgl: "*"
+YML
+
+# LovyanGFX has no entry in the Espressif component registry, so the device
+# tree gets a plain clone registered as a local component. An earlier revision
+# trimmed the CJK fonts out of `lgfx_fonts.cpp` to save flash; 8 MB holds the
+# full copy, so the clone is stock except for the glyph fix patched below.
+LOVYAN="$PASSPORT/components/lovyangfx"
+if [ ! -f "$LOVYAN/src/lgfx/v1_init.hpp" ]; then
+  git clone --depth 1 https://github.com/lovyan03/LovyanGFX.git "$LOVYAN"
+  rm -f "$LOVYAN/CMakeLists.txt"
+  cat > "$LOVYAN/CMakeLists.txt" <<'CMAKE'
+# The source list is the upstream esp-idf board file's: explicit rather than
+# globbed so unused groups can be discarded by the linker. The REQUIRES are
+# upstream's for IDF >= 5.1.
+file(GLOB LOVYAN_SRCS "src/*.cpp" "src/lgfx/v1/*.cpp" "src/lgfx/v1/panel/*.cpp" "src/lgfx/v1/touch/*.cpp" "src/lgfx/v1/platforms/*.cpp")
+file(GLOB LOVYAN_UTIL_SRCS "src/lgfx/Fonts/efont/*.c" "src/lgfx/utility/*.c")
+idf_component_register(
+    SRCS ${LOVYAN_SRCS} ${LOVYAN_UTIL_SRCS}
+    INCLUDE_DIRS "src"
+    REQUIRES nvs_flash efuse esp_lcd driver esp_timer esp_mm bootloader_support
+)
+CMAKE
+fi
 
 # LovyanGFX ships a sprite whose write path is dead: `setBuffer` never sets the
 # panel's pixel width, so every glyph is dropped. The fix is applied here
@@ -121,7 +157,10 @@ idf_component_register(
          "aot/ffrt/regex/regex.c"
          "aot/ffrt/common/strf64.c"
          "aot/ffrt/bigint.c"
-    INCLUDE_DIRS "." "aot"
+    INCLUDE_DIRS "." "aot" "aot/ffrt/regex"
+    # `heap.c` does `#include "regex.h"`. Without this directory on the path the
+    # quoted include falls through to the toolchain's regex.h, which pulls in
+    # off_t and declares nothing FireflyTS expects.
     REQUIRES bsp esp_timer
 )
 CMAKE

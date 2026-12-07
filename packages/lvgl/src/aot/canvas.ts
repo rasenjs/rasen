@@ -35,6 +35,7 @@ declare function rasen_canvas_create(w: number, h: number): number
 declare function rasen_canvas_band(c: number, index: number): any
 declare function rasen_canvas_band_count(c: number): number
 declare function rasen_canvas_widget(c: number): number
+declare function rasen_canvas_reparent_all(c: number, parent: number): any
 declare function rasen_canvas_flush(c: number): any
 declare function rasen_canvas_schedule(cb: () => any): any
 declare function rasen_canvas_save(c: number): any
@@ -436,6 +437,16 @@ export function createCanvasHandle(width: number, height: number): number {
  * back as the dict's key array, which faulted on the first frame. A number
  * parameter has no such ambiguity.
  */
+/**
+ * Move every band's widget under `parent`.
+ *
+ * The surface is one widget per band, so the single-widget reparent the host
+ * used to call would leave all but the first strip outside the container.
+ */
+export function reparentCanvas(handle: number, parent: number): any {
+  rasen_canvas_reparent_all(handle, parent)
+}
+
 export function canvasWidget(handle: number): number {
   return rasen_canvas_widget(handle)
 }

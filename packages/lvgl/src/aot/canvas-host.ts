@@ -27,7 +27,7 @@ import { createRoot, createNode } from '@rasenjs/canvas-2d/src/node'
 import { getRenderContext } from '@rasenjs/canvas-2d/src/render-context'
 import type { CanvasNode } from '@rasenjs/canvas-2d/src/node'
 import type { Context2D } from '@rasenjs/canvas-2d/src/types-core'
-import { createCanvasHandle, createContext, canvasWidget, flushCanvas, clearSurface, scheduleFrame, canvasBandCount, selectCanvasBand } from './canvas'
+import { createCanvasHandle, createContext, canvasWidget, flushCanvas, clearSurface, scheduleFrame, canvasBandCount, selectCanvasBand, reparentCanvas } from './canvas'
 import { DeviceContext2D } from './canvas'
 
 declare function rasen_canvas_reparent(widget: number, parent: number): any
@@ -103,9 +103,10 @@ export function canvas(
     // condition. The AOT subset has no exceptions, so the failure is reported
     // by returning 0 — the caller's widget handle stays 0 and nothing draws.
     if (canvasWidgetHandle === 0) return 0
-    // The widget is created on the active screen; move it under the parent the
-    // component was mounted into so it participates in that container's layout.
-    rasen_canvas_reparent(canvasWidgetHandle, parent)
+    // The widgets are created on the active screen; move them under the parent
+    // the component was mounted into so they participate in that container's
+    // layout. All of them: the surface is one widget per band.
+    reparentCanvas(handle, parent)
     // Focus and the key hook are installed before the first frame so a press
     // that arrives while the opening frame is still drawing is not lost.
     keyHook = onKey

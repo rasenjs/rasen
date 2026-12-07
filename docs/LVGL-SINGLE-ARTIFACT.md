@@ -786,13 +786,45 @@ also that LVGL already renders in bands (`BSP_LVGL_DRAW_BUFFER_LINES`) — the
 original defect was registering the canvas as one full-surface image, which
 forced a full-frame allocation LVGL had not asked for.
 
+### Why the bands bypass LVGL
+
+The bands share one buffer, so a band's pixels must reach the panel before the
+next band overwrites them. Routing that through an `lv_canvas` widget does not
+work, and the failure is intermittent rather than obvious:
+
+- `lv_obj_invalidate` only marks dirty. LVGL's own display refresh timer runs
+  from the same `lv_timer_handler`, and if it fires after the band loop it
+  repaints a strip from pixels that now belong to the other band. The symptom
+  was a coloured bar flickering across the text at the boundary — sometimes
+  present, sometimes not, depending on timer order.
+- Refreshing synchronously with `lv_refr_now` inside the frame timer is a
+  re-entrant call into the refresh path from a timer callback. It measured
+  52-86 ms per frame and still raced.
+- Per-band buffers would remove the sharing, but the total is a full frame
+  (153,600 B) and the largest contiguous block is 114,688 B. Measured: 8 bands
+  of 19,200 B only got 6 allocated.
+
+So `rasen_canvas_flush` calls `esp_lcd_panel_draw_bitmap` directly. The BSP
+exposes the panel for exactly this (`bsp_display_panel()`, "想直接
+esp_lcd_panel_draw_bitmap 画,或接 LVGL 以外的 GUI 时用"). The band widgets are
+plain `lv_obj`s now — transparent, borderless, never painted by LVGL — and exist
+only to take focus and give the host something to reparent.
+
+The transfer is asynchronous, so the flush yields for one tick before the next
+band reuses the buffer. Taking over the panel IO's completion callback to wait
+on a semaphore instead deadlocks the BSP's LVGL port, which owns that callback
+for its own flush.
+
 ### Frame budget
 
 Measured on the FoloToy AI Passport (240x320, RGB565, 2 bands):
 
 ```
-fps=25.9  draw=19.1ms  gap=19.6ms
+fps=28.6  draw=18.1ms  gap=17.0ms
 ```
+
+Pushing the bands directly also removed the refresh cost that the widget path
+carried: 25.9 fps before, 28.6 after, with the same drawing work.
 
 `gap` is LVGL's blit plus SPI. The panel runs at 80 MHz (the ESP32-C3 ceiling),
 so 153,600 B is ~15.4 ms of wire time and the rest is window commands. Raising
