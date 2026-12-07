@@ -49,8 +49,15 @@ declare function uptime_ms(): number
 const W = 240
 const H = 320
 const GROUND_H = 40
-const GRAVITY = 35 // 0.35 px per frame squared
-const FLAP = -420 // -4.2 px per frame
+// Tuned for forgiveness, not for realism.
+//
+// A flap rises ~24 px and stays airborne ~517 ms, and the bird takes 283 ms to
+// fall out of the gap from its centre. The earlier 35/-420 pair rose the same
+// 23 px but only stayed up 383 ms and gave 217 ms of slack, which is what made
+// a missed beat feel punishing: the two constants set the *arc*, and lowering
+// both together keeps the height while stretching the time.
+const GRAVITY = 20 // 0.20 px per frame squared
+const FLAP = -320 // -3.2 px per frame
 const PIPE_W = 44
 const PIPE_GAP = 78
 const PIPE_SPEED = 160 // 1.6 px per frame
