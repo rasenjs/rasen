@@ -468,6 +468,15 @@ void rasen_focus_set_key_sink(lv_obj_t *obj);
  */
 bool rasen_focus_key_sink(lv_obj_t *obj, uint32_t key);
 
+/**
+ * Whether `obj` is the registered key sink, without dispatching anything.
+ *
+ * The button bridge needs this to tell "the game wants this event" from "the
+ * focus ring wants it" before deciding which one to act on. Asking through
+ * `rasen_focus_key_sink` would deliver a key as a side effect.
+ */
+bool rasen_focus_is_key_sink(lv_obj_t *obj);
+
 /** The widget that currently holds focus, or NULL. */
 lv_obj_t *rasen_focus_focused(void);
 

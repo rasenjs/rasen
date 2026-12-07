@@ -10,6 +10,8 @@
 
 #include "bsp_battery.h"
 #include "lvgl.h"
+#include "esp_log.h"
+#include "esp_timer.h"
 
 #include <stdint.h>
 
@@ -53,5 +55,5 @@ int32_t sensor_crc16(int32_t data, int32_t len) {
 
 /** Milliseconds since boot. */
 int32_t uptime_ms(void) {
-    return (int32_t)(lv_tick_get() & 0x7FFFFFFF);
+    return (int32_t)(esp_timer_get_time() / 1000);
 }

@@ -1216,6 +1216,10 @@ bool rasen_focus_key_sink(lv_obj_t *obj, uint32_t key) {
     return true;
 }
 
+bool rasen_focus_is_key_sink(lv_obj_t *obj) {
+    return s_key_sink && s_key_sink == obj;
+}
+
 lv_obj_t *rasen_focus_focused(void) {
     return lv_group_get_focused(focus_group());
 }

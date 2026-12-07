@@ -711,6 +711,49 @@ single widget and registers as the focus ring's **key sink**: the three physical
 buttons deliver `LV_KEY_*` codes to it instead of walking the ring. A game wants
 UP to flap, not to tab to the next widget.
 
+### A press is one event, and it is the press
+
+The BSP reports `BSP_BTN_PRESS` on the way down and `BSP_BTN_CLICK` on the way up,
+and the two are not interchangeable:
+
+- **`CLICK` only fires if the button comes back up inside `BSP_BTN_SHORT_PRESS_MS`
+  (180 ms).** Hold it longer and the BSP reports `LONG` instead — no `CLICK` at
+  all. Forwarding only `CLICK` made UP feel dead: a quick tap worked, anything
+  held did nothing.
+- **A game wants `PRESS`.** It is the low-latency edge, and it is the one the
+  player expects to act on.
+- **Focus navigation wants `CLICK`.** Acting on `PRESS` would move the ring on
+  the way down and again on the way up.
+
+So the bridge dispatches exactly one of them, chosen by whether the focused
+widget is a key sink:
+
+```c
+const bool sink = rasen_focus_is_key_sink(rasen_focus_focused());
+if (sink) {
+    if (is_press) (void)rasen_focus_key_sink(rasen_focus_focused(), key);
+} else {
+    /* focus_prev / focus_next / focus_activate */
+}
+```
+
+`rasen_focus_is_key_sink` exists because `rasen_focus_key_sink` dispatches the
+key as a side effect. Asking "is this a sink?" through the dispatching call sent
+the key twice per physical press — once for `PRESS`, once for `CLICK` — and every
+tap flapped twice, which read as the bird jumping on its own.
+
+### Do not touch the ADC from a button callback
+
+`bsp_button_read_mv()` looks harmless and is not. It shares the one ADC oneshot
+handle with the button driver's polling, and calling it from inside the button
+callback — which runs on the shared `esp_timer` task — corrupts the sample the
+driver is about to decode. The symptom was a phantom `PRESS` every ~400 ms with
+`mv=5` (the released state is ~2733 mV), which the `{0, 150}` window decoded as
+UP. The bird flapped on its own with nobody touching the board.
+
+The same trap applies to any diagnostic that reads hardware from a callback: log
+the event, not a fresh measurement of the thing that produced it.
+
 ### The frame clock
 
 `onFrame` is an animation, so the host keeps the timer armed for as long as the
@@ -721,6 +764,54 @@ Gating the re-arm on the pending frame alone is a trap. `RenderContext.requestRe
 draws synchronously and never marks the scene dirty, so the first tick consumed
 the pending frame that `addRoot` had set, the second found nothing, and the loop
 stopped — the game froze on its opening frame with no error anywhere.
+
+### `onFrame` runs once per band, not once per frame
+
+The band loop calls the scene traversal once per band, so an `onFrame` hook runs
+**three times per frame** at three bands. Anything with a side effect has to know
+which pass it is on:
+
+```tsx
+import { canvas, currentBand } from './canvas-host'
+
+function advance(): any {
+  if (currentBand() !== 0) return   // only the first band advances the world
+  // ...
+}
+```
+
+`currentBand()` is a function, not an exported `let`: the AOT lowering copies an
+import at the point of use, and a copy would never see the loop advance.
+
+This is not a detail a game can ignore. The flappy example integrated its physics
+in the hook, so every frame stepped the simulation three times at three times the
+intended rate — a flap was spent before the pixels reached the panel, and the
+button looked dead.
+
+### Simulate on a fixed step, not on the frame interval
+
+The panel runs at ~28 fps, so a frame is ~36 ms. Scaling the physics step by that
+interval makes the game's behaviour depend on the render rate, and at 28 fps a
+single step moved the bird 2.1x as far as the 60 Hz design intended.
+
+Accumulate real time and run whole 16.67 ms steps instead:
+
+```tsx
+let elapsed = now - lastMs
+lastMs = now
+if (elapsed > 250) elapsed = 250   // a stall must not replay hundreds of steps
+accMs = accMs + elapsed
+while (accMs >= 17 && steps < 8) {
+  accMs = accMs - 17
+  step(100)                        // dt is always one 60 Hz frame
+  steps = steps + 1
+}
+```
+
+The remainder is carried, so the average rate stays exact, and the step cap bounds
+the work after a stall. Measured: an autopilot survives at 20, 28, 30 and 60 fps
+with identical constants, where the frame-scaled version died within a second at
+every rate.
 
 ### Text alignment
 

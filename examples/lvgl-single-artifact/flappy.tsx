@@ -31,7 +31,7 @@
  */
 import { com } from '@rasenjs/core'
 import { run } from '@rasenjs/lvgl'
-import { canvas } from './canvas-host'
+import { canvas, currentBand } from './canvas-host'
 import { DeviceContext2D } from './canvas'
 
 // ─── Host functions ────────────────────────────────────────────────────────
@@ -76,6 +76,8 @@ export let best = 0
 export let alive = 1
 export let started = 0
 export let lastMs = 0
+/** Unconsumed simulation time, milliseconds. */
+export let accMs = 0
 
 /** Reset to the start of a run. */
 function reset(): any {
@@ -92,7 +94,11 @@ function reset(): any {
  * One physics step.
  *
  * `dt` is in hundredths of a 60 Hz frame, so `dt = 100` is one frame and the
- * constants above read as per-frame values.
+ * constants above read as per-frame values. `advance` always passes 100: the
+ * simulation runs on a fixed 60 Hz step and the renderer's frame rate only
+ * decides how many steps happen per frame. Scaling the step by the frame
+ * interval instead made the game unplayable — at 25 fps a single step moved the
+ * bird 2.35x as far, so a flap was spent before the next frame was drawn.
  */
 function step(dt: number): any {
   if (alive === 0) return
@@ -141,15 +147,40 @@ function step(dt: number): any {
  * Module-level, not a local of the component: FireflyTS cannot reference a
  * component-local function from a closure, and `onFrame` is a closure.
  */
-function tick(ctx: DeviceContext2D): any {
+/**
+ * Physics for one frame.
+ *
+ * `tick` runs once per band, so without this guard the step ran three times per
+ * frame at three times the intended rate — a flap was integrated away before
+ * the pixels reached the panel, which looked like the button doing nothing.
+ */
+function advance(): any {
+  if (currentBand() !== 0) return
   const now = uptime_ms()
-  // Clamp: a long pause (a slow frame, a debugger) must not teleport the bird
-  // through a pipe.
-  let dt = lastMs === 0 ? 100 : ((now - lastMs) * 100) / 17
-  if (dt > 300) dt = 300
-  if (dt < 20) dt = 20
+  // Fixed 60 Hz simulation, decoupled from the render rate.
+  //
+  // The panel runs at 25 fps, so a frame is ~40 ms and the simulation owes it
+  // two or three 16.67 ms steps. Accumulating the remainder rather than
+  // rounding keeps the average rate exact, and the cap stops a long stall (a
+  // debugger, a slow allocation) from replaying hundreds of steps at once.
+  if (lastMs === 0) {
+    lastMs = now
+    return
+  }
+  let elapsed = now - lastMs
   lastMs = now
-  step(dt)
+  if (elapsed > 250) elapsed = 250
+  accMs = accMs + elapsed
+  let steps = 0
+  while (accMs >= 17 && steps < 8) {
+    accMs = accMs - 17
+    step(100)
+    steps = steps + 1
+  }
+}
+
+function tick(ctx: DeviceContext2D): any {
+  advance()
   draw(ctx)
 }
 

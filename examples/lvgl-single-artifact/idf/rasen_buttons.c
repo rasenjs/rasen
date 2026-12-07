@@ -24,28 +24,40 @@
 #include "bsp_button.h"
 #include "bsp_display.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "lvgl.h"
 #include "rasen_aot.h"
 
+#include <stdbool.h>
 #include <stdint.h>
 
 static const char *TAG = "rasen_btn";
 
 typedef struct {
     bsp_btn_t btn;
+    bsp_btn_ev_t ev;
 } btn_msg_t;
 
 static QueueHandle_t s_queue;
 
 static void on_button(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
     (void)user;
-    // Only CLICK: PRESS/RELEASE/LONG/DOUBLE would move focus several times on a
-    // single physical press.
-    if (ev != BSP_BTN_CLICK) return;
-    const btn_msg_t msg = {.btn = btn};
+    // PRESS and CLICK, for two different consumers.
+    //
+    // A widget that took the keys (a canvas) is a game, and a game has to react
+    // to the press, not to the release: CLICK is only reported when the button
+    // comes back up inside BSP_BTN_SHORT_PRESS_MS (180 ms), so holding it
+    // produces a LONG instead and no CLICK at all. Forwarding only CLICK made
+    // UP feel dead — a tap shorter than 180 ms worked, anything longer did
+    // nothing.
+    //
+    // Focus navigation still wants CLICK: PRESS would move the ring on the way
+    // down and CLICK would move it again on the way up.
+    if (ev != BSP_BTN_PRESS && ev != BSP_BTN_CLICK) return;
+    const btn_msg_t msg = {.btn = btn, .ev = ev};
     (void)xQueueSend(s_queue, &msg, 0);
 }
 
@@ -66,8 +78,21 @@ static void button_task(void *arg) {
             case BSP_BTN_DOWN: key = LV_KEY_DOWN; break;
             case BSP_BTN_OK: key = LV_KEY_ENTER; break;
         }
-        if (!rasen_focus_key_sink(rasen_focus_focused(), key)) {
-            ESP_LOGI(TAG, "btn %d key %u -> focus nav", (int)msg.btn, (unsigned)key);
+        // A key sink is a game, and a game reacts to the press. It must not also
+        // see the CLICK that the same physical press produces on release: that
+        // dispatched the key twice and every tap flapped twice, which read as
+        // the bird jumping on its own.
+        //
+        // Focus navigation is the mirror image. It wants the CLICK only —
+        // acting on PRESS would move the ring on the way down and again on the
+        // way up.
+        const bool is_press = msg.ev == BSP_BTN_PRESS;
+        const bool sink = rasen_focus_is_key_sink(rasen_focus_focused());
+        if (sink) {
+            // `rasen_focus_key_sink` dispatches the key as a side effect, so it
+            // is only called for the event that should reach the game.
+            if (is_press) (void)rasen_focus_key_sink(rasen_focus_focused(), key);
+        } else {
             switch (msg.btn) {
                 case BSP_BTN_UP:
                     rasen_focus_prev();
@@ -79,11 +104,8 @@ static void button_task(void *arg) {
                     rasen_focus_activate();
                     break;
             }
-        } else {
-            ESP_LOGI(TAG, "btn %d key %u -> key sink", (int)msg.btn, (unsigned)key);
         }
         bsp_lvgl_unlock();
-        ESP_LOGI(TAG, "btn %d -> focus %d", (int)msg.btn, rasen_focus_current());
     }
 }
 

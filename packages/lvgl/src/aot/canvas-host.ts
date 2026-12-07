@@ -279,6 +279,22 @@ function hookDraw(ctx: Context2D): any {
 }
 
 /**
+ * The band the band loop is currently drawing.
+ *
+ * A hook runs once per band, so anything that must happen once per frame — the
+ * simulation step, a timer, a sound — has to know whether this is the first
+ * band or a repeat of the same frame. Exposed as a function rather than an
+ * exported `let` because the AOT lowering copies an import at the point of use,
+ * and a copy would never see the loop advance.
+ */
+let bandIndex = 0
+
+/** Index of the band being drawn; 0 means the frame has just started. */
+export function currentBand(): number {
+  return bandIndex
+}
+
+/**
  * One frame. Called by the C timer, not by a closure.
  *
  * `requestRedraw` is synchronous — it clears, traverses the roots and returns —
@@ -301,6 +317,7 @@ function frameTick(): any {
   // exactly as a browser canvas would.
   const bands = canvasBandCount(frameHandleCanvas)
   for (let i = 0; i < bands; i++) {
+    bandIndex = i
     selectCanvasBand(frameHandleCanvas, i)
     drawBand(ctx)
     flushCanvas(ctx)
