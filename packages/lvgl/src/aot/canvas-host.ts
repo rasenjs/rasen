@@ -77,6 +77,16 @@ export interface LvglCanvasProps {
  */
 export let canvasWidgetHandle: number = 0
 
+/**
+ * The surface the frame loop draws into.
+ *
+ * Declared here, above `canvas()`, rather than beside the other module slots
+ * further down: the AOT checker is single-pass, so a module-level `let` that is
+ * assigned before its declaration is typed as the opaque `ref` representation
+ * at the assignment site — which then fails every later numeric use.
+ */
+export let frameHandleCanvas = 0
+
 export function canvas(
   width: number,
   height: number,
@@ -189,8 +199,6 @@ export function keyDispatch(key: number): any {
 }
 export let frameW = 0
 export let frameH = 0
-/** The surface the frame loop draws into. */
-export let frameHandleCanvas = 0
 
 /**
  * The frame source handed to `RenderContext`.

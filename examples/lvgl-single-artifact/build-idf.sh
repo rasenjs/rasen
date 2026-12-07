@@ -32,6 +32,11 @@ cp "$REPO/packages/lvgl/src/aot/runtime.ts" "$AOT/rasen_lvgl.ts"
 # generated app imports it by relative path.
 cp "$REPO/packages/lvgl/src/aot/canvas.ts" "$AOT/canvas.ts"
 cp "$REPO/packages/lvgl/src/aot/canvas-host.ts" "$AOT/canvas-host.ts"
+# The device scalar names (`i8`, `u8`, `i32`, `bool`, `str`, …) are ambient
+# declarations: FireflyTS accepts them with no import, so the TypeScript side
+# has to see them with no import too. Staged next to the app so the tree is
+# self-contained and an editor opened on it type-checks.
+cp "$REPO/packages/lvgl/src/aot/device-types.d.ts" "$AOT/device-types.d.ts"
 
 # FireflyTS resolves a bare package name by walking up from the importing file
 # looking for node_modules. The generated app lives in the ai-passport tree, so

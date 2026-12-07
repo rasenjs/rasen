@@ -600,7 +600,11 @@ function emitPassthrough(
           : p.key.type === 'StringLiteral'
             ? p.key.value
             : null
-      if (key && key !== 'children') byKey[key] = printExpr(ctx, p.value)
+      if (key === 'children') {
+        childrenArg = printExpr(ctx, p.value)
+        continue
+      }
+      if (key) byKey[key] = printExpr(ctx, p.value)
     }
     const children = childrenArg === '' ? '[]' : childrenArg
     ctx.lines.push(
