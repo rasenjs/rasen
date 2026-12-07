@@ -815,16 +815,48 @@ band reuses the buffer. Taking over the panel IO's completion callback to wait
 on a semaphore instead deadlocks the BSP's LVGL port, which owns that callback
 for its own flush.
 
+### Two buffers, three bands
+
+One buffer forces the flush to wait out the whole SPI transfer before the next
+band can draw: 9.4 ms of idle CPU per band, measured. Two buffers let band `i`
+draw while band `i - 1` is still on the wire, and the flush itself then costs
+0.27 ms — it only queues the transfer.
+
+Two full bands would be 153,600 B against a 114,688 B largest block, so the
+band height is chosen to fit two buffers:
+
+| Bands | Buffer each | Two buffers | Result |
+|---|---|---|---|
+| 2 | 76,800 B | 153,600 B | allocation fails, falls back to 4 |
+| 3 | 51,360 B | 102,720 B | **fits** |
+| 4 | 38,400 B | 76,800 B | fits, but draws the scene 4 times |
+
+Three is the measured optimum: 22.2 fps at four bands, 27.7 at three. The
+allocation loop starts at `h / 3` and halves if that does not fit, so the count
+is discovered rather than assumed.
+
+### Arc segment count
+
+`arc` used a fixed 48 segments per turn. At the bird's 11 px radius that is a
+vertex every 1.4 px, and the scanline fill then walked 49 edges per row for a
+shape 22 px tall — 6.9 ms per frame for three circles. Deriving the count from
+arc length (one vertex per 4 px, clamped to 6..48) took it to 1.9 ms and the
+frame from 22.2 to 27.7 fps.
+
 ### Frame budget
 
-Measured on the FoloToy AI Passport (240x320, RGB565, 2 bands):
+Measured on the FoloToy AI Passport (240x320, RGB565, 3 bands, two buffers):
 
 ```
-fps=28.6  draw=18.1ms  gap=17.0ms
+fps=27.7  draw=18.4ms  gap=17.3ms
 ```
 
-Pushing the bands directly also removed the refresh cost that the widget path
-carried: 25.9 fps before, 28.6 after, with the same drawing work.
+`gap` is the SPI wire time: 153,600 B at 80 MHz is 15.4 ms, and 80 MHz is the
+ESP32-C3 ceiling. `draw` is the scene painted three times, about 6 ms each.
+
+The path here was 18.2 fps (L8, greyscale) -> 25.9 (RGB565, one buffer,
+synchronous flush) -> 16.7 (direct push, 10 ms wait per band) -> 27.7 (two
+buffers, three bands, adaptive arcs).
 
 `gap` is LVGL's blit plus SPI. The panel runs at 80 MHz (the ESP32-C3 ceiling),
 so 153,600 B is ~15.4 ms of wire time and the rest is window commands. Raising

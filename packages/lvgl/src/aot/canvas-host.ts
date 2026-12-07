@@ -27,7 +27,7 @@ import { createRoot, createNode } from '@rasenjs/canvas-2d/src/node'
 import { getRenderContext } from '@rasenjs/canvas-2d/src/render-context'
 import type { CanvasNode } from '@rasenjs/canvas-2d/src/node'
 import type { Context2D } from '@rasenjs/canvas-2d/src/types-core'
-import { createCanvasHandle, createContext, canvasWidget, flushCanvas, clearSurface, scheduleFrame, canvasBandCount, selectCanvasBand, reparentCanvas } from './canvas'
+import { createCanvasHandle, createContext, canvasWidget, flushCanvas, scheduleFrame, canvasBandCount, selectCanvasBand, reparentCanvas } from './canvas'
 import { DeviceContext2D } from './canvas'
 
 declare function rasen_canvas_reparent(widget: number, parent: number): any
@@ -253,11 +253,11 @@ function makeKeyDispatch(fn: (key: number) => any): (key: number) => any {
 
 /** Draw the whole scene into whichever band is currently selected. */
 function drawBand(ctx: DeviceContext2D): any {
-  // Clear here, not inside `RenderContext.draw`: `clearRect` takes four
-  // arguments and a call through an interface member is a dynamic call, which
-  // the AOT ABI caps at three. The host owns the concrete context, so it calls
-  // the C function directly.
-  clearSurface(ctx)
+  // `RenderContext.draw` clears the surface itself, so clearing here as well
+  // wrote every band twice before the scene had drawn anything. The hook is
+  // expected to paint its own background (a canvas has no alpha channel, so
+  // "clear" is just "paint black"), and a scene that does not would show the
+  // previous frame — which is the same trade a browser canvas makes.
   const rc = getRenderContext(ctx as unknown as Context2D)
   rc.requestRedraw()
 }

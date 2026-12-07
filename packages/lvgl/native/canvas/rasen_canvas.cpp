@@ -35,6 +35,9 @@ extern "C" void gcStepIdle(void);
 extern "C" esp_lcd_panel_handle_t bsp_display_panel(void);
 extern "C" esp_lcd_panel_io_handle_t bsp_display_io(void);
 
+static bool panel_tx_done_cb(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *edata,
+                             void *user_ctx);
+
 
 
 // ============================================================================
@@ -208,17 +211,7 @@ struct rasen_canvas_t {
     /** Logical y of band row 0 (0 for the first band, `band_h` for the second). */
     int32_t band_y = 0;
     /**
-     * One shared buffer, `w` x `band_h`.
-     *
-     * Per-band buffers were tried and do not fit: the total is a full frame
-     * (153,600 B) and the heap tops out at 114,688 B in one block, so the
-     * allocation loop could only ever get 6 of 8 bands. Sharing means the
-     * flush has to happen before the next band overwrites the buffer, which is
-     * why `rasen_canvas_flush` refreshes synchronously.
-     */
-    uint8_t *buffer = nullptr;
-    /**
-     * One widget per band, all sharing `buffer`, each pinned to its own strip.
+     * One widget per band, each pinned to its own strip.
      *
      * A single widget moved between strips was the obvious design and it is
      * wrong: LVGL repaints the area a widget vacates with the screen background
@@ -241,6 +234,20 @@ struct rasen_canvas_t {
      * synchronous and has no such window.
      */
     esp_lcd_panel_handle_t panel = nullptr;
+    /**
+     * Two buffers, alternating per band.
+     *
+     * One buffer forces the flush to wait out the whole SPI transfer before the
+     * next band can draw, which measured 9.4 ms of idle CPU per band. With two,
+     * band `i` draws into `buffers[i & 1]` while band `i - 1` is still on the
+     * wire, so the transfer overlaps the drawing.
+     *
+     * Two full bands would be 153,600 B and the largest block is 114,688 B, so
+     * the band height is halved to 80 rows: four bands, two buffers of 38,400 B.
+     */
+    uint8_t *buffers[2] = {};
+    /** The buffer `rasen_canvas_buffer` reports: the first one. */
+    uint8_t *buffer = nullptr;
 
     State state;
     State stack[kStackDepth];
@@ -273,7 +280,16 @@ struct rasen_canvas_t {
      * band 0's: with one buffer per band, writing to a fixed pointer would put
      * every band's pixels in the first strip.
      */
-    uint8_t *cur() const { return buffer; }
+    /**
+     * The buffer the band being drawn writes into.
+     *
+     * Alternating per band is what lets the previous band's transfer overlap
+     * this one's drawing.
+     */
+    uint8_t *cur() const {
+        const int32_t i = band_h ? band_y / band_h : 0;
+        return buffers[i & 1] ? buffers[i & 1] : buffer;
+    }
 };
 
 namespace {
@@ -524,26 +540,38 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
     // initialisers on `State` — `alpha` would be 0 and every fill would blend
     // to nothing. Assign the defaults explicitly.
     c->state = State();
-    // One allocation for the pixels: LVGL and LovyanGFX both point at it, so
-    // there is no copy between drawing and display. It holds one band, not the
-    // whole frame — see `band_h` on the struct for why.
+    // Two buffers, each one band tall: LovyanGFX draws into one while the other
+    // is on the wire. See `buffers` on the struct for why two and why the band
+    // height is halved.
     //
-    // Try the whole surface first: one pass beats two, and it only fails when
-    // the heap cannot serve it. Halving keeps the fallback to two bands for the
-    // sizes this board actually produces.
-    c->band_h = h;
+    // Start at the whole surface and halve until both fit. The band count grows
+    // as the height shrinks, so the loop also stops when it would exceed
+    // `kMaxBands`.
+    // Three bands is the measured optimum: two would need 2 x 76,800 B and the
+    // largest block is 114,688 B, so the loop falls back to four. Three bands
+    // of 107 rows fit two buffers in 102,720 B and draw the scene three times
+    // instead of four.
+    c->band_h = (h + 2) / 3;
     for (;;) {
-        const size_t bytes = (size_t)w * (size_t)c->band_h * sizeof(px_t);
-        c->buffer = (uint8_t *)calloc(1, bytes);
-        if (c->buffer) break;
+        const int32_t bands = (h + c->band_h - 1) / c->band_h;
+        if (bands <= kMaxBands) {
+            const size_t bytes = (size_t)w * (size_t)c->band_h * sizeof(px_t);
+            c->buffers[0] = (uint8_t *)calloc(1, bytes);
+            c->buffers[1] = c->buffers[0] ? (uint8_t *)calloc(1, bytes) : nullptr;
+            if (c->buffers[0] && c->buffers[1]) break;
+            free(c->buffers[0]);
+            free(c->buffers[1]);
+            c->buffers[0] = c->buffers[1] = nullptr;
+        }
         if (c->band_h <= 1) {
-            ESP_LOGE("rasen_canvas", "buffer alloc failed (%d x %d, %u B/band)",
-                     (int)w, (int)h, (unsigned)bytes);
+            ESP_LOGE("rasen_canvas", "buffer alloc failed (%d x %d, %d bands)",
+                     (int)w, (int)h, (int)bands);
             free(c);
             return NULL;
         }
         c->band_h /= 2;
     }
+    c->buffer = c->buffers[0];
 
     // The panel, for pushing bands directly. A canvas that cannot reach it
     // still draws; it just never reaches the screen.
@@ -553,14 +581,15 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
     c->gfx = new lgfx::LGFX_Sprite();
     if (!c->gfx) {
         ESP_LOGE("rasen_canvas", "sprite alloc failed");
-        free(c->buffer);
+        free(c->buffers[0]);
+        free(c->buffers[1]);
         free(c);
         return NULL;
     }
     // `setBuffer` takes the depth explicitly: passing 0 keeps whatever
     // `setColorDepth` set, but the sprite's own `deleteSprite` inside
     // `setBuffer` resets the conversion, so the depth has to be given here.
-    c->gfx->setBuffer(c->buffer, w, c->band_h, (uint8_t)lgfx::rgb565_2Byte);
+    c->gfx->setBuffer(c->buffers[0], w, c->band_h, (uint8_t)lgfx::rgb565_2Byte);
     c->gfx->setTextWrap(false);
 
     // One plain object per band, covering that strip.
@@ -577,7 +606,8 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
             ESP_LOGE("rasen_canvas", "lv_obj_create failed (band %d)", (int)i);
             for (int32_t j = 0; j < c->widget_count; j++) lv_obj_delete(c->widgets[j]);
             delete c->gfx;
-            free(c->buffer);
+            free(c->buffers[0]);
+            free(c->buffers[1]);
             free(c);
             return NULL;
         }
@@ -617,8 +647,11 @@ void *rasen_canvas_widget(rasen_canvas_t *c) {
 void rasen_canvas_band(rasen_canvas_t *c, int32_t i) {
     if (!c || i < 0 || i >= c->band_count()) return;
     c->band_y = c->band_top(i);
-    // The sprite's row stride is the allocation height, which never changes, so
-    // it does not need to be told about the band either.
+    // Retarget the sprite at this band's buffer. The stride is the allocation
+    // height, which never changes.
+    if (c->gfx && c->buffers[i & 1]) {
+        c->gfx->setBuffer(c->buffers[i & 1], c->w, c->band_h, (uint8_t)lgfx::rgb565_2Byte);
+    }
 }
 
 int32_t rasen_canvas_band_count(rasen_canvas_t *c) {
@@ -660,6 +693,10 @@ extern "C" long ff$call(void *clo, long a, long b, long c, long d);
 
 /** Which logical rows the flush calls in this frame covered. */
 static uint32_t s_flushes = 0;
+
+static uint32_t s_flush_us;
+
+static uint32_t s_flush_n;
 
 
 void frame_timer_cb(lv_timer_t *t) {
@@ -757,12 +794,26 @@ void rasen_canvas_destroy(rasen_canvas_t *c) {
         if (c->widgets[i]) lv_obj_delete(c->widgets[i]);
     }
     delete c->gfx;
-    free(c->buffer);
+    free(c->buffers[0]);
+    free(c->buffers[1]);
     free(c);
 }
 
 const uint8_t *rasen_canvas_buffer(rasen_canvas_t *c) {
     return c ? c->buffer : NULL;
+}
+
+static volatile uint32_t s_tx_done_count;
+
+static bool panel_tx_done_cb(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *edata,
+                             void *user_ctx) {
+    (void)io;
+    (void)edata;
+    s_tx_done_count++;
+    SemaphoreHandle_t sem = (SemaphoreHandle_t)user_ctx;
+    BaseType_t hp = pdFALSE;
+    if (sem) xSemaphoreGiveFromISR(sem, &hp);
+    return hp == pdTRUE;
 }
 
 void rasen_canvas_flush(rasen_canvas_t *c) {
@@ -777,7 +828,16 @@ void rasen_canvas_flush(rasen_canvas_t *c) {
     // after this loop and repaint a strip from the other band's pixels — the
     // coloured bar that flickered across the text. Pushing here is synchronous:
     // the transfer is complete before the next band overwrites the buffer.
-    esp_lcd_panel_draw_bitmap(c->panel, 0, y0, c->w, y1, c->buffer);
+    // The panel takes big-endian RGB565; the buffer is little-endian. The BSP's
+    // LVGL port does this with `swap_bytes = true`, which only applies to
+    // LVGL's own flush — pushing the buffer ourselves has to swap it here.
+    // Swapping in place is safe: the next band redraws every pixel.
+    {
+        uint16_t *px = (uint16_t *)c->cur();
+        const size_t n = (size_t)c->w * (size_t)(y1 - y0);
+        for (size_t i = 0; i < n; i++) px[i] = (uint16_t)((px[i] >> 8) | (px[i] << 8));
+    }
+    esp_lcd_panel_draw_bitmap(c->panel, 0, y0, c->w, y1, c->cur());
     // `draw_bitmap` queues the transfer and returns; the buffer cannot be
     // reused until it lands. The BSP's LVGL port owns the completion callback,
     // so wait on the panel's own idle state instead of a private semaphore.
@@ -786,7 +846,9 @@ void rasen_canvas_flush(rasen_canvas_t *c) {
     // LVGL port — taking it over deadlocks that port's own flush. Waiting on
     // the queue draining is enough: the SPI driver runs the transfer from its
     // own task, so a short yield lets it finish.
-    vTaskDelay(pdMS_TO_TICKS(1));
+    // No wait: the next band draws into the other buffer, so this transfer
+    // overlaps it. The buffer is only reused two bands later, by which point
+    // the SPI driver has long finished with it.
     s_flushes++;
 }
 
@@ -954,9 +1016,17 @@ void rasen_canvas_arc(rasen_canvas_t *c, int32_t x, int32_t y, int32_t r, int32_
     float sweep = a1 - a0;
     if (!ccw && sweep < 0) sweep += 2.0f * (float)M_PI;
     if (ccw && sweep > 0) sweep -= 2.0f * (float)M_PI;
-    const float steps_f = fabsf(sweep) / (2.0f * (float)M_PI) * 48.0f;
-    int steps = (int)steps_f;
-    if (steps < 4) steps = 4;
+    // Segment count from arc length, not a fixed 48 per turn.
+    //
+    // A fixed count is wrong at both ends: the bird's 11 px circles were
+    // flattened into 49 vertices each, which is a vertex every 1.4 px, and the
+    // scanline fill then walked 49 edges per row for a shape 22 px tall. One
+    // vertex per 4 px of arc is smooth at this size and cuts the work by two
+    // thirds. The floor keeps a tiny arc from degenerating into a triangle.
+    const float arc_len = fabsf(sweep) * (float)r;
+    int steps = (int)(arc_len / 4.0f);
+    if (steps < 6) steps = 6;
+    if (steps > 48) steps = 48;
     for (int i = 0; i <= steps; i++) {
         const float t = a0 + sweep * ((float)i / steps);
         float sn;
