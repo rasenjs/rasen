@@ -195,23 +195,42 @@ function hexDigit(code: number): number {
  * an inherited interface member, so `extends Context2D` would hide every method.
  */
 export interface DeviceContext2D {
-  readonly handle: number
+  // The member order has to match `Context2D` in @rasenjs/canvas-2d, member for
+  // member, data and methods alike.
+  //
+  // A field or a method is a fixed slot, and the same object travels as both
+  // types: `createContext` builds it, `createRoot` stores it as a `Context2D`,
+  // and the renderer calls `ctx.setTransform(...)` through that alias. Slots are
+  // read by index, so any member that sits at a different position in the two
+  // declarations is read as its neighbour — `setTransform` landed on `lineWidth`
+  // and the call jumped into a number.
+  //
+  // `handle` is the one member `Context2D` does not have; it goes last.
   readonly canvas: { width: number; height: number }
-  fillStyle: string
-  strokeStyle: string
-  lineWidth: number
-  globalAlpha: number
-  font: string
-  textAlign: string
-  textBaseline: string
+
+  // State
   save(): any
   restore(): any
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): any
+  resetTransform(): any
+  transform(a: number, b: number, c: number, d: number, e: number, f: number): any
   translate(x: number, y: number): any
   scale(sx: number, sy: number): any
   rotate(radians: number): any
-  transform(a: number, b: number, c: number, d: number, e: number, f: number): any
-  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): any
-  resetTransform(): any
+
+  // Style
+  fillStyle: string
+  strokeStyle: string
+  lineWidth: number
+  lineCap: string
+  lineJoin: string
+  globalAlpha: number
+  globalCompositeOperation: string
+  font: string
+  textAlign: string
+  textBaseline: string
+
+  // Paths
   beginPath(): any
   closePath(): any
   moveTo(x: number, y: number): any
@@ -226,16 +245,23 @@ export interface DeviceContext2D {
    * implicit f64 -> i32 conversion, so a caller cannot pass `2 * Math.PI`
    * either. A full circle is 6283.
    */
-  arc(x: number, y: number, r: number, a0: number, a1: number): any
+  arc(x: number, y: number, r: number, a0: number, a1: number, counterclockwise?: boolean): any
   arcTo(x1: number, y1: number, x2: number, y2: number, r: number): any
   rect(x: number, y: number, w: number, h: number): any
+
+  // Drawing
   fill(): any
   stroke(): any
   fillRect(x: number, y: number, w: number, h: number): any
   strokeRect(x: number, y: number, w: number, h: number): any
   clearRect(x: number, y: number, w: number, h: number): any
-  fillText(text: string, x: number, y: number): any
+  fillText(text: string, x: number, y: number, maxWidth?: number): any
+  strokeText(text: string, x: number, y: number, maxWidth?: number): any
   measureText(text: string): { width: number; height: number }
+
+  // The surface handle. `Context2D` has no equivalent, so it is last: every
+  // shared member keeps the position the renderer reads it at.
+  readonly handle: number
 }
 
 /**
@@ -260,27 +286,34 @@ export interface DeviceContext2D {
 export let currentContext: DeviceContext2D = null as unknown as DeviceContext2D
 
 export function createContext(handle: number, width: number, height: number): DeviceContext2D {
+  // The keys are in `DeviceContext2D`'s declaration order, which is also
+  // `Context2D`'s. A literal that lists them in another order still lays them
+  // out by declaration index, but keeping the two visibly parallel makes the
+  // next member added to one of them harder to put in the wrong place.
   const ctx: DeviceContext2D = {
-    handle: handle,
     canvas: { width: width, height: height },
-    fillStyle: '#ffffff',
-    strokeStyle: '#ffffff',
-    lineWidth: 1,
-    globalAlpha: 1,
-    font: '16px sans-serif',
-    textAlign: 'left',
-    textBaseline: 'top',
 
     save: () => rasen_canvas_save(handle),
     restore: () => rasen_canvas_restore(handle),
-    translate: (x: number, y: number) => rasen_canvas_translate(handle, x, y),
-    scale: (sx: number, sy: number) => rasen_canvas_scale(handle, sx, sy),
-    rotate: (radians: number) => rasen_canvas_rotate(handle, radians),
-    transform: (a: number, b: number, c: number, d: number, e: number, f: number) =>
-      rasen_canvas_transform(handle, a, b, c, d, e, f),
     setTransform: (a: number, b: number, c: number, d: number, e: number, f: number) =>
       rasen_canvas_set_transform(handle, a, b, c, d, e, f),
     resetTransform: () => rasen_canvas_reset_transform(handle),
+    transform: (a: number, b: number, c: number, d: number, e: number, f: number) =>
+      rasen_canvas_transform(handle, a, b, c, d, e, f),
+    translate: (x: number, y: number) => rasen_canvas_translate(handle, x, y),
+    scale: (sx: number, sy: number) => rasen_canvas_scale(handle, sx, sy),
+    rotate: (radians: number) => rasen_canvas_rotate(handle, radians),
+
+    fillStyle: '#ffffff',
+    strokeStyle: '#ffffff',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    font: '16px sans-serif',
+    textAlign: 'left',
+    textBaseline: 'top',
 
     beginPath: () => rasen_canvas_begin_path(handle),
     closePath: () => rasen_canvas_close_path(handle),
@@ -294,8 +327,8 @@ export function createContext(handle: number, width: number, height: number): De
     // parameter would land in the FP argument registers, which the AOT caller
     // does not fill), and FireflyTS refuses an implicit f64 -> i32 conversion,
     // so a caller cannot pass `2 * Math.PI` either. A full circle is 6283.
-    arc: (x: number, y: number, r: number, a0: number, a1: number) =>
-      rasen_canvas_arc(handle, x, y, r, a0, a1, a1 < a0),
+    arc: (x: number, y: number, r: number, a0: number, a1: number, counterclockwise?: boolean) =>
+      rasen_canvas_arc(handle, x, y, r, a0, a1, counterclockwise === true || a1 < a0),
     arcTo: (x1: number, y1: number, x2: number, y2: number, r: number) =>
       rasen_canvas_arc_to(handle, x1, y1, x2, y2, r),
     rect: (x: number, y: number, w: number, h: number) => rasen_canvas_rect(handle, x, y, w, h),
@@ -324,7 +357,7 @@ export function createContext(handle: number, width: number, height: number): De
     },
     clearRect: (x: number, y: number, w: number, h: number) => {
       // The surface has one buffer and no alpha channel, so "clear" means
-      // "paint the background". A transparent hole is not representable in L8.
+      // "paint the background".
       rasen_canvas_set_fill(handle, 0x000000)
       rasen_canvas_set_alpha(handle, 1000)
       rasen_canvas_fill_rect(handle, x, y, w, h)
@@ -336,12 +369,21 @@ export function createContext(handle: number, width: number, height: number): De
       rasen_canvas_set_text_baseline(handle, baselineCode(currentContext.textBaseline))
       rasen_canvas_fill_text(handle, text, x, y)
     },
+    strokeText: (text: string, x: number, y: number) => {
+      rasen_canvas_set_stroke(handle, parseColor(currentContext.strokeStyle))
+      rasen_canvas_set_font_size(handle, parseFontSize(currentContext.font))
+      rasen_canvas_set_text_align(handle, alignCode(currentContext.textAlign))
+      rasen_canvas_set_text_baseline(handle, baselineCode(currentContext.textBaseline))
+      rasen_canvas_fill_text(handle, text, x, y)
+    },
     measureText: (text: string) => {
       rasen_canvas_set_font_size(handle, parseFontSize(currentContext.font))
       // The C side writes through pointers; FireflyTS has no out-parameters, so
       // the measurement comes back packed: width high 16 bits, height low 16.
       return measureTextPacked(handle, text)
-    }
+    },
+
+    handle: handle
   }
   currentContext = ctx
   return ctx
