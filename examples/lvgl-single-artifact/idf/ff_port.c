@@ -11,17 +11,33 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_private/freertos_debug.h"
+
 /**
- * Conservative stack scan range: from the current frame to the stack top.
+ * Conservative stack scan range: from the current frame to the real end of the
+ * running task's stack.
  *
- * The scan is conservative, so a range that is too large only costs time. The
- * bounds come from the running task rather than a local's address, which the
- * compiler rightly rejects as dangling.
+ * The scan is conservative, so roots above the live frames only cost time; what
+ * it must never do is read *past* the end. A fixed offset above the frame did
+ * exactly that: small enough to stay inside the stack leaves roots unmarked,
+ * large enough to cover the deepest frame reads into whatever happens to be
+ * mapped above it. Neither is knowable from inside the function — the stack a
+ * collection runs on depends on which task called in (the GC also steps from
+ * the LVGL task's timer callback), so ask FreeRTOS for that task's end.
  */
 void ff_gc_stack_range(uint32_t **sp, uint32_t **top) {
     void *frame = __builtin_frame_address(0);
     *sp = (uint32_t *)frame;
-    *top = (uint32_t *)((uintptr_t)frame + 0x4000); // 16 KB above the frame
+
+    TaskSnapshot_t snap;
+    if (vTaskGetSnapshot(NULL, &snap) == pdTRUE && snap.pxEndOfStack != NULL) {
+        *top = (uint32_t *)snap.pxEndOfStack;
+        return;
+    }
+    /* No TCB access: fall back to the frame, which scans nothing extra. */
+    *top = (uint32_t *)frame;
 }
 
 /** Console output for the runtime's diagnostics. */
