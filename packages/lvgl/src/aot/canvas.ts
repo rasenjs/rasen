@@ -12,14 +12,31 @@
  * LovyanGFX. So the same `rect({ x, y, width, height })` component draws on a
  * browser canvas and on a 240x320 panel, unchanged.
  *
- * ## What is deliberately missing
+ * ## Why every member is declared, even the unused ones
  *
- * The DOM context has ~60 members. This one has the ones the components use,
- * plus the state properties they read. Anything absent is absent on purpose:
- * gradients, patterns, shadows and `drawImage` need either a second buffer or a
- * decoder, and neither fits in the 100 KB of heap this board has left after the
- * frame buffer. A component that needs them reports it at build time rather
- * than silently drawing nothing.
+ * An object's fields are fixed slots addressed by index, and this context
+ * travels as two types: `createContext` builds it, `createRoot` stores it as a
+ * `Context2D`, and the renderer reads it through that alias. A member that the
+ * renderer's declaration lists but this one omits does not become "undefined" —
+ * the slot simply is not there, and the write that sets it lands on whatever
+ * the next block's header happens to be. That is not a theoretical hazard:
+ * `miterLimit` is member 42 in `Context2D` and was absent here, so
+ * `applyLineStyleProps` wrote 5 words past the end of a 37-slot object and
+ * cleared the header of the following heap block, which broke the heap chain
+ * and made the next `ff$arrLen` fault.
+ *
+ * So the two declarations must be the same length in the same order, always.
+ * Members the surface cannot implement are declared and filled with inert
+ * stubs — a no-op for a method, a default for a field — because a stub that is
+ * never called costs nothing, while a missing slot corrupts memory.
+ *
+ * A structural annotation is not the same type as a named one, either. The
+ * compiler types `{ width: number; height: number }` as `any`, so the object
+ * reached through that annotation answers only to keyed lookups, while
+ * `Context2D.canvas` is `CanvasSurface` and the renderer reads it as a field at
+ * a fixed offset. Declaring the field structurally made `canvas.width` return a
+ * heap key instead of 240 — which `clearRect` then used as a width. Any type
+ * that crosses this boundary has to be imported, never re-spelled.
  *
  * ## Why the surface is a number
  *
@@ -29,7 +46,11 @@
  * every other binding in this package.
  */
 
+import type { CanvasSurface } from '@rasenjs/canvas-2d/src/types-core'
+
 // ─── FFI to the C surface ──────────────────────────────────────────────────
+
+
 
 declare function rasen_canvas_create(w: number, h: number): number
 declare function rasen_canvas_band(c: number, index: number): any
@@ -206,7 +227,7 @@ export interface DeviceContext2D {
   // and the call jumped into a number.
   //
   // `handle` is the one member `Context2D` does not have; it goes last.
-  readonly canvas: { width: number; height: number }
+  readonly canvas: CanvasSurface
 
   // State
   save(): any
@@ -247,7 +268,18 @@ export interface DeviceContext2D {
    */
   arc(x: number, y: number, r: number, a0: number, a1: number, counterclockwise?: boolean): any
   arcTo(x1: number, y1: number, x2: number, y2: number, r: number): any
+  ellipse(
+    x: number,
+    y: number,
+    rx: number,
+    ry: number,
+    rotation: number,
+    a0: number,
+    a1: number,
+    counterclockwise?: boolean
+  ): any
   rect(x: number, y: number, w: number, h: number): any
+  clip(): any
 
   // Drawing
   fill(): any
@@ -258,6 +290,40 @@ export interface DeviceContext2D {
   fillText(text: string, x: number, y: number, maxWidth?: number): any
   strokeText(text: string, x: number, y: number, maxWidth?: number): any
   measureText(text: string): { width: number; height: number }
+  drawImage(image: any, dx: number, dy: number, dw?: number, dh?: number): any
+  getImageData(sx: number, sy: number, sw: number, sh: number): any
+  putImageData(imageData: any, dx: number, dy: number): any
+
+  // Members `Context2D` carries that this surface has no way to honour. The
+  // slots exist so the layout matches; nothing writes through them.
+  lineDashOffset: number
+  miterLimit: number
+  shadowBlur: number
+  shadowColor: string
+  shadowOffsetX: number
+  shadowOffsetY: number
+  direction: string
+  filter: string
+  imageSmoothingEnabled: number
+  imageSmoothingQuality: string
+  letterSpacing: string
+  wordSpacing: string
+  fontKerning: string
+  fontStretch: string
+  fontVariantCaps: string
+  textRendering: string
+  getLineDash(): number[]
+  setLineDash(segments: number[]): any
+  createLinearGradient(x0: number, y0: number, x1: number, y1: number): any
+  createRadialGradient(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): any
+  createConicGradient(startAngle: number, x: number, y: number): any
+  createPattern(image: any, repetition: string): any
+  isPointInPath(x: number, y: number): number
+  isPointInStroke(x: number, y: number): number
+  drawFocusIfNeeded(element: any): any
+  roundRect(x: number, y: number, w: number, h: number, radii?: any): any
+  reset(): any
+  getTransform(): any
 
   // The surface handle. `Context2D` has no equivalent, so it is last: every
   // shared member keeps the position the renderer reads it at.
@@ -331,7 +397,21 @@ export function createContext(handle: number, width: number, height: number): De
       rasen_canvas_arc(handle, x, y, r, a0, a1, counterclockwise === true || a1 < a0),
     arcTo: (x1: number, y1: number, x2: number, y2: number, r: number) =>
       rasen_canvas_arc_to(handle, x1, y1, x2, y2, r),
+    // Stub. The path builder has no ellipse; a caller that needs one gets
+    // nothing drawn rather than a shape in the wrong place.
+    ellipse: (
+      _x: number,
+      _y: number,
+      _rx: number,
+      _ry: number,
+      _rotation: number,
+      _a0: number,
+      _a1: number,
+      _counterclockwise?: boolean
+    ) => 0,
     rect: (x: number, y: number, w: number, h: number) => rasen_canvas_rect(handle, x, y, w, h),
+    // Stub: the surface has no clip stack.
+    clip: () => 0,
 
     fill: () => {
       rasen_canvas_set_fill(handle, parseFillColor(currentContext.fillStyle))
@@ -382,6 +462,51 @@ export function createContext(handle: number, width: number, height: number): De
       // the measurement comes back packed: width high 16 bits, height low 16.
       return measureTextPacked(handle, text)
     },
+    // Stubs: these need a second surface or an image decoder.
+    drawImage: (_image: any, _dx: number, _dy: number, _dw?: number, _dh?: number) => 0,
+    getImageData: (_sx: number, _sy: number, sw: number, sh: number) =>
+      ({ data: [], width: sw, height: sh } as any),
+    putImageData: (_imageData: any, _dx: number, _dy: number) => 0,
+
+    // Inert state. `lineDashOffset`, `miterLimit` and the shadow fields are
+    // written by `applyLineStyleProps` / `applyCommonDrawProps` on every shape
+    // that mentions them, so they have to be present even though nothing reads
+    // them back.
+    lineDashOffset: 0,
+    miterLimit: 10,
+    shadowBlur: 0,
+    shadowColor: 'rgba(0,0,0,0)',
+    shadowOffsetX: 0,
+    shadowOffsetY: 0,
+    direction: 'inherit',
+    filter: 'none',
+    imageSmoothingEnabled: 1,
+    imageSmoothingQuality: 'low',
+    letterSpacing: '0px',
+    wordSpacing: '0px',
+    fontKerning: 'auto',
+    fontStretch: 'normal',
+    fontVariantCaps: 'normal',
+    textRendering: 'auto',
+    getLineDash: () => [],
+    setLineDash: (_segments: number[]) => 0,
+    createLinearGradient: (_x0: number, _y0: number, _x1: number, _y1: number) => null,
+    createRadialGradient: (
+      _x0: number,
+      _y0: number,
+      _r0: number,
+      _x1: number,
+      _y1: number,
+      _r1: number
+    ) => null,
+    createConicGradient: (_startAngle: number, _x: number, _y: number) => null,
+    createPattern: (_image: any, _repetition: string) => null,
+    isPointInPath: (_x: number, _y: number) => 0,
+    isPointInStroke: (_x: number, _y: number) => 0,
+    drawFocusIfNeeded: (_element: any) => 0,
+    roundRect: (_x: number, _y: number, _w: number, _h: number, _radii?: any) => 0,
+    reset: () => 0,
+    getTransform: () => null,
 
     handle: handle
   }
