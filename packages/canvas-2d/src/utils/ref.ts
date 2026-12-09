@@ -1,5 +1,5 @@
-import type { PropValue, Ref } from '@rasenjs/core'
-import { getReactiveRuntime } from '@rasenjs/core'
+import type { PropValue, Ref } from '../types'
+import { getReactiveRuntime, hasReactiveRuntime } from '@rasenjs/core'
 
 /**
  * 解包 Ref 或 Getter
@@ -8,25 +8,32 @@ import { getReactiveRuntime } from '@rasenjs/core'
  * `expr` may ITSELF be a ref/computed, so keep unwrapping refs and getters
  * until a plain value settles.
  *
- * The getter test runs first on purpose. `isRef` is
- * `typeof value === 'function' && REF_MARKER in value`, so it claims a closure
- * too — and on the AOT target that `in` is a dictionary key walk over a
- * non-dictionary, which faults. A getter is by far the common case here (every
- * animatable prop is one), so it is settled before `isRef` is consulted.
+ * The getter test runs first. A getter is a closure, which is the common case
+ * for an animated prop, and `typeof v === 'function'` settles it in one
+ * comparison — the value never reaches the ref probe.
  *
- * The declared type is explicit at the call site (`unref<number>(props.x)`),
- * not inferred from the argument: a `PropValue<T>` field resolves to `T`, so
- * inference would only ever recover `T` for the primitive cases and `any` for
- * the rest.
+ * The ref probe is gated on whether a host installed a runtime. `isRef` is
+ * `typeof value === 'function' && REF_MARKER in value`, and `in` compiles to a
+ * dictionary key walk: handed a closure it reads the header as a key array and
+ * faults before the first frame. The device installs no runtime — a declared
+ * scene is a static tree the host redraws on its own timer — so the probe is
+ * skipped there and the guard costs one boolean.
+ *
+ * `hasReactiveRuntime` rather than a null check on the runtime: asking
+ * `getReactiveRuntime()` creates the builtin implementation, so the field is
+ * non-null the moment anything queries it.
+ *
+ * The declared type is explicit at the call site (`unref<number>(props.x)`), not
+ * inferred from the argument: a `PropValue<T>` field resolves to `T`, so
+ * inference would only recover `T` for the primitive cases.
  */
 export function unref<T>(value: PropValue<T> | undefined): T {
   let v: unknown = value
-  const rt = getReactiveRuntime()
   for (let depth = 0; depth < 5; depth++) {
     if (typeof v === 'function') {
       v = (v as () => unknown)()
-    } else if (v !== null && typeof v === 'object' && rt.isRef(v)) {
-      v = rt.unref(v as Ref<unknown>)
+    } else if (v !== null && typeof v === 'object' && hasReactiveRuntime()) {
+      v = getReactiveRuntime().unref(v as Ref<unknown>)
     } else {
       break
     }
