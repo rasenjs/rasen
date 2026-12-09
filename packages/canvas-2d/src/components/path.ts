@@ -241,7 +241,7 @@ export const path = (
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const halfLine = lineWidth / 2
 
       let points: PathPoint[] = []
@@ -250,7 +250,7 @@ export const path = (
       } else if (collectedChildPoints) {
         points = collectedChildPoints
       } else if (props.data) {
-        const data = unref(props.data) as string
+        const data = unref<string>(props.data)
         const result = svgPathToPoints(data)
         points = result.points as PathPoint[]
       }
@@ -267,25 +267,25 @@ export const path = (
     draw: (ctx: Context2D) => {
       withDrawProps(ctx, props, () => {
         const stroke = props.stroke
-          ? (unref(props.stroke) as string)
+          ? (unref<string>(props.stroke))
           : undefined
-        const fill = props.fill ? (unref(props.fill) as string) : undefined
+        const fill = props.fill ? (unref<string>(props.fill)) : undefined
         const lineWidth = props.lineWidth
-          ? (unref(props.lineWidth) as number)
+          ? (unref<number>(props.lineWidth))
           : 1
         const closed = props.closed !== undefined ? unref(props.closed) : false
 
         ctx.beginPath()
 
         let points: PathPoint[] = []
-        let shouldClose = unref(closed) as boolean
+        let shouldClose = unref<boolean>(closed)
 
         if (props.points) {
           points = unref(props.points) as PathPoint[]
         } else if (collectedChildPoints) {
           points = collectedChildPoints
         } else if (props.data) {
-          const data = unref(props.data) as string
+          const data = unref<string>(props.data)
           const result = svgPathToPoints(data)
           points = result.points as PathPoint[]
           shouldClose = Boolean(result.closed)

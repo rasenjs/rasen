@@ -100,7 +100,7 @@ export const text: Component2D<TextProps> = (
         ? unref(props.textDecoration)
         : undefined
       const opacity = props.opacity !== undefined
-        ? (unref(props.opacity) as number)
+        ? (unref<number>(props.opacity))
         : 1
 
       // text 不像 rect/image 那样走 withDrawProps 的 save/restore ——

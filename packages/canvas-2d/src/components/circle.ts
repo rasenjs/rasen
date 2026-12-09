@@ -37,10 +37,10 @@ export const circle: Component2D<CircleProps> = (
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
-      const radius = unref(props.radius) as number
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const radius = unref<number>(props.radius)
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const halfLine = lineWidth / 2
       return {
         x: x - radius - halfLine,
@@ -55,24 +55,24 @@ export const circle: Component2D<CircleProps> = (
         ctx,
         props,
         () => {
-          const x = unref(props.x) as number
-          const y = unref(props.y) as number
-          const radius = unref(props.radius) as number
-          const fill = props.fill ? (unref(props.fill) as string) : undefined
+          const x = unref<number>(props.x)
+          const y = unref<number>(props.y)
+          const radius = unref<number>(props.radius)
+          const fill = props.fill ? (unref<string>(props.fill)) : undefined
           const stroke = props.stroke
-            ? (unref(props.stroke) as string)
+            ? (unref<string>(props.stroke))
             : undefined
           const lineWidth = props.lineWidth
-            ? (unref(props.lineWidth) as number)
+            ? (unref<number>(props.lineWidth))
             : 1
           const startAngle = props.startAngle
-            ? (unref(props.startAngle) as number)
+            ? (unref<number>(props.startAngle))
             : 0
           const endAngle = props.endAngle
-            ? (unref(props.endAngle) as number)
+            ? (unref<number>(props.endAngle))
             : Math.PI * 2
           const anticlockwise = props.anticlockwise
-            ? (unref(props.anticlockwise) as boolean)
+            ? (unref<boolean>(props.anticlockwise))
             : false
 
           ctx.beginPath()
@@ -91,17 +91,17 @@ export const circle: Component2D<CircleProps> = (
         },
         {
           transformCenter: {
-            x: unref(props.x) as number,
-            y: unref(props.y) as number
+            x: unref<number>(props.x),
+            y: unref<number>(props.y)
           }
         }
       )
     },
 
     hit: (px: number, py: number) => {
-      const cx = unref(props.x) as number
-      const cy = unref(props.y) as number
-      const r = unref(props.radius) as number
+      const cx = unref<number>(props.x)
+      const cy = unref<number>(props.y)
+      const r = unref<number>(props.radius)
       const dx = px - cx
       const dy = py - cy
       return dx * dx + dy * dy <= r * r

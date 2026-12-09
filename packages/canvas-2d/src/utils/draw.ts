@@ -96,23 +96,23 @@ export function applyCommonDrawProps(
 
   // 应用阴影
   if (props.shadowColor !== undefined) {
-    ctx.shadowColor = unref(props.shadowColor) as string
+    ctx.shadowColor = unref<string>(props.shadowColor)
     ctx.shadowBlur =
-      props.shadowBlur !== undefined ? (unref(props.shadowBlur) as number) : 0
+      props.shadowBlur !== undefined ? (unref<number>(props.shadowBlur)) : 0
     ctx.shadowOffsetX =
       props.shadowOffsetX !== undefined
-        ? (unref(props.shadowOffsetX) as number)
+        ? (unref<number>(props.shadowOffsetX))
         : 0
     ctx.shadowOffsetY =
       props.shadowOffsetY !== undefined
-        ? (unref(props.shadowOffsetY) as number)
+        ? (unref<number>(props.shadowOffsetY))
         : 0
     applied = true
   }
 
   // 应用透明度
   if (props.opacity !== undefined) {
-    ctx.globalAlpha = unref(props.opacity) as number
+    ctx.globalAlpha = unref<number>(props.opacity)
     applied = true
   }
 
@@ -142,29 +142,29 @@ export function applyLineStyleProps(
 
   // 应用虚线
   if (props.lineDash !== undefined) {
-    ctx.setLineDash(unref(props.lineDash) as number[])
+    ctx.setLineDash(unref<number[]>(props.lineDash))
     applied = true
   }
 
   if (props.lineDashOffset !== undefined) {
-    ctx.lineDashOffset = unref(props.lineDashOffset) as number
+    ctx.lineDashOffset = unref<number>(props.lineDashOffset)
     applied = true
   }
 
   // 应用线帽样式
   if (props.lineCap !== undefined) {
-    ctx.lineCap = unref(props.lineCap) as CanvasLineCap
+    ctx.lineCap = unref<CanvasLineCap>(props.lineCap)
     applied = true
   }
 
   // 应用线连接样式
   if (props.lineJoin !== undefined) {
-    ctx.lineJoin = unref(props.lineJoin) as CanvasLineJoin
+    ctx.lineJoin = unref<CanvasLineJoin>(props.lineJoin)
     applied = true
   }
 
   if (props.miterLimit !== undefined) {
-    ctx.miterLimit = unref(props.miterLimit) as number
+    ctx.miterLimit = unref<number>(props.miterLimit)
     applied = true
   }
 
@@ -190,18 +190,18 @@ export function applyTransformProps(
 
   // 计算实际变换中心点（考虑offset）
   const offsetX =
-    props.offsetX !== undefined ? (unref(props.offsetX) as number) : 0
+    props.offsetX !== undefined ? (unref<number>(props.offsetX)) : 0
   const offsetY =
-    props.offsetY !== undefined ? (unref(props.offsetY) as number) : 0
+    props.offsetY !== undefined ? (unref<number>(props.offsetY)) : 0
   const actualCenterX = centerX + offsetX
   const actualCenterY = centerY + offsetY
 
   // 应用平移
   if (props.translateX !== undefined || props.translateY !== undefined) {
     const tx =
-      props.translateX !== undefined ? (unref(props.translateX) as number) : 0
+      props.translateX !== undefined ? (unref<number>(props.translateX)) : 0
     const ty =
-      props.translateY !== undefined ? (unref(props.translateY) as number) : 0
+      props.translateY !== undefined ? (unref<number>(props.translateY)) : 0
     ctx.translate(tx, ty)
     applied = true
   }
@@ -219,23 +219,23 @@ export function applyTransformProps(
     // 应用缩放
     if (props.scaleX !== undefined || props.scaleY !== undefined) {
       const sx =
-        props.scaleX !== undefined ? (unref(props.scaleX) as number) : 1
+        props.scaleX !== undefined ? (unref<number>(props.scaleX)) : 1
       const sy =
-        props.scaleY !== undefined ? (unref(props.scaleY) as number) : 1
+        props.scaleY !== undefined ? (unref<number>(props.scaleY)) : 1
       ctx.scale(sx, sy)
     }
 
     // 应用倾斜
     if (props.skewX !== undefined || props.skewY !== undefined) {
-      const skx = props.skewX !== undefined ? (unref(props.skewX) as number) : 0
-      const sky = props.skewY !== undefined ? (unref(props.skewY) as number) : 0
+      const skx = props.skewX !== undefined ? (unref<number>(props.skewX)) : 0
+      const sky = props.skewY !== undefined ? (unref<number>(props.skewY)) : 0
       // 使用 transform 实现倾斜: transform(1, tan(sky), tan(skx), 1, 0, 0)
       ctx.transform(1, Math.tan(sky), Math.tan(skx), 1, 0, 0)
     }
 
     // 应用旋转
     if (props.rotation !== undefined) {
-      ctx.rotate(unref(props.rotation) as number)
+      ctx.rotate(unref<number>(props.rotation))
     }
 
     ctx.translate(-actualCenterX, -actualCenterY)

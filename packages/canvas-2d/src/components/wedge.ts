@@ -36,10 +36,10 @@ export const wedge: Component2D<WedgeProps> = (
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
-      const radius = unref(props.radius) as number
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const radius = unref<number>(props.radius)
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const halfLine = lineWidth / 2
       return {
         x: x - radius - halfLine,
@@ -50,13 +50,13 @@ export const wedge: Component2D<WedgeProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
-      const radius = unref(props.radius) as number
-      const angleDegrees = unref(props.angle) as number
-      const fill = props.fill ? (unref(props.fill) as string) : undefined
-      const stroke = props.stroke ? (unref(props.stroke) as string) : undefined
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const radius = unref<number>(props.radius)
+      const angleDegrees = unref<number>(props.angle)
+      const fill = props.fill ? (unref<string>(props.fill)) : undefined
+      const stroke = props.stroke ? (unref<string>(props.stroke)) : undefined
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
 
       // 将角度从度数转换为弧度
       const angleRadians = (angleDegrees * Math.PI) / 180

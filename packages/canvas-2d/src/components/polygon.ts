@@ -44,10 +44,10 @@ function calculatePoints(props: PolygonProps): {
   let points: number[] = []
 
   if (props.sides !== undefined && props.radius !== undefined) {
-    const x = (unref(props.x) as number) || 0
-    const y = (unref(props.y) as number) || 0
-    const sides = unref(props.sides) as number
-    const radius = unref(props.radius) as number
+    const x = (unref<number>(props.x)) || 0
+    const y = (unref<number>(props.y)) || 0
+    const sides = unref<number>(props.sides)
+    const radius = unref<number>(props.radius)
 
     centerX = x
     centerY = y
@@ -59,7 +59,7 @@ function calculatePoints(props: PolygonProps): {
       points.push(y + radius * Math.sin(angle))
     }
   } else if (props.points) {
-    points = unref(props.points) as number[]
+    points = unref<number[]>(props.points)
     if (points.length >= 2) {
       let sumX = 0
       let sumY = 0
@@ -85,7 +85,7 @@ export const polygon: Component2D<PolygonProps> = (props: PolygonProps) => {
     const n = createNode(node, {
     bounds: () => {
       const { points } = calculatePoints(props)
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const halfLine = lineWidth / 2
 
       if (points.length < 4) {
@@ -112,12 +112,12 @@ export const polygon: Component2D<PolygonProps> = (props: PolygonProps) => {
     },
 
     draw: (ctx: Context2D) => {
-      const fill = props.fill ? (unref(props.fill) as string) : undefined
-      const stroke = props.stroke ? (unref(props.stroke) as string) : undefined
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const fill = props.fill ? (unref<string>(props.fill)) : undefined
+      const stroke = props.stroke ? (unref<string>(props.stroke)) : undefined
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const closed = props.closed !== undefined ? unref(props.closed) : true
       const cornerRadius = props.cornerRadius
-        ? (unref(props.cornerRadius) as number)
+        ? (unref<number>(props.cornerRadius))
         : 0
 
       const { points, centerX, centerY } = calculatePoints(props)

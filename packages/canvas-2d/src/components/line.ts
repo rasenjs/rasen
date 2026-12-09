@@ -32,10 +32,10 @@ export const line: Component2D<LineProps> = (
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const halfLine = lineWidth / 2
       const points = props.points
-        ? (unref(props.points) as number[])
+        ? (unref<number[]>(props.points))
         : undefined
 
       if (points && points.length >= 4) {
@@ -56,10 +56,10 @@ export const line: Component2D<LineProps> = (
           height: maxY - minY + lineWidth
         }
       } else {
-        const x1 = unref(props.x1) as number
-        const y1 = unref(props.y1) as number
-        const x2 = unref(props.x2) as number
-        const y2 = unref(props.y2) as number
+        const x1 = unref<number>(props.x1)
+        const y1 = unref<number>(props.y1)
+        const x2 = unref<number>(props.x2)
+        const y2 = unref<number>(props.y2)
         return {
           x: Math.min(x1, x2) - halfLine,
           y: Math.min(y1, y2) - halfLine,
@@ -72,17 +72,17 @@ export const line: Component2D<LineProps> = (
     draw: (ctx: Context2D) => {
       withDrawProps(ctx, props, () => {
         const stroke = props.stroke
-          ? (unref(props.stroke) as string)
+          ? (unref<string>(props.stroke))
           : '#000000'
         const lineWidth = props.lineWidth
-          ? (unref(props.lineWidth) as number)
+          ? (unref<number>(props.lineWidth))
           : 1
         const points = props.points
-          ? (unref(props.points) as number[])
+          ? (unref<number[]>(props.points))
           : undefined
-        const closed = props.closed ? (unref(props.closed) as boolean) : false
+        const closed = props.closed ? (unref<boolean>(props.closed)) : false
         const tension =
-          props.tension !== undefined ? (unref(props.tension) as number) : 0
+          props.tension !== undefined ? (unref<number>(props.tension)) : 0
 
         ctx.strokeStyle = stroke
         ctx.lineWidth = lineWidth
@@ -119,10 +119,10 @@ export const line: Component2D<LineProps> = (
             ctx.closePath()
           }
         } else {
-          const x1 = unref(props.x1) as number
-          const y1 = unref(props.y1) as number
-          const x2 = unref(props.x2) as number
-          const y2 = unref(props.y2) as number
+          const x1 = unref<number>(props.x1)
+          const y1 = unref<number>(props.y1)
+          const x2 = unref<number>(props.x2)
+          const y2 = unref<number>(props.y2)
           ctx.moveTo(x1, y1)
           ctx.lineTo(x2, y2)
         }

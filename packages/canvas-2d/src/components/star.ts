@@ -36,10 +36,10 @@ export const star: Component2D<StarProps> = (
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
-      const outerRadius = unref(props.outerRadius) as number
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const outerRadius = unref<number>(props.outerRadius)
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const halfLine = lineWidth / 2
       return {
         x: x - outerRadius - halfLine,
@@ -54,17 +54,17 @@ export const star: Component2D<StarProps> = (
         ctx,
         props,
         () => {
-          const x = unref(props.x) as number
-          const y = unref(props.y) as number
-          const numPoints = unref(props.numPoints) as number
-          const innerRadius = unref(props.innerRadius) as number
-          const outerRadius = unref(props.outerRadius) as number
-          const fill = props.fill ? (unref(props.fill) as string) : undefined
+          const x = unref<number>(props.x)
+          const y = unref<number>(props.y)
+          const numPoints = unref<number>(props.numPoints)
+          const innerRadius = unref<number>(props.innerRadius)
+          const outerRadius = unref<number>(props.outerRadius)
+          const fill = props.fill ? (unref<string>(props.fill)) : undefined
           const stroke = props.stroke
-            ? (unref(props.stroke) as string)
+            ? (unref<string>(props.stroke))
             : undefined
           const lineWidth = props.lineWidth
-            ? (unref(props.lineWidth) as number)
+            ? (unref<number>(props.lineWidth))
             : 1
 
           ctx.beginPath()
@@ -101,8 +101,8 @@ export const star: Component2D<StarProps> = (
         },
         {
           transformCenter: {
-            x: unref(props.x) as number,
-            y: unref(props.y) as number
+            x: unref<number>(props.x),
+            y: unref<number>(props.y)
           }
         }
       )

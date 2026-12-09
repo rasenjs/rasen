@@ -52,14 +52,14 @@ export function createLinearGradient(
   ctx: Context2D,
   options: LinearGradientOptions
 ): CanvasGradient {
-  const x0 = unref(options.x0) as number
-  const y0 = unref(options.y0) as number
-  const x1 = unref(options.x1) as number
-  const y1 = unref(options.y1) as number
+  const x0 = unref<number>(options.x0)
+  const y0 = unref<number>(options.y0)
+  const x1 = unref<number>(options.x1)
+  const y1 = unref<number>(options.y1)
 
   const gradient = ctx.createLinearGradient(x0, y0, x1, y1)
 
-  const colorStops = unref(options.colorStops) as ColorStop[]
+  const colorStops = unref<ColorStop[]>(options.colorStops)
   colorStops.forEach((stop) => {
     gradient.addColorStop(stop.offset, stop.color)
   })
@@ -78,16 +78,16 @@ export function createRadialGradient(
   ctx: Context2D,
   options: RadialGradientOptions
 ): CanvasGradient {
-  const x0 = unref(options.x0) as number
-  const y0 = unref(options.y0) as number
-  const r0 = unref(options.r0) as number
-  const x1 = unref(options.x1) as number
-  const y1 = unref(options.y1) as number
-  const r1 = unref(options.r1) as number
+  const x0 = unref<number>(options.x0)
+  const y0 = unref<number>(options.y0)
+  const r0 = unref<number>(options.r0)
+  const x1 = unref<number>(options.x1)
+  const y1 = unref<number>(options.y1)
+  const r1 = unref<number>(options.r1)
 
   const gradient = ctx.createRadialGradient(x0, y0, r0, x1, y1, r1)
 
-  const colorStops = unref(options.colorStops) as ColorStop[]
+  const colorStops = unref<ColorStop[]>(options.colorStops)
   colorStops.forEach((stop) => {
     gradient.addColorStop(stop.offset, stop.color)
   })
@@ -137,10 +137,10 @@ export function createPattern(
   ctx: Context2D,
   options: PatternOptions
 ): CanvasPattern | null {
-  const image = unref(options.image) as CanvasImageSource
+  const image = unref<CanvasImageSource>(options.image)
   const repeat =
     options.repeat !== undefined
-      ? (unref(options.repeat) as PatternRepeat)
+      ? (unref<PatternRepeat>(options.repeat))
       : 'repeat'
 
   return ctx.createPattern(image, repeat)

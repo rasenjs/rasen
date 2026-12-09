@@ -35,11 +35,11 @@ export const ellipse: Component2D<EllipseProps> = (props: EllipseProps) => {
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
-      const radiusX = unref(props.radiusX) as number
-      const radiusY = unref(props.radiusY) as number
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const radiusX = unref<number>(props.radiusX)
+      const radiusY = unref<number>(props.radiusY)
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const halfLine = lineWidth / 2
       return {
         x: x - radiusX - halfLine,
@@ -54,25 +54,25 @@ export const ellipse: Component2D<EllipseProps> = (props: EllipseProps) => {
         ctx,
         props,
         () => {
-          const x = unref(props.x) as number
-          const y = unref(props.y) as number
-          const radiusX = unref(props.radiusX) as number
-          const radiusY = unref(props.radiusY) as number
-          const fill = props.fill ? (unref(props.fill) as string) : undefined
+          const x = unref<number>(props.x)
+          const y = unref<number>(props.y)
+          const radiusX = unref<number>(props.radiusX)
+          const radiusY = unref<number>(props.radiusY)
+          const fill = props.fill ? (unref<string>(props.fill)) : undefined
           const stroke = props.stroke
-            ? (unref(props.stroke) as string)
+            ? (unref<string>(props.stroke))
             : undefined
           const lineWidth = props.lineWidth
-            ? (unref(props.lineWidth) as number)
+            ? (unref<number>(props.lineWidth))
             : 1
           const startAngle = props.startAngle
-            ? (unref(props.startAngle) as number)
+            ? (unref<number>(props.startAngle))
             : 0
           const endAngle = props.endAngle
-            ? (unref(props.endAngle) as number)
+            ? (unref<number>(props.endAngle))
             : Math.PI * 2
           const anticlockwise = props.anticlockwise
-            ? (unref(props.anticlockwise) as boolean)
+            ? (unref<boolean>(props.anticlockwise))
             : false
 
           ctx.beginPath()
@@ -100,8 +100,8 @@ export const ellipse: Component2D<EllipseProps> = (props: EllipseProps) => {
         },
         {
           transformCenter: {
-            x: unref(props.x) as number,
-            y: unref(props.y) as number
+            x: unref<number>(props.x),
+            y: unref<number>(props.y)
           }
         }
       )

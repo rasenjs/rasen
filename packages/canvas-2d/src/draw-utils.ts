@@ -151,9 +151,9 @@ export function applyTransformProps(
   // 应用平移
   if (props.translateX !== undefined || props.translateY !== undefined) {
     const tx =
-      props.translateX !== undefined ? (unref(props.translateX) as number) : 0
+      props.translateX !== undefined ? (unref<number>(props.translateX)) : 0
     const ty =
-      props.translateY !== undefined ? (unref(props.translateY) as number) : 0
+      props.translateY !== undefined ? (unref<number>(props.translateY)) : 0
     ctx.translate(tx, ty)
     applied = true
   }
@@ -169,15 +169,15 @@ export function applyTransformProps(
     // 应用缩放
     if (props.scaleX !== undefined || props.scaleY !== undefined) {
       const sx =
-        props.scaleX !== undefined ? (unref(props.scaleX) as number) : 1
+        props.scaleX !== undefined ? (unref<number>(props.scaleX)) : 1
       const sy =
-        props.scaleY !== undefined ? (unref(props.scaleY) as number) : 1
+        props.scaleY !== undefined ? (unref<number>(props.scaleY)) : 1
       ctx.scale(sx, sy)
     }
 
     // 应用旋转
     if (props.rotation !== undefined) {
-      ctx.rotate(unref(props.rotation) as number)
+      ctx.rotate(unref<number>(props.rotation))
     }
 
     ctx.translate(-centerX, -centerY)

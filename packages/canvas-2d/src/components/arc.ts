@@ -37,10 +37,10 @@ export const arc: Component2D<ArcProps> = (
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
-      const radius = unref(props.radius) as number
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const radius = unref<number>(props.radius)
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const halfLine = lineWidth / 2
       return {
         x: x - radius - halfLine,
@@ -55,20 +55,20 @@ export const arc: Component2D<ArcProps> = (
         ctx,
         props,
         () => {
-          const x = unref(props.x) as number
-          const y = unref(props.y) as number
-          const radius = unref(props.radius) as number
-          const startAngle = unref(props.startAngle) as number
-          const endAngle = unref(props.endAngle) as number
+          const x = unref<number>(props.x)
+          const y = unref<number>(props.y)
+          const radius = unref<number>(props.radius)
+          const startAngle = unref<number>(props.startAngle)
+          const endAngle = unref<number>(props.endAngle)
           const anticlockwise = props.anticlockwise
-            ? (unref(props.anticlockwise) as boolean)
+            ? (unref<boolean>(props.anticlockwise))
             : false
-          const fill = props.fill ? (unref(props.fill) as string) : undefined
+          const fill = props.fill ? (unref<string>(props.fill)) : undefined
           const stroke = props.stroke
-            ? (unref(props.stroke) as string)
+            ? (unref<string>(props.stroke))
             : undefined
           const lineWidth = props.lineWidth
-            ? (unref(props.lineWidth) as number)
+            ? (unref<number>(props.lineWidth))
             : 1
 
           ctx.beginPath()
@@ -89,8 +89,8 @@ export const arc: Component2D<ArcProps> = (
         },
         {
           transformCenter: {
-            x: unref(props.x) as number,
-            y: unref(props.y) as number
+            x: unref<number>(props.x),
+            y: unref<number>(props.y)
           }
         }
       )

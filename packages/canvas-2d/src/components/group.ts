@@ -46,8 +46,8 @@ export const group = com(
           ctx.save()
 
           // 应用位置偏移
-          const x = props.x ? (unref(props.x) as number) : 0
-          const y = props.y ? (unref(props.y) as number) : 0
+          const x = props.x ? (unref<number>(props.x)) : 0
+          const y = props.y ? (unref<number>(props.y)) : 0
           if (x !== 0 || y !== 0) {
             ctx.translate(x, y)
           }

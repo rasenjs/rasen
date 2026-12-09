@@ -35,13 +35,13 @@ export const arrow: Component2D<ArrowProps> = (
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const points = unref(props.points) as number[]
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const points = unref<number[]>(props.points)
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const pointerLength = props.pointerLength
-        ? (unref(props.pointerLength) as number)
+        ? (unref<number>(props.pointerLength))
         : 10
       const pointerWidth = props.pointerWidth
-        ? (unref(props.pointerWidth) as number)
+        ? (unref<number>(props.pointerWidth))
         : 10
       const extra = Math.max(lineWidth / 2, pointerLength, pointerWidth / 2)
 
@@ -69,12 +69,12 @@ export const arrow: Component2D<ArrowProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      const points = unref(props.points) as number[]
+      const points = unref<number[]>(props.points)
       const pointerLength = props.pointerLength
-        ? (unref(props.pointerLength) as number)
+        ? (unref<number>(props.pointerLength))
         : 10
       const pointerWidth = props.pointerWidth
-        ? (unref(props.pointerWidth) as number)
+        ? (unref<number>(props.pointerWidth))
         : 10
       const pointerAtBeginning = props.pointerAtBeginning
         ? unref(props.pointerAtBeginning)
@@ -83,9 +83,9 @@ export const arrow: Component2D<ArrowProps> = (
         props.pointerAtEnding !== undefined
           ? unref(props.pointerAtEnding)
           : true
-      const fill = props.fill ? (unref(props.fill) as string) : undefined
-      const stroke = props.stroke ? (unref(props.stroke) as string) : undefined
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const fill = props.fill ? (unref<string>(props.fill)) : undefined
+      const stroke = props.stroke ? (unref<string>(props.stroke)) : undefined
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
 
       if (points.length < 4) return
 

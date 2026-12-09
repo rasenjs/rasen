@@ -43,28 +43,28 @@ export const sprite: Component2D<SpriteProps> = (
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
       // `unref` because a member-expression prop arrives as a getter; see the
       // interface's note on `frameWidth`.
-      const frameWidth = unref(props.frameWidth as never) as number
-      const frameHeight = unref(props.frameHeight as never) as number
-      const width = props.width ? (unref(props.width) as number) : frameWidth
-      const height = props.height ? (unref(props.height) as number) : frameHeight
+      const frameWidth = unref<number>(props.frameWidth as never)
+      const frameHeight = unref<number>(props.frameHeight as never)
+      const width = props.width ? (unref<number>(props.width)) : frameWidth
+      const height = props.height ? (unref<number>(props.height)) : frameHeight
       return { x, y, width, height }
     },
 
     draw: (ctx: Context2D) => {
-      const img = unref(props.image) as CanvasImageSource
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
-      const frameIndex = unref(props.frame) as number
-      const columns = props.columns === undefined ? 1 : (unref(props.columns as never) as number)
-      const frameWidth = unref(props.frameWidth as never) as number
-      const frameHeight = unref(props.frameHeight as never) as number
+      const img = unref<CanvasImageSource>(props.image)
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const frameIndex = unref<number>(props.frame)
+      const columns = props.columns === undefined ? 1 : (unref<number>(props.columns as never))
+      const frameWidth = unref<number>(props.frameWidth as never)
+      const frameHeight = unref<number>(props.frameHeight as never)
 
-      const width = props.width ? (unref(props.width) as number) : frameWidth
-      const height = props.height ? (unref(props.height) as number) : frameHeight
+      const width = props.width ? (unref<number>(props.width)) : frameWidth
+      const height = props.height ? (unref<number>(props.height)) : frameHeight
 
       const col = frameIndex % columns
       const row = Math.floor(frameIndex / columns)

@@ -303,8 +303,8 @@ export const spine = com((props: SpineProps): Mountable<CanvasNode> => {
           }
         }
 
-        const width = unref(props.width) as number
-        const height = unref(props.height) as number
+        const width = unref<number>(props.width)
+        const height = unref<number>(props.height)
 
         // Spine is Y-up while the canvas is Y-down: the component owns the
         // conversion (same approach as pixi-spine) —

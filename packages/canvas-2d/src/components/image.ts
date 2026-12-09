@@ -40,9 +40,9 @@ export const image: Component2D<ImageProps> = (
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const img = unref(props.image) as CanvasImageSource | undefined
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
+      const img = unref<CanvasImageSource | undefined>(props.image)
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
       const crop = props.crop ? (unref(props.crop) as ImageCrop) : undefined
 
       let imgWidth = 0
@@ -53,12 +53,12 @@ export const image: Component2D<ImageProps> = (
       }
 
       const width = props.width
-        ? (unref(props.width) as number)
+        ? (unref<number>(props.width))
         : crop
           ? crop.width
           : imgWidth
       const height = props.height
-        ? (unref(props.height) as number)
+        ? (unref<number>(props.height))
         : crop
           ? crop.height
           : imgHeight
@@ -67,9 +67,9 @@ export const image: Component2D<ImageProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      const img = unref(props.image) as CanvasImageSource | undefined
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
+      const img = unref<CanvasImageSource | undefined>(props.image)
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
       const crop = props.crop ? (unref(props.crop) as ImageCrop) : undefined
 
       // Source not ready yet (async load / pool slot not initialized) —
@@ -84,12 +84,12 @@ export const image: Component2D<ImageProps> = (
       }
 
       const width = props.width
-        ? (unref(props.width) as number)
+        ? (unref<number>(props.width))
         : crop
           ? crop.width
           : imgWidth
       const height = props.height
-        ? (unref(props.height) as number)
+        ? (unref<number>(props.height))
         : crop
           ? crop.height
           : imgHeight
