@@ -259,12 +259,11 @@ export interface DeviceContext2D {
   quadraticCurveTo(cx: number, cy: number, x: number, y: number): any
   bezierCurveTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): any
   /**
-   * Angles are **milliradians**, not radians.
+   * Angles are **radians**, as in the browser API.
    *
-   * The C side takes i32 (a float parameter would land in the FP argument
-   * registers, which the AOT caller does not fill), and FireflyTS refuses an
-   * implicit f64 -> i32 conversion, so a caller cannot pass `2 * Math.PI`
-   * either. A full circle is 6283.
+   * The surface takes i32 milliradians — a float parameter would land in the
+   * FP argument registers the AOT caller does not fill — so the binding scales
+   * by 1000 on the way in. Callers write the browser form, `0` to `Math.PI * 2`.
    */
   arc(x: number, y: number, r: number, a0: number, a1: number, counterclockwise?: boolean): any
   arcTo(x1: number, y1: number, x2: number, y2: number, r: number): any
@@ -389,12 +388,27 @@ export function createContext(handle: number, width: number, height: number): De
       rasen_canvas_quadratic_to(handle, cx, cy, x, y),
     bezierCurveTo: (c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number) =>
       rasen_canvas_bezier_to(handle, c1x, c1y, c2x, c2y, x, y),
-    // Angles are **milliradians**, not radians: the C side takes i32 (a float
-    // parameter would land in the FP argument registers, which the AOT caller
-    // does not fill), and FireflyTS refuses an implicit f64 -> i32 conversion,
-    // so a caller cannot pass `2 * Math.PI` either. A full circle is 6283.
+    // `CanvasRenderingContext2D.arc` takes **radians**. The C side takes i32
+    // milliradians, because a float parameter would land in the FP argument
+    // registers that the AOT caller does not fill. Converting here is what makes
+    // the same `ctx.arc(x, y, r, 0, Math.PI * 2)` work on both.
+    //
+    // Without it `2 * Math.PI` reached C as the i32 `6`: the surface read it as
+    // 6 milliradians, and the fill closed the 0.006 rad sliver with a straight
+    // chord — a full circle arrived as a pac-man with one missing slice.
+    //
+    // The scale happens in f64 before the truncation, so a full turn is 6283 and
+    // the largest error is under a milliradian.
     arc: (x: number, y: number, r: number, a0: number, a1: number, counterclockwise?: boolean) =>
-      rasen_canvas_arc(handle, x, y, r, a0, a1, counterclockwise === true || a1 < a0),
+      rasen_canvas_arc(
+        handle,
+        x,
+        y,
+        r,
+        a0 * 1000,
+        a1 * 1000,
+        counterclockwise === true || a1 < a0
+      ),
     arcTo: (x1: number, y1: number, x2: number, y2: number, r: number) =>
       rasen_canvas_arc_to(handle, x1, y1, x2, y2, r),
     // Stub. The path builder has no ellipse; a caller that needs one gets
@@ -664,10 +678,10 @@ export function fillRect(ctx: DeviceContext2D, x: number, y: number, w: number, 
  * Draw an arc.
  *
  * A free function for the same reason as `fillRect`: four arguments do not fit
- * the dynamic-call ABI. Angles are milliradians; a full circle is 6283.
+ * the dynamic-call ABI. Angles are radians, as in the browser API.
  */
 export function arc(ctx: DeviceContext2D, x: number, y: number, r: number, a0: number, a1: number): any {
-  rasen_canvas_arc(ctx.handle, x, y, r, a0, a1, a1 < a0)
+  rasen_canvas_arc(ctx.handle, x, y, r, a0 * 1000, a1 * 1000, a1 < a0)
 }
 
 /** Draw text at a point, using the context's current font and alignment. */

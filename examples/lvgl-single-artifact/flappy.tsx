@@ -232,12 +232,12 @@ function draw(ctx: DeviceContext2D): any {
   // silhouette carries the shape.
   ctx.fillStyle = '#FFD93B'
   ctx.beginPath()
-  ctx.arc(BIRD_X, y, BIRD_R, 0, 6283)
+  ctx.arc(BIRD_X, y, BIRD_R, 0, Math.PI * 2)
   ctx.fill()
   // Wing: a smaller circle offset back and down, in a darker tone.
   ctx.fillStyle = '#F0A500'
   ctx.beginPath()
-  ctx.arc(BIRD_X - 4, y + 2, 6, 0, 6283)
+  ctx.arc(BIRD_X - 4, y + 2, 6, 0, Math.PI * 2)
   ctx.fill()
   // Beak: a triangle pointing forward.
   ctx.fillStyle = '#FF6B35'
@@ -250,7 +250,7 @@ function draw(ctx: DeviceContext2D): any {
   // Eye.
   ctx.fillStyle = '#000000'
   ctx.beginPath()
-  ctx.arc(BIRD_X + 4, y - 4, 3, 0, 6283)
+  ctx.arc(BIRD_X + 4, y - 4, 3, 0, Math.PI * 2)
   ctx.fill()
 
   // Score.
