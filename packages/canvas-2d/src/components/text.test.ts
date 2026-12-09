@@ -78,6 +78,43 @@ describe('text', () => {
 
       expect(ctx.font).toBe('24px Arial')
     })
+
+    it('fontSize 应构造成 font 字符串', async () => {
+      // The prop was declared but never read, so every label drew at the 16px
+      // default — on the device `x={W / 2}` with `fontSize={24}` rendered at
+      // 8x16, half the requested height. A declared prop that does nothing is
+      // worse than an absent one: the call site looks right.
+      const mountable = text({
+        text: 'Score',
+        x: 0,
+        y: 0,
+        fontSize: 24
+      })
+
+      const cleanup = mountable(root, undefined)
+      cleanupFns.push(cleanup)
+
+      await waitForAsync()
+
+      expect(ctx.font).toBe('24px sans-serif')
+    })
+
+    it('font 优先于 fontSize', async () => {
+      const mountable = text({
+        text: 'Both',
+        x: 0,
+        y: 0,
+        font: '32px Arial',
+        fontSize: 24
+      })
+
+      const cleanup = mountable(root, undefined)
+      cleanupFns.push(cleanup)
+
+      await waitForAsync()
+
+      expect(ctx.font).toBe('32px Arial')
+    })
   })
 
   describe('文本对齐', () => {

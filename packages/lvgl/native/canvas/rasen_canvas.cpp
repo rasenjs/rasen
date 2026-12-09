@@ -40,6 +40,7 @@ static bool panel_tx_done_cb(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_even
 
 
 
+
 // ============================================================================
 // Trigonometry
 // ============================================================================
@@ -294,6 +295,12 @@ struct rasen_canvas_t {
 
 namespace {
 
+/**
+ * Declared here because the band widgets register it during `create`, which is
+ * textually earlier in the file than the definition below.
+ */
+static void canvas_cover_check_cb(lv_event_t *e);
+
 /** One destination pixel. RGB565, matching the panel, so a flush is a memcpy. */
 using px_t = uint16_t;
 
@@ -499,6 +506,11 @@ int flatten_path(rasen_canvas_t *c, Point *out) {
  * text that is a little small.
  */
 const lgfx::IFont *font_for(int32_t px) {
+    // The 24x48 face exists and nothing was using it: a 24px score rendered at
+    // 8x16, half the size the caller asked for. The threshold is the face's own
+    // height, so `fontSize={24}` means what it says and anything smaller keeps
+    // the 8x16 face rather than doubling.
+    if (px >= 24) return &lgfx::fonts::AsciiFont24x48;
     if (px >= 16) return &lgfx::fonts::Font2;
     return &lgfx::fonts::Font0;
 }
@@ -622,6 +634,10 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
         // any style it applies would only cost a redraw.
         lv_obj_set_style_bg_opa(wgt, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(wgt, 0, 0);
+        // Declare the band opaque so a refresh does not erase it first. See
+        // `canvas_cover_check_cb`: without this a key press flushes the screen
+        // black for a frame.
+        lv_obj_add_event_cb(wgt, canvas_cover_check_cb, LV_EVENT_COVER_CHECK, NULL);
         c->widgets[i] = wgt;
         c->widget_count = i + 1;
     }
@@ -750,6 +766,28 @@ extern "C" void rasen_focus_set_key_sink(lv_obj_t *obj);
 namespace {
 /** The AOT key callback, if the canvas declared `onKey`. */
 void *s_key_cb = nullptr;
+
+/**
+ * Tell LVGL this band's widget covers its own area opaquely.
+ *
+ * The widget has no background of its own — `LV_OPA_TRANSP`, because LVGL never
+ * paints these pixels; `rasen_canvas_flush` pushes them straight to the panel.
+ * The default handler reads that transparency as `NOT_COVER`, so every LVGL
+ * refresh erased the strip with the screen background before compositing, and
+ * the frame loop then redrew over it. Pressing a button invalidates the focused
+ * widget, which turned that erase into a whole-screen black flash between the
+ * press and the next frame — the visible symptom was "the screen goes black
+ * every time I press".
+ *
+ * Answering `COVER` is the literal truth for this surface: every pixel of the
+ * band is written by the flush, before and after any LVGL pass. Declaring it
+ * lets the refresh stop erasing underneath us.
+ */
+static void canvas_cover_check_cb(lv_event_t *e) {
+    // `lv_cover_check_info_t` lives in an internal header, so this goes through
+    // the public setter rather than touching the struct.
+    lv_event_set_cover_res(e, LV_COVER_RES_COVER);
+}
 
 /**
  * LVGL key event -> AOT callback.

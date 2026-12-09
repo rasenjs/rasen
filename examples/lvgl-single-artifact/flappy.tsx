@@ -2,10 +2,18 @@
  * Flappy Bird on the FoloToy AI Passport.
  *
  * The board is 240x320 portrait with three ADC-ladder buttons and no
- * touchscreen, so the game is played with UP (flap) and OK (restart). The whole
- * scene is drawn through `@rasenjs/canvas-2d`, which knows nothing about LVGL:
- * it calls `CanvasRenderingContext2D` methods, and on this host those are
- * `rasen_canvas.cpp` calls into LovyanGFX.
+ * touchscreen, so the game is played with UP (flap) and OK (restart).
+ *
+ * ## The scene is declarative
+ *
+ * Every shape is a component — `<rect>` for the sky, ground and pipes,
+ * `<circle>` for the bird, `<text>` for the score. Their props are **getters**
+ * (`y={() => birdY / 100}`) rather than numbers, and `unref` re-evaluates a
+ * getter on each `draw`, so the tree animates without being rebuilt.
+ *
+ * A number would have been captured once, at mount, and the bird would never
+ * move. Reading the module-level state inside the getter is the point: the
+ * getter is the bridge between the simulation and the scene.
  *
  * ## Why the game state is plain numbers
  *
@@ -21,18 +29,20 @@
  * the next LVGL timer tick, which is the same 60 Hz the display refreshes at.
  * The loop re-arms itself, so the game runs at the panel's rate.
  *
- * ## What is drawn
+ * ## What the frame hook does
  *
- * The frame hook paints the current state imperatively — the same
- * `ctx.fillRect`/`ctx.arc`/`ctx.fillText` calls a browser canvas takes. Declarative
- * children are mounted once and capture their props at mount time, so they
- * cannot animate; a hook that draws is the only way to move something every
- * frame. Nothing is allocated per frame.
+ * Only physics. It advances the simulation and nothing else — drawing belongs to
+ * the scene tree, which the host redraws once per frame. The hook used to be
+ * the whole renderer; keeping it to `advance()` is what makes the declarative
+ * tree the single source of what is on screen.
  */
 import { com } from '@rasenjs/core'
 import { run } from '@rasenjs/lvgl'
 import { canvas, currentBand } from './canvas-host'
-import { DeviceContext2D } from './canvas'
+import { rect } from '@rasenjs/canvas-2d/src/components/rect'
+import { circle } from '@rasenjs/canvas-2d/src/components/circle'
+import { polygon } from '@rasenjs/canvas-2d/src/components/polygon'
+import { text } from '@rasenjs/canvas-2d/src/components/text'
 
 // ─── Host functions ────────────────────────────────────────────────────────
 
@@ -145,16 +155,6 @@ function step(dt: number): any {
 }
 
 /**
- * Advance the simulation and draw one frame.
- *
- * The canvas calls this once per frame with its context. Drawing is imperative
- * — the same calls a browser canvas takes — because a declarative child
- * captures its props when it mounts, so it cannot animate.
- *
- * Module-level, not a local of the component: FireflyTS cannot reference a
- * component-local function from a closure, and `onFrame` is a closure.
- */
-/**
  * Physics for one frame.
  *
  * `tick` runs once per band, so without this guard the step ran three times per
@@ -186,104 +186,8 @@ function advance(): any {
   }
 }
 
-function tick(ctx: DeviceContext2D): any {
+function tick(ctx: any): any {
   advance()
-  draw(ctx)
-}
-
-/**
- * Paint the current state.
- *
- * The surface is RGB565, so colour is real. A full-frame buffer of that format
- * is 153,600 B, which no single heap region on this board can serve, so the
- * host splits the surface into bands and runs this function once per band —
- * invisible from here, `ctx` still addresses the whole 240x320 area.
- *
- * The palette is the ordinary one: an evening sky, green pipes, a yellow bird.
- * It used to be a set of near-equal greys chosen for contrast when the surface
- * could only express brightness, and those values are still fine to keep, but
- * hue now costs nothing.
- */
-function draw(ctx: DeviceContext2D): any {
-  const y = birdY / 100
-  const px = pipeX / 100
-
-  // Sky.
-  ctx.fillStyle = '#4EC0CA'
-  ctx.fillRect(0, 0, W, H)
-
-  // Pipes: the gap is `gapY`..`gapY + PIPE_GAP`.
-  ctx.fillStyle = '#73BF2E'
-  ctx.fillRect(px, 0, PIPE_W, gapY)
-  ctx.fillRect(px, gapY + PIPE_GAP, PIPE_W, H - GROUND_H - gapY - PIPE_GAP)
-  // A darker lip on the gap edge so the opening reads as a pipe mouth rather
-  // than a plain rectangle.
-  ctx.fillStyle = '#558022'
-  ctx.fillRect(px - 3, gapY - 8, PIPE_W + 6, 8)
-  ctx.fillRect(px - 3, gapY + PIPE_GAP, PIPE_W + 6, 8)
-
-  // Ground.
-  ctx.fillStyle = '#DED895'
-  ctx.fillRect(0, H - GROUND_H, W, GROUND_H)
-  ctx.fillStyle = '#C9C46F'
-  ctx.fillRect(0, H - GROUND_H, W, 4)
-
-  // Bird: body, wing, beak, eye. At 11 px a bare circle reads as a dot, so the
-  // silhouette carries the shape.
-  ctx.fillStyle = '#FFD93B'
-  ctx.beginPath()
-  ctx.arc(BIRD_X, y, BIRD_R, 0, Math.PI * 2)
-  ctx.fill()
-  // Wing: a smaller circle offset back and down, in a darker tone.
-  ctx.fillStyle = '#F0A500'
-  ctx.beginPath()
-  ctx.arc(BIRD_X - 4, y + 2, 6, 0, Math.PI * 2)
-  ctx.fill()
-  // Beak: a triangle pointing forward.
-  ctx.fillStyle = '#FF6B35'
-  ctx.beginPath()
-  ctx.moveTo(BIRD_X + BIRD_R - 2, y - 2)
-  ctx.lineTo(BIRD_X + BIRD_R + 7, y + 1)
-  ctx.lineTo(BIRD_X + BIRD_R - 2, y + 4)
-  ctx.closePath()
-  ctx.fill()
-  // Eye.
-  ctx.fillStyle = '#000000'
-  ctx.beginPath()
-  ctx.arc(BIRD_X + 4, y - 4, 3, 0, Math.PI * 2)
-  ctx.fill()
-
-  // Score.
-  ctx.fillStyle = '#FFFFFF'
-  ctx.font = '24px sans-serif'
-  ctx.textAlign = 'center'
-  ctx.fillText(`${score}`, W / 2, 40)
-
-  // The board has no touchscreen and no on-screen affordance, so the start
-  // condition has to be written down. Without this the first frame is a bird
-  // hanging motionless in the sky and nothing tells the player that a button
-  // exists.
-  if (started === 0 && alive === 1) {
-    ctx.fillStyle = '#000000'
-    ctx.fillRect(0, 150, W, 44)
-    ctx.fillStyle = '#FFFFFF'
-    ctx.textAlign = 'center'
-    ctx.font = '16px sans-serif'
-    ctx.fillText('PRESS UP', W / 2, 158)
-    ctx.font = '14px sans-serif'
-    ctx.fillText('TO FLAP', W / 2, 178)
-  }
-
-  if (alive === 0) {
-    ctx.fillStyle = '#000000'
-    ctx.fillRect(0, 130, W, 44)
-    ctx.fillStyle = '#FFFFFF'
-    ctx.textAlign = 'center'
-    ctx.font = '16px sans-serif'
-    ctx.fillText('GAME OVER', W / 2, 138)
-    ctx.font = '14px sans-serif'
-    ctx.fillText('PRESS UP', W / 2, 158)
-  }
 }
 
 /** Flap, or restart when dead. */
@@ -319,12 +223,157 @@ function onKey(key: number): any {
   if (key === KEY_DOWN && alive === 0) reset()
 }
 
+// ─── Derived values ────────────────────────────────────────────────────────
+//
+// Getters are re-evaluated per draw, so they may do arithmetic. They are
+// functions rather than inline expressions because several shapes need the same
+// value — the wing and the eye both hang off the bird's centre.
+
+function birdYpx(): number {
+  return birdY / 100
+}
+function pipeXpx(): number {
+  return pipeX / 100
+}
+/** Bottom pipe's top edge: where the gap ends. */
+function gapBottom(): number {
+  return gapY + PIPE_GAP
+}
+/** Height of the lower pipe, clamped at zero so it never draws inverted. */
+function lowerPipeH(): number {
+  const h = H - GROUND_H - gapY - PIPE_GAP
+  return h > 0 ? h : 0
+}
+function scoreText(): string {
+  return `${score}`
+}
+/** Whether the start prompt is on screen. */
+function showStart(): number {
+  if (started === 0 && alive === 1) return 1
+  return 0
+}
+/** Whether the game-over banner is on screen. */
+function showOver(): number {
+  if (alive === 0) return 1
+  return 0
+}
+
 // ─── The scene ─────────────────────────────────────────────────────────────
 
 const App = com(() => {
   return (
     <div class="flex flex-col w-full h-full bg-gray-800">
-      <canvas width={W} height={H} onFrame={tick} onKey={onKey} />
+      <canvas width={W} height={H} onFrame={tick} onKey={onKey}>
+        {/* Sky. */}
+        <rect x={0} y={0} width={W} height={H} fill="#4EC0CA" />
+
+        {/* Pipes: the gap is `gapY`..`gapY + PIPE_GAP`. */}
+        <rect x={() => pipeXpx()} y={0} width={PIPE_W} height={() => gapY} fill="#73BF2E" />
+        <rect
+          x={() => pipeXpx()}
+          y={() => gapBottom()}
+          width={PIPE_W}
+          height={() => lowerPipeH()}
+          fill="#73BF2E"
+        />
+        {/* A darker lip on the gap edge so the opening reads as a pipe mouth
+            rather than a plain rectangle. */}
+        <rect
+          x={() => pipeXpx() - 3}
+          y={() => gapY - 8}
+          width={PIPE_W + 6}
+          height={8}
+          fill="#558022"
+        />
+        <rect
+          x={() => pipeXpx() - 3}
+          y={() => gapBottom()}
+          width={PIPE_W + 6}
+          height={8}
+          fill="#558022"
+        />
+
+        {/* Ground. */}
+        <rect x={0} y={H - GROUND_H} width={W} height={GROUND_H} fill="#DED895" />
+        <rect x={0} y={H - GROUND_H} width={W} height={4} fill="#C9C46F" />
+
+        {/* Bird: body, wing, beak, eye. At 11 px a bare circle reads as a dot,
+            so the silhouette carries the shape. */}
+        <circle x={BIRD_X} y={() => birdYpx()} radius={BIRD_R} fill="#FFD93B" />
+        {/* Wing: a smaller circle offset back and down, in a darker tone. */}
+        <circle x={BIRD_X - 4} y={() => birdYpx() + 2} radius={6} fill="#F0A500" />
+        {/* Beak: a triangle pointing forward. The points are relative to the
+            bird's centre, and the whole shape is shifted into place — a `points`
+            array cannot hold a getter per element. */}
+        <polygon
+          points={[BIRD_R - 2, -2, BIRD_R + 7, 1, BIRD_R - 2, 4]}
+          closed={true}
+          fill="#FF6B35"
+          translateX={BIRD_X}
+          translateY={() => birdYpx()}
+        />
+        {/* Eye. */}
+        <circle x={BIRD_X + 4} y={() => birdYpx() - 4} radius={3} fill="#000000" />
+
+        {/* Score. */}
+        <text
+          x={W / 2}
+          y={40}
+          text={() => scoreText()}
+          fontSize={24}
+          fill="#FFFFFF"
+          textAlign="center"
+        />
+
+        {/* The board has no touchscreen and no on-screen affordance, so the
+            start condition has to be written down. Without this the first frame
+            is a bird hanging motionless in the sky and nothing tells the player
+            that a button exists.
+
+            The prompt is hidden by opacity rather than by conditionally
+            rendering it: the scene tree is built once, so there is no branch
+            that would add or remove a node later. */}
+        <rect x={0} y={150} width={W} height={44} fill="#000000" opacity={() => showStart()} />
+        <text
+          x={W / 2}
+          y={158}
+          text="PRESS UP"
+          fontSize={16}
+          fill="#FFFFFF"
+          textAlign="center"
+          opacity={() => showStart()}
+        />
+        <text
+          x={W / 2}
+          y={178}
+          text="TO FLAP"
+          fontSize={14}
+          fill="#FFFFFF"
+          textAlign="center"
+          opacity={() => showStart()}
+        />
+
+        {/* Game over. */}
+        <rect x={0} y={130} width={W} height={44} fill="#000000" opacity={() => showOver()} />
+        <text
+          x={W / 2}
+          y={138}
+          text="GAME OVER"
+          fontSize={16}
+          fill="#FFFFFF"
+          textAlign="center"
+          opacity={() => showOver()}
+        />
+        <text
+          x={W / 2}
+          y={158}
+          text="PRESS UP"
+          fontSize={14}
+          fill="#FFFFFF"
+          textAlign="center"
+          opacity={() => showOver()}
+        />
+      </canvas>
     </div>
   )
 })

@@ -12,11 +12,22 @@ export interface TextProps extends Partial<CommonDrawProps> {
   y: PropValue<number>
   fill?: PropValue<string>
   font?: PropValue<string>
+  /**
+   * Pixels. Shorthand for the size part of `font`.
+   *
+   * A browser canvas has only the `font` string, so this looks redundant — but
+   * every caller writes `fontSize={24}` and nothing read it, which left each
+   * label at the 16px default. On the device that is not cosmetic: `font_for`
+   * has exactly two faces, and a 24px score rendered at 16 is a size the author
+   * never chose. Ignoring a declared prop is worse than not declaring it.
+   */
+  fontSize?: PropValue<number>
   textAlign?: PropValue<CanvasTextAlign>
   textBaseline?: PropValue<CanvasTextBaseline>
   letterSpacing?: PropValue<number>
   textDecoration?: PropValue<'underline'>
 }
+
 
 /**
  * text 组件 - 绘制文本
@@ -25,17 +36,40 @@ export const text: Component2D<TextProps> = (
   props
 ) => {
   return (node: CanvasNode) => {
+    /**
+     * The resolved `font` string.
+     *
+     * `font` wins when given — it carries the family too — and `fontSize`
+     * otherwise builds the `"<px>px sans-serif"` the canvas API expects.
+     *
+     * Declared here, inside the mount closure, for two reasons. A module-level
+     * `fontOf(props)` would receive a `PropValue`-bearing props object, which
+     * has no static layout — the device reads fields by fixed offsets, so the
+     * callee read its argument at offsets holding something else and the frame
+     * faulted. And it caches the string: a template literal builds a new string
+     * per call, and `draw` runs every frame, so an unchanging `fontSize` was
+     * allocating a fresh copy of `"24px sans-serif"` at 60 Hz.
+     */
+    let cachedFont: string | undefined = undefined
+    const resolvedFont = (): string => {
+      if (cachedFont !== undefined) return cachedFont
+      const font = props.font ? unref<string>(props.font) : undefined
+      if (font !== undefined) return (cachedFont = font)
+      const size = props.fontSize ? unref<number>(props.fontSize) : undefined
+      return (cachedFont = size !== undefined ? `${size}px sans-serif` : '16px sans-serif')
+    }
+
     const n = createNode(node, {
     bounds: (ctx: Context2D) => {
-      const textContent = unref(props.text)
-      const x = unref(props.x)
-      const y = unref(props.y)
-      const font = props.font ? unref(props.font) : '16px sans-serif'
-      const textAlign = props.textAlign ? unref(props.textAlign) : 'start'
+      const textContent = unref<string>(props.text)
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const font = resolvedFont()
+      const textAlign = props.textAlign ? unref<CanvasTextAlign>(props.textAlign) : 'start'
       const textBaseline = props.textBaseline
-        ? unref(props.textBaseline)
+        ? unref<CanvasTextBaseline>(props.textBaseline)
         : 'alphabetic'
-      const letterSpacing = props.letterSpacing ? unref(props.letterSpacing) : 0
+      const letterSpacing = props.letterSpacing ? unref<number>(props.letterSpacing) : 0
 
       ctx.font = font
       // 注意：不要设置 textAlign 和 textBaseline，因为我们只是用来测量
@@ -86,18 +120,18 @@ export const text: Component2D<TextProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      const textContent = unref(props.text)
-      const x = unref(props.x)
-      const y = unref(props.y)
-      const fill = props.fill ? unref(props.fill) : '#000000'
-      const font = props.font ? unref(props.font) : '16px sans-serif'
-      const textAlign = props.textAlign ? unref(props.textAlign) : 'start'
+      const textContent = unref<string>(props.text)
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const fill = props.fill ? unref<string>(props.fill) : '#000000'
+      const font = resolvedFont()
+      const textAlign = props.textAlign ? unref<CanvasTextAlign>(props.textAlign) : 'start'
       const textBaseline = props.textBaseline
-        ? unref(props.textBaseline)
+        ? unref<CanvasTextBaseline>(props.textBaseline)
         : 'alphabetic'
-      const letterSpacing = props.letterSpacing ? unref(props.letterSpacing) : 0
+      const letterSpacing = props.letterSpacing ? unref<number>(props.letterSpacing) : 0
       const textDecoration = props.textDecoration
-        ? unref(props.textDecoration)
+        ? unref<'underline'>(props.textDecoration)
         : undefined
       const opacity = props.opacity !== undefined
         ? (unref<number>(props.opacity))
@@ -208,16 +242,17 @@ export const text: Component2D<TextProps> = (
     on: pointerHandlersFrom(props),
 
     deps: () => [
-      unref(props.text),
-      unref(props.x),
-      unref(props.y),
-      props.fill ? unref(props.fill) : undefined,
-      props.font ? unref(props.font) : undefined,
-      props.textAlign ? unref(props.textAlign) : undefined,
-      props.textBaseline ? unref(props.textBaseline) : undefined,
-      props.letterSpacing ? unref(props.letterSpacing) : undefined,
-      props.textDecoration ? unref(props.textDecoration) : undefined,
-      props.opacity ? unref(props.opacity) : undefined
+      unref<string>(props.text),
+      unref<number>(props.x),
+      unref<number>(props.y),
+      props.fill ? unref<string>(props.fill) : undefined,
+      props.font ? unref<string>(props.font) : undefined,
+      props.fontSize ? unref<number>(props.fontSize) : undefined,
+      props.textAlign ? unref<CanvasTextAlign>(props.textAlign) : undefined,
+      props.textBaseline ? unref<CanvasTextBaseline>(props.textBaseline) : undefined,
+      props.letterSpacing ? unref<number>(props.letterSpacing) : undefined,
+      props.textDecoration ? unref<'underline'>(props.textDecoration) : undefined,
+      props.opacity ? unref<number>(props.opacity) : undefined
     ]
     })
     return () => n.remove()
