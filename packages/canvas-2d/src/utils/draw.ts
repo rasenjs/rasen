@@ -317,29 +317,29 @@ export function collectDrawPropsDependencies<
   T extends CommonDrawProps & LineStyleProps & TransformProps
 >(props: T): unknown[] {
   return [
-    props.shadowColor !== undefined ? unref(props.shadowColor) : undefined,
-    props.shadowBlur !== undefined ? unref(props.shadowBlur) : undefined,
-    props.shadowOffsetX !== undefined ? unref(props.shadowOffsetX) : undefined,
-    props.shadowOffsetY !== undefined ? unref(props.shadowOffsetY) : undefined,
-    props.opacity !== undefined ? unref(props.opacity) : undefined,
+    props.shadowColor !== undefined ? unref<unknown>(props.shadowColor) : undefined,
+    props.shadowBlur !== undefined ? unref<unknown>(props.shadowBlur) : undefined,
+    props.shadowOffsetX !== undefined ? unref<unknown>(props.shadowOffsetX) : undefined,
+    props.shadowOffsetY !== undefined ? unref<unknown>(props.shadowOffsetY) : undefined,
+    props.opacity !== undefined ? unref<unknown>(props.opacity) : undefined,
     props.globalCompositeOperation !== undefined
-      ? unref(props.globalCompositeOperation)
+      ? unref<unknown>(props.globalCompositeOperation)
       : undefined,
-    props.lineDash !== undefined ? unref(props.lineDash) : undefined,
+    props.lineDash !== undefined ? unref<unknown>(props.lineDash) : undefined,
     props.lineDashOffset !== undefined
-      ? unref(props.lineDashOffset)
+      ? unref<unknown>(props.lineDashOffset)
       : undefined,
-    props.lineCap !== undefined ? unref(props.lineCap) : undefined,
-    props.lineJoin !== undefined ? unref(props.lineJoin) : undefined,
-    props.miterLimit !== undefined ? unref(props.miterLimit) : undefined,
-    props.rotation !== undefined ? unref(props.rotation) : undefined,
-    props.scaleX !== undefined ? unref(props.scaleX) : undefined,
-    props.scaleY !== undefined ? unref(props.scaleY) : undefined,
-    props.skewX !== undefined ? unref(props.skewX) : undefined,
-    props.skewY !== undefined ? unref(props.skewY) : undefined,
-    props.translateX !== undefined ? unref(props.translateX) : undefined,
-    props.translateY !== undefined ? unref(props.translateY) : undefined,
-    props.offsetX !== undefined ? unref(props.offsetX) : undefined,
-    props.offsetY !== undefined ? unref(props.offsetY) : undefined
+    props.lineCap !== undefined ? unref<unknown>(props.lineCap) : undefined,
+    props.lineJoin !== undefined ? unref<unknown>(props.lineJoin) : undefined,
+    props.miterLimit !== undefined ? unref<unknown>(props.miterLimit) : undefined,
+    props.rotation !== undefined ? unref<unknown>(props.rotation) : undefined,
+    props.scaleX !== undefined ? unref<unknown>(props.scaleX) : undefined,
+    props.scaleY !== undefined ? unref<unknown>(props.scaleY) : undefined,
+    props.skewX !== undefined ? unref<unknown>(props.skewX) : undefined,
+    props.skewY !== undefined ? unref<unknown>(props.skewY) : undefined,
+    props.translateX !== undefined ? unref<unknown>(props.translateX) : undefined,
+    props.translateY !== undefined ? unref<unknown>(props.translateY) : undefined,
+    props.offsetX !== undefined ? unref<unknown>(props.offsetX) : undefined,
+    props.offsetY !== undefined ? unref<unknown>(props.offsetY) : undefined
   ]
 }

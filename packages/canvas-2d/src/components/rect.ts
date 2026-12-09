@@ -94,12 +94,12 @@ export const rect: Component2D<RectProps> = (
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
-      const width = unref(props.width) as number
-      const height = unref(props.height) as number
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const width = unref<number>(props.width)
+      const height = unref<number>(props.height)
       const lineWidth = props.stroke
-        ? (unref(props.lineWidth) as number) || 1
+        ? (unref<number>(props.lineWidth)) || 1
         : 0
       const halfLineWidth = lineWidth / 2
 
@@ -120,13 +120,13 @@ export const rect: Component2D<RectProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
-      const width = unref(props.width) as number
-      const height = unref(props.height) as number
-      const fill = props.fill ? (unref(props.fill) as string) : undefined
-      const stroke = props.stroke ? (unref(props.stroke) as string) : undefined
-      const lineWidth = props.lineWidth ? (unref(props.lineWidth) as number) : 1
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const width = unref<number>(props.width)
+      const height = unref<number>(props.height)
+      const fill = props.fill ? (unref<string>(props.fill)) : undefined
+      const stroke = props.stroke ? (unref<string>(props.stroke)) : undefined
+      const lineWidth = props.lineWidth ? (unref<number>(props.lineWidth)) : 1
       const cornerRadius = props.cornerRadius
         ? (unref(props.cornerRadius) as number | number[])
         : undefined
@@ -171,10 +171,10 @@ export const rect: Component2D<RectProps> = (
     },
 
     hit: (px: number, py: number) => {
-      const x = unref(props.x) as number
-      const y = unref(props.y) as number
-      const width = unref(props.width) as number
-      const height = unref(props.height) as number
+      const x = unref<number>(props.x)
+      const y = unref<number>(props.y)
+      const width = unref<number>(props.width)
+      const height = unref<number>(props.height)
       return px >= x && px <= x + width && py >= y && py <= y + height
     },
 
