@@ -529,11 +529,13 @@ int flatten_path(rasen_canvas_t *c, Point *out) {
  * text that is a little small.
  */
 const lgfx::IFont *font_for(int32_t px) {
-    // The 24x48 face exists and nothing was using it: a 24px score rendered at
-    // 8x16, half the size the caller asked for. The threshold is the face's own
-    // height, so `fontSize={24}` means what it says and anything smaller keeps
-    // the 8x16 face rather than doubling.
-    if (px >= 24) return &lgfx::fonts::AsciiFont24x48;
+    // Each threshold is the face's own height, not its width. `AsciiFont24x48`
+    // is 24 wide and 48 tall, so gating it on 24 drew a `fontSize={24}` string
+    // at twice the size asked for — the score rendered as a 48px "0" that
+    // overflowed the top of the screen. A request is rounded down to the
+    // largest face that fits: text that overflows its box is worse than text
+    // that is a little small.
+    if (px >= 48) return &lgfx::fonts::AsciiFont24x48;
     if (px >= 16) return &lgfx::fonts::Font2;
     return &lgfx::fonts::Font0;
 }
