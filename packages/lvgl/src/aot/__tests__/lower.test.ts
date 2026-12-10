@@ -452,7 +452,7 @@ describe('lowerToTs — compound assignment', () => {
 describe('lowerToTs — local declarations', () => {
   it('hoists a function declared inside the component', () => {
     // The component body is replaced by the emitted builder, so a local
-    // `function` would vanish and `onFrame={tick}` would reach FireflyTS as an
+    // `function` would vanish and a reference to it would reach FireflyTS as an
     // undefined identifier.
     const code = lowerOk(`
       const App = com(() => {
@@ -559,5 +559,63 @@ describe('lowerToTs — the canvas surface', () => {
       run(App)
     `)
     expect(code).not.toContain('canvas-host')
+  })
+})
+
+describe('lowerToTs — the canvas surface API', () => {
+  it('passes the canvas its size and its scene, and nothing else', () => {
+    // No input props: the board has buttons, not a pointer, so input is a
+    // global subscription rather than something every canvas restates.
+    const code = lowerOk(`
+      const App = com(() => {
+        return <div><canvas width={240} height={320}>
+          <rect x={0} y={0} width={10} height={10} fill="#fff" />
+        </canvas></div>
+      })
+      run(App)
+    `)
+    expect(code).toContain('canvas(240, 320, [')
+  })
+
+  it('points the host subpath at the staged module', () => {
+    // The app writes `@rasenjs/lvgl/host`, which the editor can resolve; the
+    // generated file links against the copy the build stages beside it.
+    const code = lowerOk(`
+      import { bindButton } from '@rasenjs/lvgl/host'
+      const App = com(() => {
+        bindButton(function (b: number) {})
+        return <div><canvas width={240} height={320} /></div>
+      })
+      run(App)
+    `)
+    expect(code).toContain("import { bindButton } from './canvas-host';")
+    expect(code).not.toContain('@rasenjs/lvgl/host')
+  })
+
+  it('imports requestFrame when the app asks for a frame', () => {
+    const code = lowerOk(`
+      const App = com(() => {
+        function loop(): void { requestFrame(loop) }
+        requestFrame(loop)
+        return <div><canvas width={240} height={320} /></div>
+      })
+      run(App)
+    `)
+    expect(code).toContain("import { requestFrame } from './canvas-host';")
+  })
+
+  it('emits a component body statement into the builder', () => {
+    // The body is replaced by the emitted builder, so a bare call — starting a
+    // frame loop, registering a listener — would vanish.
+    const code = lowerOk(`
+      const App = com(() => {
+        const n = ref(0)
+        requestFrame(loop)
+        function loop(): void { n.value = n.value + 1 }
+        return <div><label>a</label></div>
+      })
+      run(App)
+    `)
+    expect(code).toContain('requestFrame(loop);')
   })
 })

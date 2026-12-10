@@ -23,7 +23,7 @@
  * callback.
  */
 
-import { createRoot, createNode } from '@rasenjs/canvas-2d/src/node'
+import { createRoot } from '@rasenjs/canvas-2d/src/node'
 import { getRenderContext } from '@rasenjs/canvas-2d/src/render-context'
 import type { CanvasNode } from '@rasenjs/canvas-2d/src/node'
 import type { Context2D } from '@rasenjs/canvas-2d/src/types-core'
@@ -36,31 +36,6 @@ declare function rasen_canvas_on_key(widget: number, handler: any): any
 export interface LvglCanvasProps {
   width: number
   height: number
-  /**
-   * Called once per frame, before the scene is drawn.
-   *
-   * This is where a game advances its simulation: the canvas owns the frame
-   * clock, so the game does not have to schedule anything itself.
-   *
-   * It runs once per *frame*, not once per band. The scene is drawn three
-   * times, once into each band, but that is the host's own implementation and
-   * a hook never sees it.
-   *
-   * Drawing belongs to the declarative tree: a prop that reads a signal is
-   * re-evaluated on every draw, so the tree animates on its own and the hook is
-   * left with the simulation. The context is still passed in for the rare case
-   * that wants to paint imperatively, but such a painting only lands on the
-   * first band.
-   */
-  onFrame?: (ctx: DeviceContext2D) => any
-  /**
-   * Called when a key is pressed while the canvas has focus.
-   *
-   * The argument is the LVGL key code (`LV_KEY_UP` is 17, `LV_KEY_ENTER` is 10).
-   * A canvas is one widget, so it takes focus as a whole and receives the keys
-   * that the focus ring would otherwise walk with.
-   */
-  onKey?: (key: number) => any
 }
 
 /**
@@ -95,8 +70,6 @@ export let frameHandleCanvas = 0
 export function canvas(
   width: number,
   height: number,
-  onFrame: ((ctx: DeviceContext2D) => any) | undefined,
-  onKey: ((key: number) => any) | undefined,
   children: Array<(parent: CanvasNode) => any>
 ): (parent: number) => number {
   // Plain scalars and closures as direct arguments: no props object in
@@ -122,9 +95,8 @@ export function canvas(
     // the component was mounted into so they participate in that container's
     // layout. All of them: the surface is one widget per band.
     reparentCanvas(handle, parent)
-    // Focus and the key hook are installed before the first frame so a press
-    // that arrives while the opening frame is still drawing is not lost.
-    keyHook = onKey
+    // The key hook is installed before the first frame so a press that arrives
+    // while the opening frame is still drawing is not lost.
     // Root the closure that C actually holds *before* handing it over. The C
     // static is invisible to the collector, and an unrooted closure dies in
     // the next collection — the probe showed its fnId flip from the dispatch
@@ -158,13 +130,11 @@ export function canvas(
     // traverses, so anything painted before the call is erased.
     frameCtx = ctx
     frameRoot = root
-    frameHook = onFrame
     frameW = width
     frameH = height
     // The band loop in `frameTick` needs the surface handle, and a module slot
     // is the only place a fixed C-facing function can read it from.
     frameHandleCanvas = handle
-    if (onFrame !== undefined) createNode(root, { draw: hookDraw })
 
     // First frame: the tree exists but nothing has drawn it yet.
     frameTick()
@@ -188,8 +158,68 @@ export function canvas(
  */
 export let frameCtx: DeviceContext2D | undefined = undefined
 export let frameRoot: CanvasNode | undefined = undefined
-export let frameHook: ((ctx: DeviceContext2D) => any) | undefined = undefined
-export let keyHook: ((key: number) => any) | undefined = undefined
+/**
+ * The app's frame callback, if it asked for one.
+ *
+ * One slot, not a list: a canvas has one animation. `requestFrame` is the
+ * device's `requestAnimationFrame` — the canvas owns the frame clock, so an
+ * animation asks for a frame instead of arming its own timer, and re-arms from
+ * inside the callback to keep going.
+ */
+export let frameCallback: (() => any) | undefined = undefined
+
+/**
+ * Run `cb` once on the next frame.
+ *
+ * The device counterpart of `requestAnimationFrame`. The callback runs before
+ * the scene is drawn, so a signal it writes is on screen in the same frame.
+ * Re-arm from inside it to keep going; there is no cancel, because a canvas
+ * lives as long as the screen does.
+ */
+export function requestFrame(cb: () => any): any {
+  frameCallback = cb
+}
+
+/**
+ * The app's button handler, if it subscribed.
+ *
+ * One slot, not a list: the board has one set of buttons and the app has one
+ * player.
+ *
+ * Named `bindButton`, not `onButton`: the AOT linker rejects an exported name
+ * that starts with `on`, because an `on*` callback is module-local by design. `bindButton` is global on purpose — a canvas is a drawing surface, and
+ * asking it what a button means would make every canvas restate the device's
+ * input capabilities. The canvas takes focus as a single widget, so the buttons
+ * reach the app instead of walking the focus ring.
+ */
+export let buttonHandler: ((button: number) => any) | undefined = undefined
+
+/** The board's three buttons, as `bindButton` reports them. */
+export const BUTTON_UP = 0
+export const BUTTON_DOWN = 1
+export const BUTTON_OK = 2
+
+/**
+ * Subscribe to the board's buttons.
+ *
+ * The device has no pointer and no touchscreen, so there is nothing to
+ * hit-test: a press is a press, and the app decides what it means. This is the
+ * whole input API for a canvas game.
+ *
+ * ```ts
+ * bindButton(function (button: number) {
+ *   if (button === BUTTON_OK) flap()
+ * })
+ * ```
+ */
+export function bindButton(cb: (button: number) => any): any {
+  buttonHandler = cb
+}
+
+/** The LVGL key codes the button task sends. */
+const KEY_UP = 17
+const KEY_DOWN = 18
+const KEY_ENTER = 10
 
 /**
  * The C side's key entry point.
@@ -197,11 +227,19 @@ export let keyHook: ((key: number) => any) | undefined = undefined
  * A fixed function, like `frameTick`: the timer and the input task both call it
  * by address, and a fresh closure per key would be a heap object the collector
  * cannot see.
+ *
+ * Keys are translated, not forwarded: LVGL models the board's buttons as keys
+ * because that is how a widget receives input, but a key code is not what the
+ * app subscribed to.
  */
 export function keyDispatch(key: number): any {
-  const hook = keyHook
-  if (hook !== undefined) hook(key)
+  const handler = buttonHandler
+  if (handler === undefined) return
+  if (key === KEY_UP) handler(BUTTON_UP)
+  else if (key === KEY_DOWN) handler(BUTTON_DOWN)
+  else if (key === KEY_ENTER) handler(BUTTON_OK)
 }
+
 export let frameW = 0
 export let frameH = 0
 
@@ -278,31 +316,6 @@ function drawBand(ctx: DeviceContext2D): any {
 /** The callback `RenderContext` wants run on the next tick. */
 export let pendingFrame: ((now: number) => void) | undefined = undefined
 
-/**
- * The scene node that runs the game hook.
- *
- * A node rather than a call before the traversal, because `RenderContext.draw`
- * clears the surface first: anything painted outside the traversal is erased.
- * Being the first child means the hook paints the background and the
- * declarative children land on top of it.
- */
-function hookDraw(ctx: Context2D): any {
-  // Once per frame, not once per band.
-  //
-  // The scene is drawn three times, once into each band, so every node in the
-  // tree is visited three times. A hook that steps a simulation therefore
-  // advanced three steps per frame — three times the intended rate — and every
-  // author had to write `if (currentBand() !== 0) return` to stop it. Banding
-  // is the host's own implementation detail, so the guard belongs here.
-  //
-  // The hook is consequently only asked on the first band, and it can no
-  // longer paint: painting belongs to the declarative tree, which is the one
-  // thing drawn for every band.
-  if (bandIndex !== 0) return
-  const hook = frameHook
-  if (hook !== undefined) hook(ctx as unknown as DeviceContext2D)
-}
-
 /** Index of the band being drawn; 0 means the frame has just started. */
 let bandIndex = 0
 
@@ -316,6 +329,12 @@ let bandIndex = 0
 function frameTick(): any {
   const ctx = frameCtx
   if (ctx === undefined) return
+  // The app's frame callback runs once per frame, before anything is drawn, so
+  // a signal it writes is on screen in this frame. It is not a scene node: a
+  // node would be visited once per band, and a simulation stepped three times
+  // per frame runs at three times its intended rate.
+  const appFrame = frameCallback
+  if (appFrame !== undefined) appFrame()
   // Draw once per band and flush each one.
   //
   // The surface is one band tall, not a whole frame: a full 240x320 RGB565
@@ -343,5 +362,5 @@ function frameTick(): any {
   // re-armed, so the game froze on its opening frame.
   const next = pendingFrame
   pendingFrame = undefined
-  if (next !== undefined || frameHook !== undefined) scheduleFrameFrame()
+  if (next !== undefined || frameCallback !== undefined) scheduleFrameFrame()
 }

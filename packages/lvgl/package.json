@@ -22,6 +22,10 @@
       "import": "./dist/aot/index.js",
       "require": "./dist/aot/index.cjs"
     },
+    "./host": {
+      "types": "./src/aot/canvas-host.ts",
+      "import": "./src/aot/canvas-host.ts"
+    },
     "./jsx-runtime": {
       "types": "./dist/jsx-runtime.d.ts",
       "import": "./dist/jsx-runtime.js",

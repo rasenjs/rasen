@@ -23,15 +23,24 @@
  * bird would never move — the getter is what makes the read lazy, and reading
  * `.value` inside it is what makes it tracked.
  *
- * ## What the frame hook does
+ * ## The frame loop
  *
- * Physics only. `onFrame` advances the simulation and writes the refs; drawing
- * belongs to the tree. The hook used to be the whole renderer, and keeping it
- * to `advance()` is what makes the declared tree the single source of what is
- * on screen.
+ * The canvas owns its own clock and redraws when the scene is dirty, so there
+ * is no frame prop to pass it. The game asks for a frame with `requestFrame` —
+ * the device's `requestAnimationFrame` — and re-arms from inside the callback.
+ * That callback advances the simulation and writes the refs; drawing belongs to
+ * the tree.
+ *
+ * ## Input
+ *
+ * The board has three buttons and no touchscreen, so the host synthesises a
+ * pointer: UP and DOWN move it, OK presses at it. The canvas takes the same
+ * four handlers a DOM `<canvas>` does, and a press that lands on no shape is a
+ * press on the surface — which is all this game needs.
  */
 import { com } from '@rasenjs/core'
 import { run } from '@rasenjs/lvgl'
+import { BUTTON_OK, BUTTON_UP, bindButton, requestFrame } from '@rasenjs/lvgl/host'
 import { ref } from '@rasenjs/reactive-signals'
 // `<canvas>`, `<rect>`, `<circle>`, `<polygon>` and `<text>` need no import:
 // they are the host's intrinsic tags, and the compiler emits the imports its
@@ -200,8 +209,15 @@ const App = com(() => {
     }
   }
 
-  function tick(_ctx: unknown): void {
+  /**
+   * The frame loop.
+   *
+   * `requestFrame` is the device's `requestAnimationFrame`: the canvas owns the
+   * clock, so the game asks for a frame and re-arms from inside the callback.
+   */
+  function loop(): void {
     advance()
+    requestFrame(loop)
   }
 
   /** Flap, or restart when dead. */
@@ -214,34 +230,21 @@ const App = com(() => {
     birdV.value = FLAP
   }
 
-  /**
-   * Key handling.
-   *
-   * The board has three buttons on one ADC ladder and no touchscreen, so the
-   * canvas takes focus as a whole and these are the LVGL key codes the focus
-   * ring would otherwise walk with. UP and OK both flap — on a one-button game
-   * a second way to press the same thing costs nothing and removes a mode where
-   * the player has to remember which key does what.
-   */
-  const KEY_UP = 17
-  const KEY_DOWN = 18
-  const KEY_ENTER = 10
+  // Input is the board's, not the canvas's: the device has three buttons and
+  // no pointer, so the app subscribes to them once.
+  bindButton(function (button: number) {
+    if (button === BUTTON_UP || button === BUTTON_OK) flap()
+  })
 
-  function onKey(key: number): void {
-    if (key === KEY_UP || key === KEY_ENTER) {
-      flap()
-      return
-    }
-    // DOWN restarts a finished run without waiting for the game-over screen to
-    // be dismissed; it does nothing while the bird is alive.
-    if (key === KEY_DOWN && alive.value === 0) reset()
-  }
+  // Start the loop at mount. A bare call in the component body is emitted into
+  // the builder, so it runs once, when the canvas exists.
+  requestFrame(loop)
 
   // ── The scene ───────────────────────────────────────────────────────────
 
   return (
     <div class="flex flex-col w-full h-full bg-gray-800">
-      <canvas width={W} height={H} onFrame={tick} onKey={onKey}>
+      <canvas width={W} height={H}>
         {/* Sky. */}
         <rect x={0} y={0} width={W} height={H} fill="#4EC0CA" />
 

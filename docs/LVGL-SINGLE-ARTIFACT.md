@@ -691,25 +691,51 @@ context in `canvas.ts` mirrors the DOM `CanvasRenderingContext2D`:
 | `save`, `restore`, `translate`, `scale`, `rotate`, `transform` | same |
 | `fillStyle`, `strokeStyle`, `lineWidth`, `globalAlpha`, `font`, `textAlign`, `textBaseline` | same |
 
-Two props drive it:
+There is no frame prop. The canvas owns its own clock and redraws when the
+scene is dirty, exactly as the DOM one does — a prop that reads a signal is
+re-evaluated on every draw, so the tree animates without anyone asking it to.
+
+An animation asks for a frame the way a browser one asks for
+`requestAnimationFrame`:
 
 ```tsx
-<canvas
-  width={240}
-  height={320}
-  onFrame={(ctx) => { /* advance the simulation, then draw */ }}
-  onKey={(key) => { /* LV_KEY_UP / LV_KEY_DOWN / LV_KEY_ENTER */ }}
-/>
+import { requestFrame } from '@rasenjs/lvgl'
+
+function loop(): void {
+  advance()          // write the signals
+  requestFrame(loop) // re-arm
+}
+requestFrame(loop)
 ```
 
-`onFrame` receives the context because a declarative child captures its props
-when it mounts and therefore cannot animate. Drawing imperatively is also what
-the DOM API does, so the same code runs on both targets.
+The callback runs once per frame, before anything is drawn, so a signal it
+writes is on screen in the same frame. It is deliberately *not* a scene node: a
+node is visited once per band, and a simulation stepped three times per frame
+runs at three times its intended rate.
 
-`onKey` exists because the board has no touchscreen. The canvas takes focus as a
-single widget and registers as the focus ring's **key sink**: the three physical
-buttons deliver `LV_KEY_*` codes to it instead of walking the ring. A game wants
-UP to flap, not to tab to the next widget.
+Input is not on the canvas at all.
+
+A canvas is a drawing surface; it does not know what a button is. Putting
+`onClick` on it would mean synthesising a pointer the board does not have, and
+every canvas would restate the device's input capabilities. The board's three
+buttons are a host concern, so the app subscribes to them once:
+
+```ts
+import { BUTTON_OK, BUTTON_UP, bindButton } from '@rasenjs/lvgl/host'
+
+bindButton(function (button: number) {
+  if (button === BUTTON_UP || button === BUTTON_OK) flap()
+})
+```
+
+`bindButton` is global on purpose: one board, one set of buttons, one player.
+The canvas still registers as the focus ring's **key sink**, so the buttons
+reach the app instead of walking the ring — but the key codes are translated
+into `BUTTON_*`, because a key code is not what the app subscribed to.
+
+It is spelled `bindButton` and not `onButton` because the AOT linker rejects an
+exported name that starts with `on`: an `on*` callback is module-local by
+design.
 
 ### A press is one event, and it is the press
 
@@ -756,40 +782,31 @@ the event, not a fresh measurement of the thing that produced it.
 
 ### The frame clock
 
-`onFrame` is an animation, so the host keeps the timer armed for as long as the
-hook exists. The reactive path is the other case: a scene that marked itself
-dirty sets a pending frame, and that stops on its own once the scene settles.
+Two things want the next frame. An animation registered with `requestFrame`
+wants every frame until it stops re-arming. The reactive path is the other case:
+a scene that marked itself dirty sets a pending frame, and that stops on its own
+once the scene settles.
 
 Gating the re-arm on the pending frame alone is a trap. `RenderContext.requestRedraw`
 draws synchronously and never marks the scene dirty, so the first tick consumed
 the pending frame that `addRoot` had set, the second found nothing, and the loop
 stopped — the game froze on its opening frame with no error anywhere.
 
-### `onFrame` runs once per frame, not once per band
+### The frame callback runs once per frame, not once per band
 
 The band loop calls the scene traversal once per band, so **every node in the
-tree is visited three times per frame**. A hook that ran with the traversal
+tree is visited three times per frame**. A callback that ran with the traversal
 therefore stepped its simulation three times at three times the intended rate —
 a flap was spent before the pixels reached the panel, and the button looked dead.
 
-The guard for that lives in the host, not in the example:
+It used to be a scene node, and every author had to write
+`if (currentBand() !== 0) return` to stop it. Banding is the host's own
+implementation detail — the app draws against `width` x `height` and never sees
+a band — so the callback is now called from `frameTick` itself, once, before the
+band loop starts.
 
-```ts
-function hookDraw(ctx: Context2D): any {
-  if (bandIndex !== 0) return
-  const hook = frameHook
-  if (hook !== undefined) hook(ctx as unknown as DeviceContext2D)
-}
-```
-
-Banding is the host's own implementation detail — the app draws against
-`width` x `height` and never sees a band — so asking every author to write
-`if (currentBand() !== 0) return` was the host leaking into their simulation.
-
-The consequence is that a hook can no longer paint: it is only asked on the
-first band. Painting belongs to the declarative tree, which is the one thing
-drawn for every band, and a prop that reads a signal is re-evaluated on every
-draw, so the tree animates without a hook at all.
+The consequence is that it cannot paint: painting belongs to the declarative
+tree, which is the one thing drawn for every band.
 
 ### Simulate on a fixed step, not on the frame interval
 
@@ -1027,8 +1044,8 @@ and `rasen_canvas_on_key` therefore hold `void *` and dispatch through
 | Lowering tests | 45 pass (`packages/lvgl/src/aot/__tests__/`) |
 | Canvas on device | 240x320 RGB565 in 2 bands, 25.9 fps, 35 s soak: 0 panics, 0 OOM |
 | Canvas pixels | `sky=58 ground=160 body=219 wing=170 eye=0` — the palette as designed |
-| Canvas input | `LV_KEY_UP` reaches `onKey` through the key sink; a flap starts the run |
-| Canvas frame loop | re-arms while an `onFrame` hook exists; the game animates without a key press |
+| Canvas input | `bindButton` receives the board's buttons; UP or OK starts the run |
+| Canvas frame loop | re-arms while a `requestFrame` callback is registered; the game animates without a key press |
 | Canvas text | `fillText` honours `textAlign`; the start and game-over prompts are centred and legible |
 | Canvas glyphs | `lit=22/23/13` pixels in the buffer after the LovyanGFX `setBuffer` fix |
 

@@ -16,6 +16,10 @@
       "types": "./src/node.ts",
       "import": "./src/node.ts"
     },
+    "./src/events": {
+      "types": "./src/events.ts",
+      "import": "./src/events.ts"
+    },
     "./src/components/*": {
       "types": "./src/components/*.ts",
       "import": "./src/components/*.ts"

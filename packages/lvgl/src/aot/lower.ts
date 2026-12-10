@@ -674,9 +674,16 @@ function emitPassthrough(
       if (key) byKey[key] = printExpr(ctx, p.value)
     }
     const children = childrenArg === '' ? '[]' : childrenArg
+    // Positional, not a props object: an interface the compiler has not
+    // registered falls to the dictionary track at the object literal while the
+    // host reads fixed offsets, and the two disagree by one slot.
+    //
+    // No input props. The board has buttons, not a pointer, so input is a
+    // global subscription (`onButton`) rather than something every canvas
+    // restates.
     ctx.lines.push(
       `  ${varName} = ${tag}(${byKey['width'] ?? '0'}, ${byKey['height'] ?? '0'}, ` +
-        `${byKey['onFrame'] ?? 'undefined'}, ${byKey['onKey'] ?? 'undefined'}, ${children})(${parentVar})`
+        `${children})(${parentVar})`
     )
     return varName
   }
@@ -1288,6 +1295,18 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
 
     const rootVar = emitElement(ctx, body, 'root')
     if (!rootVar) continue
+    // Statements the component body runs at mount.
+    //
+    // The body is replaced by the emitted builder, so a bare call — starting a
+    // frame loop, registering a listener — would vanish. They are emitted after
+    // the tree is built, so a callback they register sees a mounted canvas.
+    for (const stmt of componentStatements(fn)) {
+      if (stmt.type !== 'ExpressionStatement') continue
+      const clone = JSON.parse(JSON.stringify(stmt)) as BabelTypes.Node
+      stripComments(clone)
+      rewriteChildren(ctx, clone)
+      ctx.lines.push(`  ${generate(clone).code}`)
+    }
     // Visibility last: every widget exists by now, so hiding a page prunes the
     // focus ring once instead of racing the widgets that are still being built.
     ctx.lines.push(...ctx.visibility)
@@ -1400,6 +1419,27 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     ast.program.body.splice(at, 0, ...inserted)
   }
 
+  // ── Pass 4b: point the host surface at the staged module ─────────────
+  // The app writes `import { requestFrame } from '@rasenjs/lvgl/host'`, which
+  // is what a reader expects and what the editor can resolve. The generated
+  // file links against the copies the build stages beside it, so the specifier
+  // moves to `./canvas-host`.
+  ast.program.body = ast.program.body.map((stmt) => {
+    if (stmt.type !== 'ImportDeclaration') return stmt
+    if (stmt.source.value !== '@rasenjs/lvgl/host') return stmt
+    const names = stmt.specifiers
+      .map((sp) => {
+        if (sp.type !== 'ImportSpecifier') return sp.local.name
+        const imported = sp.imported.type === 'Identifier' ? sp.imported.name : sp.imported.value
+        return imported === sp.local.name ? imported : `${imported} as ${sp.local.name}`
+      })
+      .join(', ')
+    return parse(`import { ${names} } from '${CANVAS_HOST_MODULE}';`, {
+      sourceType: 'module',
+      plugins: ['typescript'],
+    }).program.body[0] as BabelTypes.Statement
+  })
+
   // ── Pass 4c: import the canvas surface the output calls ──────────────
   // The `<canvas>` subtree is passed through, so its factory calls stay in the
   // output and need a binding. The author writes `<rect>` with no import, so
@@ -1422,6 +1462,11 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     const wanted: string[] = []
     if (ctx.canvasHost && !bound.has('canvas')) {
       wanted.push(`import { canvas } from '${CANVAS_HOST_MODULE}';`)
+    }
+    // The frame clock is the host's, so an animation asks it for a frame rather
+    // than arming a timer of its own.
+    if (identifierUsed(ast, 'requestFrame') && !bound.has('requestFrame')) {
+      wanted.push(`import { requestFrame } from '${CANVAS_HOST_MODULE}';`)
     }
     for (const name of ctx.canvasImports) {
       if (bound.has(name)) continue

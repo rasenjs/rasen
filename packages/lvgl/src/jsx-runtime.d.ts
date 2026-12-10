@@ -99,10 +99,6 @@ type SceneChildren = Mountable<CanvasNode> | Mountable<CanvasNode>[]
 type CanvasTagProps = {
   width: number
   height: number
-  /** Runs once per frame, before the scene is drawn. */
-  onFrame?: (ctx: unknown) => unknown
-  /** Runs on a key press while the canvas holds focus. */
-  onKey?: (key: number) => unknown
   children?: SceneChildren
 }
 
