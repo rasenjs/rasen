@@ -834,14 +834,19 @@ void rasen_canvas_schedule(void *cb) {
     // draw twice for one change.
     if (s_frame_cb) return;
     s_frame_cb = cb;
-    // Zero, not 16.
+    // One millisecond, not 16.
     //
     // The period is the delay before the *next* frame is due, and it is added
     // to whatever the frame itself costs. A 40 ms scene therefore ran at 56 ms
     // (18 fps) instead of 40 ms (25 fps): the cap only makes sense when drawing
-    // is cheaper than the cap, and when it is, the LVGL task's own wake-up
-    // interval already paces the loop.
-    lv_timer_create(frame_timer_cb, 0, NULL);
+    // is cheaper than the cap.
+    //
+    // Not zero, though. Zero makes `lv_timer_handler` return 0, so the LVGL
+    // task stops delaying altogether — it redraws back to back, the idle task
+    // never runs, and the task watchdog fires every five seconds. One
+    // millisecond is enough for the port's own task to yield: it costs 1/40 of
+    // the frame and keeps the system healthy.
+    lv_timer_create(frame_timer_cb, 1, NULL);
 }
 
 void rasen_canvas_destroy(rasen_canvas_t *c) {

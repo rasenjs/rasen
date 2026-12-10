@@ -724,30 +724,33 @@ touchscreen and a rotary encoder are all "input", and which one a board has is
 the board's business.
 
 So the channel carries the platform's own `(code, event)` pair and the app
-decides what it means:
+decides what it means. The subscription is not a Rasen API at all: FireflyTS's
+`CALLBACKS` registry already owns the weak-symbol contract a C driver uses to
+reach a TypeScript function, so `onInput` is declared there and the app simply
+defines it.
 
 ```ts
-import { bindInput } from '@rasenjs/lvgl/input'
-
 // This board's vocabulary, matching `bsp_btn_t` in its BSP.
 const BUTTON_UP = 0
 const BUTTON_OK = 2
 const EVENT_PRESS = 0
 
-bindInput(function (code: number, event: number) {
+function onInput(code: number, event: number): void {
   if (event !== EVENT_PRESS) return
   if (code === BUTTON_UP || code === BUTTON_OK) flap()
-})
+}
 ```
 
-`bindInput` is global on purpose: one board, one app. Installing a handler also
-takes the buttons away from the focus ring — a game wants UP to flap, not to tab
-to the next widget — and with no handler installed the ring navigates as usual,
-which is what makes a paged UI usable with three buttons and no touchscreen.
+Defining it is the whole subscription. The driver probes
+`extern void onInput(int32_t, int32_t) __attribute__((weak))` and forwards the
+event only when the symbol resolved, so an app that does not define it costs
+nothing and the focus ring keeps the buttons — which is what makes a paged UI
+usable with three buttons and no touchscreen. A game wants UP to flap, not to
+tab to the next widget.
 
-It is spelled `bindInput` and not `onInput` because the AOT linker rejects an
-exported name that starts with `on`: an `on*` callback is a platform weak-symbol
-convention, module-local by design.
+The codes are the board's, declared by the app, because a three-button ADC
+ladder, a touchscreen and a rotary encoder are all "input", and which one a
+board has is the board's business — not the canvas's, and not the framework's.
 
 ### A press is one event, and it is the press
 
@@ -803,6 +806,15 @@ Gating the re-arm on the pending frame alone is a trap. `RenderContext.requestRe
 draws synchronously and never marks the scene dirty, so the first tick consumed
 the pending frame that `addRoot` had set, the second found nothing, and the loop
 stopped — the game froze on its opening frame with no error anywhere.
+
+The timer's period is 1 ms, and it must not be 0. A period of 0 makes
+`lv_timer_handler` return 0, so the BSP's LVGL task never delays: it spins, the
+idle task never runs, and two things break silently. The task watchdog fires
+every 5 s, and the button driver's initialisation — which runs from a task that
+never gets scheduled — never completes, so `rasen_btn: ready` is missing and the
+buttons are dead. The frame rate looks *better* while this is happening (25.6 fps
+against 21.2) because the CPU is saturated. One millisecond costs ~3 ms of idle
+per frame and keeps the system healthy.
 
 ### The frame callback runs once per frame, not once per band
 
@@ -1056,7 +1068,7 @@ and `rasen_canvas_on_key` therefore hold `void *` and dispatch through
 | Lowering tests | 45 pass (`packages/lvgl/src/aot/__tests__/`) |
 | Canvas on device | 240x320 RGB565 in 2 bands, 25.9 fps, 35 s soak: 0 panics, 0 OOM |
 | Canvas pixels | `sky=58 ground=160 body=219 wing=170 eye=0` — the palette as designed |
-| Canvas input | `bindInput` receives the board's own codes; UP or OK starts the run |
+| Input | `onInput` receives the board's own codes; UP or OK starts the run |
 | Canvas frame loop | re-arms while a `requestFrame` callback is registered; the game animates without a key press |
 | Canvas text | `fillText` honours `textAlign`; the start and game-over prompts are centred and legible |
 | Canvas glyphs | `lit=22/23/13` pixels in the buffer after the LovyanGFX `setBuffer` fix |

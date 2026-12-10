@@ -32,9 +32,6 @@ cp "$REPO/packages/lvgl/src/aot/runtime.ts" "$AOT/rasen_lvgl.ts"
 # generated app imports it by relative path.
 cp "$REPO/packages/lvgl/src/aot/canvas.ts" "$AOT/canvas.ts"
 cp "$REPO/packages/lvgl/src/aot/canvas-host.ts" "$AOT/canvas-host.ts"
-# The input channel is a real module too: the board's buttons are not a canvas
-# concern, so they live beside the canvas host rather than inside it.
-cp "$REPO/packages/lvgl/src/aot/input.ts" "$AOT/input.ts"
 # The device scalar names (`i8`, `u8`, `i32`, `bool`, `str`, …) are ambient
 # declarations: FireflyTS accepts them with no import, so the TypeScript side
 # has to see them with no import too. Staged next to the app so the tree is
@@ -51,7 +48,7 @@ done
 
 echo "── 2/4 FireflyTS ───────────────────────────"
 bun "$FIREFLY/src/cli/fireflyc.ts" "$AOT/app.ts" \
-  --target=esp32c3 --lib --exceptions --emit=asm -o "$AOT/app"
+  --target=esp32c3 --lib --exceptions --features=input --emit=asm -o "$AOT/app"
 
 echo "── 3/4 stage sources ───────────────────────"
 cp "$AOT/app.styles.c" "$AOT/app_styles.c"

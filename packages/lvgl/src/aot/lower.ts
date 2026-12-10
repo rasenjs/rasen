@@ -168,7 +168,6 @@ const CANVAS_COMPONENTS = new Set([
  */
 const STAGED_MODULES: Record<string, string> = {
   '@rasenjs/lvgl/host': './canvas-host',
-  '@rasenjs/lvgl/input': './input',
 }
 
 /**

@@ -41,7 +41,6 @@
 import { com } from '@rasenjs/core'
 import { run } from '@rasenjs/lvgl'
 import { requestFrame } from '@rasenjs/lvgl/host'
-import { bindInput } from '@rasenjs/lvgl/input'
 import { ref } from '@rasenjs/reactive-signals'
 // `<canvas>`, `<rect>`, `<circle>`, `<polygon>` and `<text>` need no import:
 // they are the host's intrinsic tags, and the compiler emits the imports its
@@ -84,7 +83,6 @@ const BIRD_R = 11
 // `bsp_btn_t` and `bsp_btn_ev_t` in its BSP.
 
 const BUTTON_UP = 0
-const BUTTON_DOWN = 1
 const BUTTON_OK = 2
 /** The press, not the release: a game reacts on the way down. */
 const EVENT_PRESS = 0
@@ -243,13 +241,15 @@ const App = com(() => {
     birdV.value = FLAP
   }
 
-  // Input is the board's, not the canvas's. The framework does not know what a
-  // button is, so the codes below are this board's own — the FoloToy AI
-  // Passport's three-button ADC ladder, as its BSP reports them.
-  bindInput(function (code: number, event: number) {
+  // Input is the board's, not the canvas's, and not the framework's either:
+  // `onInput` is a platform callback (FireflyTS's `CALLBACKS` registry), so
+  // defining it here is the whole subscription. The codes below are this
+  // board's own — the FoloToy AI Passport's three-button ADC ladder.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- called from C
+  function onInput(code: number, event: number): void {
     if (event !== EVENT_PRESS) return
     if (code === BUTTON_UP || code === BUTTON_OK) flap()
-  })
+  }
 
   // Start the loop at mount. A bare call in the component body is emitted into
   // the builder, so it runs once, when the canvas exists.

@@ -34,6 +34,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/**
+ * The app's input callback, if it defined one.
+ *
+ * FireflyTS's platform-callback convention: the compiler emits the symbol
+ * unmangled for any `on*` function the app defines, and the platform probes it
+ * here. `onInput` is registered in `src/platforms/builtins.ts` (feature
+ * `input`), so the signature is checked at compile time — `(i32, i32): void`.
+ *
+ * Weak, so an app that does not define it still links: the buttons then drive
+ * the focus ring, which is what makes a paged UI usable with three buttons.
+ */
+extern void onInput(int32_t code, int32_t event) __attribute__((weak));
+
 static const char *TAG = "rasen_btn";
 
 typedef struct {
@@ -70,15 +83,15 @@ static void button_task(void *arg) {
             ESP_LOGW(TAG, "LVGL lock timeout, dropping event");
             continue;
         }
-        // An app that subscribed to input owns the buttons.
+        // An app that defines `onInput` owns the buttons.
         //
-        // The runtime does not know what the board's inputs are, so it forwards
-        // the platform's own `(code, event)` pair and the app decides. Both
-        // PRESS and CLICK are forwarded: a game reacts to the press, a menu to
-        // the click, and only the app knows which it is.
-        if (rasen_input_has_handler()) {
+        // The platform does not know what the board's inputs are, so it forwards
+        // its own `(code, event)` pair and the app decides. Both PRESS and CLICK
+        // are forwarded: a game reacts to the press, a menu to the click, and
+        // only the app knows which it is.
+        if (onInput) {
             if (msg.ev == BSP_BTN_PRESS || msg.ev == BSP_BTN_CLICK) {
-                rasen_input_dispatch((int32_t)msg.btn, (int32_t)msg.ev);
+                onInput((int32_t)msg.btn, (int32_t)msg.ev);
             }
         } else {
             // No subscriber: the buttons drive the focus ring, which is what
@@ -119,5 +132,5 @@ void rasen_buttons_start(void) {
         ESP_LOGE(TAG, "task create failed");
         return;
     }
-    ESP_LOGI(TAG, "ready: UP/DOWN move focus, OK activates");
+    ESP_LOGI(TAG, "ready: UP/DOWN move focus, OK activates; onInput=%d", onInput != NULL);
 }
