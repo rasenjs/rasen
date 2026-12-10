@@ -5,7 +5,8 @@ import {
   type CommonDrawProps,
   type LineStyleProps,
   type TransformProps,
-  withDrawProps,
+  beginDrawProps,
+  endDrawProps,
   collectDrawPropsDependencies,
   pointerHandlersFrom,
 } from '../utils'
@@ -51,51 +52,41 @@ export const circle: Component2D<CircleProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      withDrawProps(
-        ctx,
-        props,
-        () => {
-          const x = unref<number>(props.x)
-          const y = unref<number>(props.y)
-          const radius = unref<number>(props.radius)
-          const fill = props.fill ? (unref<string>(props.fill)) : undefined
-          const stroke = props.stroke
-            ? (unref<string>(props.stroke))
-            : undefined
-          const lineWidth = props.lineWidth
-            ? (unref<number>(props.lineWidth))
-            : 1
-          const startAngle = props.startAngle
-            ? (unref<number>(props.startAngle))
-            : 0
-          const endAngle = props.endAngle
-            ? (unref<number>(props.endAngle))
-            : Math.PI * 2
-          const anticlockwise = props.anticlockwise
-            ? (unref<boolean>(props.anticlockwise))
-            : false
+      const needsSave = beginDrawProps(ctx, props, unref<number>(props.x), unref<number>(props.y))
+        const x = unref<number>(props.x)
+        const y = unref<number>(props.y)
+        const radius = unref<number>(props.radius)
+        const fill = props.fill ? (unref<string>(props.fill)) : undefined
+        const stroke = props.stroke
+          ? (unref<string>(props.stroke))
+          : undefined
+        const lineWidth = props.lineWidth
+          ? (unref<number>(props.lineWidth))
+          : 1
+        const startAngle = props.startAngle
+          ? (unref<number>(props.startAngle))
+          : 0
+        const endAngle = props.endAngle
+          ? (unref<number>(props.endAngle))
+          : Math.PI * 2
+        const anticlockwise = props.anticlockwise
+          ? (unref<boolean>(props.anticlockwise))
+          : false
 
-          ctx.beginPath()
-          ctx.arc(x, y, radius, startAngle, endAngle, anticlockwise)
+        ctx.beginPath()
+        ctx.arc(x, y, radius, startAngle, endAngle, anticlockwise)
 
-          if (fill) {
-            ctx.fillStyle = fill
-            ctx.fill()
-          }
-
-          if (stroke) {
-            ctx.strokeStyle = stroke
-            ctx.lineWidth = lineWidth
-            ctx.stroke()
-          }
-        },
-        {
-          transformCenter: {
-            x: unref<number>(props.x),
-            y: unref<number>(props.y)
-          }
+        if (fill) {
+          ctx.fillStyle = fill
+          ctx.fill()
         }
-      )
+
+        if (stroke) {
+          ctx.strokeStyle = stroke
+          ctx.lineWidth = lineWidth
+          ctx.stroke()
+        }
+      endDrawProps(ctx, needsSave)
     },
 
     hit: (px: number, py: number) => {

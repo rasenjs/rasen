@@ -5,7 +5,8 @@ import {
   type CommonDrawProps,
   type LineStyleProps,
   type TransformProps,
-  withDrawProps,
+  beginDrawProps,
+  endDrawProps,
   collectDrawPropsDependencies,
   pointerHandlersFrom,
 } from '../utils'
@@ -124,80 +125,73 @@ export const polygon: Component2D<PolygonProps> = (props: PolygonProps) => {
 
       if (points.length < 4) return
 
-      withDrawProps(
-        ctx,
-        props,
-        () => {
-          ctx.beginPath()
+      const needsSave = beginDrawProps(ctx, props, centerX, centerY)
+        ctx.beginPath()
 
-          if (cornerRadius > 0 && closed) {
-            const numPoints = points.length / 2
+        if (cornerRadius > 0 && closed) {
+          const numPoints = points.length / 2
 
-            for (let i = 0; i < numPoints; i++) {
-              const x0 =
-                i === 0 ? points[(numPoints - 1) * 2] : points[(i - 1) * 2]
-              const y0 =
-                i === 0
-                  ? points[(numPoints - 1) * 2 + 1]
-                  : points[(i - 1) * 2 + 1]
-              const x1 = points[i * 2]
-              const y1 = points[i * 2 + 1]
-              const x2 = points[((i + 1) % numPoints) * 2]
-              const y2 = points[((i + 1) % numPoints) * 2 + 1]
+          for (let i = 0; i < numPoints; i++) {
+            const x0 =
+              i === 0 ? points[(numPoints - 1) * 2] : points[(i - 1) * 2]
+            const y0 =
+              i === 0
+                ? points[(numPoints - 1) * 2 + 1]
+                : points[(i - 1) * 2 + 1]
+            const x1 = points[i * 2]
+            const y1 = points[i * 2 + 1]
+            const x2 = points[((i + 1) % numPoints) * 2]
+            const y2 = points[((i + 1) % numPoints) * 2 + 1]
 
-              const dx1 = x1 - x0
-              const dy1 = y1 - y0
-              const dx2 = x2 - x1
-              const dy2 = y2 - y1
+            const dx1 = x1 - x0
+            const dy1 = y1 - y0
+            const dx2 = x2 - x1
+            const dy2 = y2 - y1
 
-              const len1 = Math.sqrt(dx1 * dx1 + dy1 * dy1)
-              const len2 = Math.sqrt(dx2 * dx2 + dy2 * dy2)
+            const len1 = Math.sqrt(dx1 * dx1 + dy1 * dy1)
+            const len2 = Math.sqrt(dx2 * dx2 + dy2 * dy2)
 
-              const offset1 = Math.min(cornerRadius, len1 / 2)
-              const offset2 = Math.min(cornerRadius, len2 / 2)
+            const offset1 = Math.min(cornerRadius, len1 / 2)
+            const offset2 = Math.min(cornerRadius, len2 / 2)
 
-              const sx = x1 - (dx1 / len1) * offset1
-              const sy = y1 - (dy1 / len1) * offset1
-              const ex = x1 + (dx2 / len2) * offset2
-              const ey = y1 + (dy2 / len2) * offset2
+            const sx = x1 - (dx1 / len1) * offset1
+            const sy = y1 - (dy1 / len1) * offset1
+            const ex = x1 + (dx2 / len2) * offset2
+            const ey = y1 + (dy2 / len2) * offset2
 
-              if (i === 0) {
-                ctx.moveTo(sx, sy)
-              } else {
-                ctx.lineTo(sx, sy)
-              }
-
-              ctx.arcTo(x1, y1, ex, ey, cornerRadius)
+            if (i === 0) {
+              ctx.moveTo(sx, sy)
+            } else {
+              ctx.lineTo(sx, sy)
             }
 
+            ctx.arcTo(x1, y1, ex, ey, cornerRadius)
+          }
+
+          ctx.closePath()
+        } else {
+          ctx.moveTo(points[0], points[1])
+
+          for (let i = 2; i < points.length; i += 2) {
+            ctx.lineTo(points[i], points[i + 1])
+          }
+
+          if (closed) {
             ctx.closePath()
-          } else {
-            ctx.moveTo(points[0], points[1])
-
-            for (let i = 2; i < points.length; i += 2) {
-              ctx.lineTo(points[i], points[i + 1])
-            }
-
-            if (closed) {
-              ctx.closePath()
-            }
           }
-
-          if (fill) {
-            ctx.fillStyle = fill
-            ctx.fill()
-          }
-
-          if (stroke) {
-            ctx.strokeStyle = stroke
-            ctx.lineWidth = lineWidth
-            ctx.stroke()
-          }
-        },
-        {
-          transformCenter: { x: centerX, y: centerY }
         }
-      )
+
+        if (fill) {
+          ctx.fillStyle = fill
+          ctx.fill()
+        }
+
+        if (stroke) {
+          ctx.strokeStyle = stroke
+          ctx.lineWidth = lineWidth
+          ctx.stroke()
+        }
+      endDrawProps(ctx, needsSave)
     },
 
     on: pointerHandlersFrom(props),

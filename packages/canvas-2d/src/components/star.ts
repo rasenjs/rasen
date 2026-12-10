@@ -5,7 +5,8 @@ import {
   type CommonDrawProps,
   type LineStyleProps,
   type TransformProps,
-  withDrawProps,
+  beginDrawProps,
+  endDrawProps,
   collectDrawPropsDependencies,
   pointerHandlersFrom,
 } from '../utils'
@@ -50,62 +51,52 @@ export const star: Component2D<StarProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      withDrawProps(
-        ctx,
-        props,
-        () => {
-          const x = unref<number>(props.x)
-          const y = unref<number>(props.y)
-          const numPoints = unref<number>(props.numPoints)
-          const innerRadius = unref<number>(props.innerRadius)
-          const outerRadius = unref<number>(props.outerRadius)
-          const fill = props.fill ? (unref<string>(props.fill)) : undefined
-          const stroke = props.stroke
-            ? (unref<string>(props.stroke))
-            : undefined
-          const lineWidth = props.lineWidth
-            ? (unref<number>(props.lineWidth))
-            : 1
+      const needsSave = beginDrawProps(ctx, props, unref<number>(props.x), unref<number>(props.y))
+        const x = unref<number>(props.x)
+        const y = unref<number>(props.y)
+        const numPoints = unref<number>(props.numPoints)
+        const innerRadius = unref<number>(props.innerRadius)
+        const outerRadius = unref<number>(props.outerRadius)
+        const fill = props.fill ? (unref<string>(props.fill)) : undefined
+        const stroke = props.stroke
+          ? (unref<string>(props.stroke))
+          : undefined
+        const lineWidth = props.lineWidth
+          ? (unref<number>(props.lineWidth))
+          : 1
 
-          ctx.beginPath()
+        ctx.beginPath()
 
-          const step = Math.PI / numPoints
-          let angle = -Math.PI / 2
+        const step = Math.PI / numPoints
+        let angle = -Math.PI / 2
 
-          ctx.moveTo(
-            x + outerRadius * Math.cos(angle),
-            y + outerRadius * Math.sin(angle)
+        ctx.moveTo(
+          x + outerRadius * Math.cos(angle),
+          y + outerRadius * Math.sin(angle)
+        )
+
+        for (let i = 0; i < numPoints * 2; i++) {
+          angle += step
+          const radius = i % 2 === 0 ? innerRadius : outerRadius
+          ctx.lineTo(
+            x + radius * Math.cos(angle),
+            y + radius * Math.sin(angle)
           )
-
-          for (let i = 0; i < numPoints * 2; i++) {
-            angle += step
-            const radius = i % 2 === 0 ? innerRadius : outerRadius
-            ctx.lineTo(
-              x + radius * Math.cos(angle),
-              y + radius * Math.sin(angle)
-            )
-          }
-
-          ctx.closePath()
-
-          if (fill) {
-            ctx.fillStyle = fill
-            ctx.fill()
-          }
-
-          if (stroke) {
-            ctx.strokeStyle = stroke
-            ctx.lineWidth = lineWidth
-            ctx.stroke()
-          }
-        },
-        {
-          transformCenter: {
-            x: unref<number>(props.x),
-            y: unref<number>(props.y)
-          }
         }
-      )
+
+        ctx.closePath()
+
+        if (fill) {
+          ctx.fillStyle = fill
+          ctx.fill()
+        }
+
+        if (stroke) {
+          ctx.strokeStyle = stroke
+          ctx.lineWidth = lineWidth
+          ctx.stroke()
+        }
+      endDrawProps(ctx, needsSave)
     },
 
     on: pointerHandlersFrom(props),

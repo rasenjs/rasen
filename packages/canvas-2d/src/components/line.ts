@@ -4,7 +4,8 @@ import {
   unref,
   type CommonDrawProps,
   type LineStyleProps,
-  withDrawProps,
+  beginDrawProps,
+  endDrawProps,
   collectDrawPropsDependencies,
   pointerHandlersFrom,
 } from '../utils'
@@ -70,7 +71,7 @@ export const line: Component2D<LineProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      withDrawProps(ctx, props, () => {
+      const needsSave = beginDrawProps(ctx, props)
         const stroke = props.stroke
           ? (unref<string>(props.stroke))
           : '#000000'
@@ -128,7 +129,7 @@ export const line: Component2D<LineProps> = (
         }
 
         ctx.stroke()
-      })
+      endDrawProps(ctx, needsSave)
     },
 
     on: pointerHandlersFrom(props),

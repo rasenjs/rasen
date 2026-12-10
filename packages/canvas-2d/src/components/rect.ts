@@ -5,7 +5,8 @@ import {
   type CommonDrawProps,
   type LineStyleProps,
   type TransformProps,
-  withDrawProps,
+  beginDrawProps,
+  endDrawProps,
   collectDrawPropsDependencies,
   calculateFullBounds,
   pointerHandlersFrom,
@@ -131,43 +132,36 @@ export const rect: Component2D<RectProps> = (
         ? (unref(props.cornerRadius) as number | number[])
         : undefined
 
-      // 使用 withDrawProps 包装绘制逻辑，自动应用所有样式
-      withDrawProps(
-        ctx,
-        props,
-        () => {
-          // 如果有圆角，使用路径绘制
-          if (cornerRadius !== undefined && cornerRadius !== 0) {
-            drawRoundedRect(ctx, x, y, width, height, cornerRadius)
+      // 样式先落到 ctx，再画；endDrawProps 负责收尾 save/restore
+      const needsSave = beginDrawProps(ctx, props, x + width / 2, y + height / 2)
+        // 如果有圆角，使用路径绘制
+        if (cornerRadius !== undefined && cornerRadius !== 0) {
+          drawRoundedRect(ctx, x, y, width, height, cornerRadius)
 
-            if (fill) {
-              ctx.fillStyle = fill
-              ctx.fill()
-            }
-
-            if (stroke) {
-              ctx.strokeStyle = stroke
-              ctx.lineWidth = lineWidth
-              ctx.stroke()
-            }
-          } else {
-            // 无圆角，使用原来的fillRect/strokeRect方法
-            if (fill) {
-              ctx.fillStyle = fill
-              ctx.fillRect(x, y, width, height)
-            }
-
-            if (stroke) {
-              ctx.strokeStyle = stroke
-              ctx.lineWidth = lineWidth
-              ctx.strokeRect(x, y, width, height)
-            }
+          if (fill) {
+            ctx.fillStyle = fill
+            ctx.fill()
           }
-        },
-        {
-          transformCenter: { x: x + width / 2, y: y + height / 2 }
+
+          if (stroke) {
+            ctx.strokeStyle = stroke
+            ctx.lineWidth = lineWidth
+            ctx.stroke()
+          }
+        } else {
+          // 无圆角，使用原来的fillRect/strokeRect方法
+          if (fill) {
+            ctx.fillStyle = fill
+            ctx.fillRect(x, y, width, height)
+          }
+
+          if (stroke) {
+            ctx.strokeStyle = stroke
+            ctx.lineWidth = lineWidth
+            ctx.strokeRect(x, y, width, height)
+          }
         }
-      )
+      endDrawProps(ctx, needsSave)
     },
 
     hit: (px: number, py: number) => {

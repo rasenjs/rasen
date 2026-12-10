@@ -186,6 +186,20 @@ export function applyTransformProps(
   centerX = 0,
   centerY = 0
 ): boolean {
+  // A shape with no transform at all is the common case — a pipe, the ground,
+  // every background rect — and it must cost nothing.
+  //
+  // The offset was read unconditionally, before this test existed: two `unref`
+  // calls per node per band whether or not anything used them. `unref` is not
+  // free (it probes the value's tag), and on a 20-shape scene drawn three times
+  // a frame that showed up as a third of the frame. Nothing below the test can
+  // run until a transform property is present, so the test comes first and the
+  // offsets are read inside it, where they are actually needed.
+  const hasTranslate = props.translateX !== undefined || props.translateY !== undefined
+  const hasRotateOrScale = props.rotation !== undefined || props.scaleX !== undefined
+    || props.scaleY !== undefined || props.skewX !== undefined || props.skewY !== undefined
+  if (!hasTranslate && !hasRotateOrScale) return false
+
   let applied = false
 
   // 计算实际变换中心点（考虑offset）
@@ -197,7 +211,7 @@ export function applyTransformProps(
   const actualCenterY = centerY + offsetY
 
   // 应用平移
-  if (props.translateX !== undefined || props.translateY !== undefined) {
+  if (hasTranslate) {
     const tx =
       props.translateX !== undefined ? (unref<number>(props.translateX)) : 0
     const ty =
@@ -207,13 +221,7 @@ export function applyTransformProps(
   }
 
   // 应用旋转、缩放和倾斜（需要先移动到中心点）
-  if (
-    props.rotation !== undefined ||
-    props.scaleX !== undefined ||
-    props.scaleY !== undefined ||
-    props.skewX !== undefined ||
-    props.skewY !== undefined
-  ) {
+  if (hasRotateOrScale) {
     ctx.translate(actualCenterX, actualCenterY)
 
     // 应用缩放
@@ -246,25 +254,37 @@ export function applyTransformProps(
 }
 
 /**
- * 使用绘图属性包装绘制函数
- * 自动处理 save/restore
+ * Apply every draw prop and open the save/restore scope the shape draws in.
+ *
+ * Pair with `endDrawProps`. Prefer this pair over `withDrawProps` for leaf
+ * shapes: the callback form needs a closure per draw, and a closure is not
+ * free.
+ *
+ * On an ahead-of-time compiled target each variable a closure captures is
+ * boxed into its own heap cell when the closure is created, and the closure
+ * itself is another allocation. A shape that captures nine locals therefore
+ * allocates ten objects *per draw* — and this host redraws the scene once per
+ * horizontal band, so a six-shape scene paid ~180 allocations a frame. That
+ * measured as 57 ms of the 86 ms frame: two thirds of the frame was the
+ * closure, not the drawing. A `begin`/`end` pair captures nothing.
+ *
+ * The callback form stays for `group`, which draws its subtree inside the
+ * scope and so genuinely needs a callee.
  *
  * @param ctx Canvas 上下文
  * @param props 包含所有属性的对象
- * @param drawFn 实际绘制函数
- * @param options 额外选项
+ * @param transformCenterX 变换中心点 X（调用方已知时传入，避免分配对象）
+ * @param transformCenterY 变换中心点 Y
+ * @returns 是否已 save —— 原样回传给 `endDrawProps`
  */
-export function withDrawProps<
+export function beginDrawProps<
   T extends CommonDrawProps & LineStyleProps & TransformProps
 >(
   ctx: Context2D,
   props: T,
-  drawFn: () => void,
-  options?: {
-    transformCenter?: { x: number; y: number }
-  }
-) {
-  // 检查是否需要 save/restore
+  transformCenterX?: number,
+  transformCenterY?: number
+): boolean {
   const needsSave =
     props.shadowColor !== undefined ||
     props.opacity !== undefined ||
@@ -285,29 +305,51 @@ export function withDrawProps<
   }
 
   // 应用变换（必须在其他属性之前）
-  if (options?.transformCenter) {
-    applyTransformProps(
-      ctx,
-      props,
-      options.transformCenter.x,
-      options.transformCenter.y
-    )
-  } else {
-    applyTransformProps(ctx, props)
-  }
-
-  // 应用通用属性
+  applyTransformProps(ctx, props, transformCenterX, transformCenterY)
   applyCommonDrawProps(ctx, props)
-
-  // 应用线条样式
   applyLineStyleProps(ctx, props)
 
-  // 执行绘制
-  drawFn()
+  return needsSave
+}
 
+/** Close the scope `beginDrawProps` opened. */
+export function endDrawProps(ctx: Context2D, needsSave: boolean): void {
   if (needsSave) {
     ctx.restore()
   }
+}
+
+/**
+ * 使用绘图属性包装绘制函数
+ * 自动处理 save/restore
+ *
+ * Kept for `group`, whose subtree has to be drawn between the props being
+ * applied and the scope closing. Leaf shapes should call `beginDrawProps` and
+ * `endDrawProps` directly — see there for why the closure costs so much.
+ *
+ * @param ctx Canvas 上下文
+ * @param props 包含所有属性的对象
+ * @param drawFn 实际绘制函数
+ * @param transformCenterX 变换中心点 X
+ * @param transformCenterY 变换中心点 Y
+ */
+export function withDrawProps<
+  T extends CommonDrawProps & LineStyleProps & TransformProps
+>(
+  ctx: Context2D,
+  props: T,
+  drawFn: () => void,
+  transformCenterX?: number,
+  transformCenterY?: number
+): void {
+  const needsSave = beginDrawProps(
+    ctx,
+    props,
+    transformCenterX,
+    transformCenterY
+  )
+  drawFn()
+  endDrawProps(ctx, needsSave)
 }
 
 /**

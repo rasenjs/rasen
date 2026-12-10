@@ -4,7 +4,8 @@ import {
   unref,
   type CommonDrawProps,
   type TransformProps,
-  withDrawProps,
+  beginDrawProps,
+  endDrawProps,
   collectDrawPropsDependencies,
   pointerHandlersFrom,
 } from '../utils'
@@ -94,33 +95,23 @@ export const image: Component2D<ImageProps> = (
           ? crop.height
           : imgHeight
 
-      withDrawProps(
-        ctx,
-        props,
-        () => {
-          if (crop) {
-            ctx.drawImage(
-              img,
-              crop.x,
-              crop.y,
-              crop.width,
-              crop.height,
-              x,
-              y,
-              width,
-              height
-            )
-          } else {
-            ctx.drawImage(img, x, y, width, height)
-          }
-        },
-        {
-          transformCenter: {
-            x: x + width / 2,
-            y: y + height / 2
-          }
+      const needsSave = beginDrawProps(ctx, props, x + width / 2, y + height / 2)
+        if (crop) {
+          ctx.drawImage(
+            img,
+            crop.x,
+            crop.y,
+            crop.width,
+            crop.height,
+            x,
+            y,
+            width,
+            height
+          )
+        } else {
+          ctx.drawImage(img, x, y, width, height)
         }
-      )
+      endDrawProps(ctx, needsSave)
     },
 
     on: pointerHandlersFrom(props),

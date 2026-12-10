@@ -87,6 +87,14 @@ function ensureRenderContext(ctx: Context2D, options?: RenderContextOptions): Re
 }
 
 /**
+ * The `drawChildren` callback for a node that has no children.
+ *
+ * A leaf ignores it, so one shared instance serves every leaf — see the call
+ * site for why allocating one per draw was measurable.
+ */
+const noChildren = (): void => {}
+
+/**
  * 共享的节点构造：挂到 parent 下（parent 为 null 时注册为渲染根）。
  */
 function attachNode(
@@ -118,7 +126,14 @@ function attachNode(
       // The node owns the recursion and hands it to `drawSelf`, which decides
       // *where* in its own state the subtree renders. Calling `drawSelf` and
       // then recursing again here would draw every child twice.
-      drawSelf(ctx2, () => {
+      //
+      // A childless node gets the shared no-op instead of a fresh closure. Every
+      // leaf shape is childless and ignores the argument, and on an
+      // ahead-of-time target the closure is not free: it captures `children`,
+      // so creating it allocates a box cell, the closure block, and the write
+      // that stores the cell. A scene of 15 shapes redrawn once per band at
+      // 30 fps was making ~2 700 pointless allocations a second.
+      drawSelf(ctx2, children.length === 0 ? noChildren : () => {
         for (let i = 0; i < children.length; i++) {
           children[i].draw(ctx2)
         }

@@ -5,7 +5,8 @@ import {
   type CommonDrawProps,
   type LineStyleProps,
   type TransformProps,
-  withDrawProps,
+  beginDrawProps,
+  endDrawProps,
   collectDrawPropsDependencies,
   pointerHandlersFrom,
 } from '../utils'
@@ -61,30 +62,23 @@ export const wedge: Component2D<WedgeProps> = (
       // 将角度从度数转换为弧度
       const angleRadians = (angleDegrees * Math.PI) / 180
 
-      withDrawProps(
-        ctx,
-        props,
-        () => {
-          ctx.beginPath()
-          ctx.moveTo(x, y)
-          ctx.arc(x, y, radius, 0, angleRadians, false)
-          ctx.closePath()
+      const needsSave = beginDrawProps(ctx, props, x, y)
+        ctx.beginPath()
+        ctx.moveTo(x, y)
+        ctx.arc(x, y, radius, 0, angleRadians, false)
+        ctx.closePath()
 
-          if (fill) {
-            ctx.fillStyle = fill
-            ctx.fill()
-          }
-
-          if (stroke) {
-            ctx.strokeStyle = stroke
-            ctx.lineWidth = lineWidth
-            ctx.stroke()
-          }
-        },
-        {
-          transformCenter: { x, y }
+        if (fill) {
+          ctx.fillStyle = fill
+          ctx.fill()
         }
-      )
+
+        if (stroke) {
+          ctx.strokeStyle = stroke
+          ctx.lineWidth = lineWidth
+          ctx.stroke()
+        }
+      endDrawProps(ctx, needsSave)
     },
 
     on: pointerHandlersFrom(props),

@@ -5,7 +5,8 @@ import {
   type CommonDrawProps,
   type LineStyleProps,
   type TransformProps,
-  withDrawProps,
+  beginDrawProps,
+  endDrawProps,
   collectDrawPropsDependencies,
   pointerHandlersFrom,
 } from '../utils'
@@ -133,41 +134,34 @@ export const arrow: Component2D<ArrowProps> = (
         }
       }
 
-      withDrawProps(
-        ctx,
-        props,
-        () => {
-          ctx.beginPath()
-          ctx.moveTo(points[0], points[1])
+      const needsSave = beginDrawProps(ctx, props, centerX, centerY)
+        ctx.beginPath()
+        ctx.moveTo(points[0], points[1])
 
-          for (let i = 2; i < points.length; i += 2) {
-            ctx.lineTo(points[i], points[i + 1])
-          }
-
-          if (stroke) {
-            ctx.strokeStyle = stroke
-            ctx.lineWidth = lineWidth
-            ctx.stroke()
-          }
-
-          if (pointerAtBeginning && points.length >= 4) {
-            drawArrowHead(points[2], points[3], points[0], points[1])
-          }
-
-          if (pointerAtEnding && points.length >= 4) {
-            const len = points.length
-            drawArrowHead(
-              points[len - 4],
-              points[len - 3],
-              points[len - 2],
-              points[len - 1]
-            )
-          }
-        },
-        {
-          transformCenter: { x: centerX, y: centerY }
+        for (let i = 2; i < points.length; i += 2) {
+          ctx.lineTo(points[i], points[i + 1])
         }
-      )
+
+        if (stroke) {
+          ctx.strokeStyle = stroke
+          ctx.lineWidth = lineWidth
+          ctx.stroke()
+        }
+
+        if (pointerAtBeginning && points.length >= 4) {
+          drawArrowHead(points[2], points[3], points[0], points[1])
+        }
+
+        if (pointerAtEnding && points.length >= 4) {
+          const len = points.length
+          drawArrowHead(
+            points[len - 4],
+            points[len - 3],
+            points[len - 2],
+            points[len - 1]
+          )
+        }
+      endDrawProps(ctx, needsSave)
     },
 
     on: pointerHandlersFrom(props),

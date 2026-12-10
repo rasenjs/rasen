@@ -4,7 +4,8 @@ import {
   unref,
   type CommonDrawProps,
   type TransformProps,
-  withDrawProps,
+  beginDrawProps,
+  endDrawProps,
   collectDrawPropsDependencies,
   pointerHandlersFrom,
 } from '../utils'
@@ -72,19 +73,9 @@ export const sprite: Component2D<SpriteProps> = (
       const cropX = col * frameWidth
       const cropY = row * frameHeight
 
-      withDrawProps(
-        ctx,
-        props,
-        () => {
-          ctx.drawImage(img, cropX, cropY, frameWidth, frameHeight, x, y, width, height)
-        },
-        {
-          transformCenter: {
-            x: x + width / 2,
-            y: y + height / 2
-          }
-        }
-      )
+      const needsSave = beginDrawProps(ctx, props, x + width / 2, y + height / 2)
+        ctx.drawImage(img, cropX, cropY, frameWidth, frameHeight, x, y, width, height)
+      endDrawProps(ctx, needsSave)
     },
 
     on: pointerHandlersFrom(props),
