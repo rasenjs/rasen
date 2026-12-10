@@ -4,40 +4,35 @@
  * The board is 240x320 portrait with three ADC-ladder buttons and no
  * touchscreen, so the game is played with UP (flap) and OK (restart).
  *
- * ## The scene is declarative
+ * ## The scene is reactive
  *
- * Every shape is a component — `<rect>` for the sky, ground and pipes,
- * `<circle>` for the bird, `<text>` for the score. Their props are **getters**
- * (`y={() => birdY / 100}`) rather than numbers, and `unref` re-evaluates a
- * getter on each `draw`, so the tree animates without being rebuilt.
+ * Game state is `ref()`, the same way the paged UI in `app.tsx` holds its
+ * sensors, and every animated prop reads `.value`:
  *
- * A number would have been captured once, at mount, and the bird would never
- * move. Reading the module-level state inside the getter is the point: the
- * getter is the bridge between the simulation and the scene.
+ * ```tsx
+ * height={() => gapY.value}
+ * ```
  *
- * ## Why the game state is plain numbers
+ * That is the whole bridge between the simulation and the picture. Each
+ * component declares the props it reads (`deps`), the canvas subscribes to
+ * them, and a write to a `ref` marks the scene dirty. Nothing re-runs the
+ * component function: the tree is built once at mount, and a ref write reaches
+ * the shapes through the binding, not through a re-render.
  *
- * FireflyTS compiles this file to RISC-V. A `ref()` would be a heap object the
- * collector has to trace, and a closure over one would be boxed into a cell that
- * the AOT runtime reads back through a stack slot — the failure mode that cost
- * hours on the paged UI. So the state is module-level `let` numbers, and the
- * frame loop is a function that mutates them.
- *
- * ## Why the frame loop is a timer, not a requestAnimationFrame
- *
- * There is no rAF on the device. `rasen_canvas_schedule` runs the callback on
- * the next LVGL timer tick, which is the same 60 Hz the display refreshes at.
- * The loop re-arms itself, so the game runs at the panel's rate.
+ * A plain number instead of a getter would be captured once, at mount, and the
+ * bird would never move — the getter is what makes the read lazy, and reading
+ * `.value` inside it is what makes it tracked.
  *
  * ## What the frame hook does
  *
- * Only physics. It advances the simulation and nothing else — drawing belongs to
- * the scene tree, which the host redraws once per frame. The hook used to be
- * the whole renderer; keeping it to `advance()` is what makes the declarative
- * tree the single source of what is on screen.
+ * Physics only. `onFrame` advances the simulation and writes the refs; drawing
+ * belongs to the tree. The hook used to be the whole renderer, and keeping it
+ * to `advance()` is what makes the declared tree the single source of what is
+ * on screen.
  */
 import { com } from '@rasenjs/core'
 import { run } from '@rasenjs/lvgl'
+import { ref } from '@rasenjs/reactive-signals'
 import { canvas, currentBand } from './canvas-host'
 import { rect } from '@rasenjs/canvas-2d/src/components/rect'
 import { circle } from '@rasenjs/canvas-2d/src/components/circle'
@@ -74,201 +69,188 @@ const PIPE_SPEED = 160 // 1.6 px per frame
 const BIRD_X = 64
 const BIRD_R = 11
 
-// ─── Game state ────────────────────────────────────────────────────────────
-//
-// Module-level, not `const` inside the component: FireflyTS boxes a
-// function-local into a closure cell, and the AOT runtime reads it back through
-// a stack slot that collides with the next call's arguments.
-
-/** Bird centre, pixels x100. */
-export let birdY = 16000
-/** Bird velocity, pixels per frame x100. */
-export let birdV = 0
-/** Pipe left edge, pixels x100. */
-export let pipeX = 24000
-/** Gap top, pixels. */
-export let gapY = 140
-export let score = 0
-export let best = 0
-export let alive = 1
-export let started = 0
-export let lastMs = 0
-/** Unconsumed simulation time, milliseconds. */
-export let accMs = 0
-
-/** Reset to the start of a run. */
-function reset(): any {
-  birdY = 16000
-  birdV = 0
-  pipeX = W * 100
-  gapY = 140
-  score = 0
-  alive = 1
-  started = 0
-}
-
-/**
- * One physics step.
- *
- * `dt` is in hundredths of a 60 Hz frame, so `dt = 100` is one frame and the
- * constants above read as per-frame values. `advance` always passes 100: the
- * simulation runs on a fixed 60 Hz step and the renderer's frame rate only
- * decides how many steps happen per frame. Scaling the step by the frame
- * interval instead made the game unplayable — at 25 fps a single step moved the
- * bird 2.35x as far, so a flap was spent before the next frame was drawn.
- */
-function step(dt: number): any {
-  if (alive === 0) return
-  if (started === 0) return
-
-  birdV = birdV + (GRAVITY * dt) / 100
-  birdY = birdY + (birdV * dt) / 100
-
-  pipeX = pipeX - (PIPE_SPEED * dt) / 100
-  if (pipeX < -PIPE_W * 100) {
-    pipeX = W * 100
-    // A new gap, kept away from the edges so the bird can always reach it.
-    gapY = 60 + ((score * 37) % 120)
-    score = score + 1
-    if (score > best) best = score
-  }
-
-  const y = birdY / 100
-
-  // Ground and ceiling.
-  if (y > H - GROUND_H - BIRD_R) {
-    birdY = (H - GROUND_H - BIRD_R) * 100
-    alive = 0
-  }
-  if (y < BIRD_R) {
-    birdY = BIRD_R * 100
-    birdV = 0
-  }
-
-  // Pipe collision: the bird is a circle, the pipe two rectangles.
-  const px = pipeX / 100
-  if (BIRD_X + BIRD_R > px && BIRD_X - BIRD_R < px + PIPE_W) {
-    if (y - BIRD_R < gapY || y + BIRD_R > gapY + PIPE_GAP) {
-      alive = 0
-    }
-  }
-}
-
-/**
- * Physics for one frame.
- *
- * `tick` runs once per band, so without this guard the step ran three times per
- * frame at three times the intended rate — a flap was integrated away before
- * the pixels reached the panel, which looked like the button doing nothing.
- */
-function advance(): any {
-  if (currentBand() !== 0) return
-  const now = uptime_ms()
-  // Fixed 60 Hz simulation, decoupled from the render rate.
-  //
-  // The panel runs at 25 fps, so a frame is ~40 ms and the simulation owes it
-  // two or three 16.67 ms steps. Accumulating the remainder rather than
-  // rounding keeps the average rate exact, and the cap stops a long stall (a
-  // debugger, a slow allocation) from replaying hundreds of steps at once.
-  if (lastMs === 0) {
-    lastMs = now
-    return
-  }
-  let elapsed = now - lastMs
-  lastMs = now
-  if (elapsed > 250) elapsed = 250
-  accMs = accMs + elapsed
-  let steps = 0
-  while (accMs >= 17 && steps < 8) {
-    accMs = accMs - 17
-    step(100)
-    steps = steps + 1
-  }
-}
-
-function tick(ctx: any): any {
-  advance()
-}
-
-/** Flap, or restart when dead. */
-function flap(): any {
-  // One press does both: a dead bird is reset *and* launched. Resetting alone
-  // left the player on the start screen needing a second press, which reads as
-  // "the button stopped working".
-  if (alive === 0) reset()
-  started = 1
-  birdV = FLAP
-}
-
-/**
- * Key handling.
- *
- * The board has three buttons on one ADC ladder and no touchscreen, so the
- * canvas takes focus as a whole and these are the LVGL key codes the focus ring
- * would otherwise walk with. UP and OK both flap — on a one-button game a
- * second way to press the same thing costs nothing and removes a mode where the
- * player has to remember which key does what.
- */
-const KEY_UP = 17
-const KEY_DOWN = 18
-const KEY_ENTER = 10
-
-function onKey(key: number): any {
-  if (key === KEY_UP || key === KEY_ENTER) {
-    flap()
-    return
-  }
-  // DOWN restarts a finished run without waiting for the game-over screen to be
-  // dismissed; it does nothing while the bird is alive.
-  if (key === KEY_DOWN && alive === 0) reset()
-}
-
-// ─── Derived values ────────────────────────────────────────────────────────
-//
-// Getters are re-evaluated per draw, so they may do arithmetic. They are
-// functions rather than inline expressions because several shapes need the same
-// value — the wing and the eye both hang off the bird's centre.
-
-function birdYpx(): number {
-  return birdY / 100
-}
-function pipeXpx(): number {
-  return pipeX / 100
-}
-/** Bottom pipe's top edge: where the gap ends. */
-function gapBottom(): number {
-  return gapY + PIPE_GAP
-}
-/** Height of the lower pipe, clamped at zero so it never draws inverted. */
-function lowerPipeH(): number {
-  const h = H - GROUND_H - gapY - PIPE_GAP
-  return h > 0 ? h : 0
-}
-function scoreText(): string {
-  return `${score}`
-}
-/** Whether the start prompt is on screen. */
-function showStart(): number {
-  if (started === 0 && alive === 1) return 1
-  return 0
-}
-/** Whether the game-over banner is on screen. */
-function showOver(): number {
-  if (alive === 0) return 1
-  return 0
-}
-
-// ─── The scene ─────────────────────────────────────────────────────────────
+// ─── The game ──────────────────────────────────────────────────────────────
 
 const App = com(() => {
+  // ── Reactive state ──────────────────────────────────────────────────────
+  //
+  // `ref` rather than plain numbers: every prop below reads `.value`, and the
+  // canvas subscribes to those reads, so the scene follows the state without
+  // anyone redrawing it by hand.
+  const birdY = ref(160 * 100) // hundredths of a pixel
+  const birdV = ref(0)
+  const pipeX = ref(W * 100)
+  const gapY = ref(140) // px
+  const score = ref(0)
+  const best = ref(0)
+  const alive = ref(1)
+  const started = ref(0)
+  /** Unconsumed simulation time, milliseconds. */
+  const accMs = ref(0)
+  const lastMs = ref(0)
+
+  // ── Derived values ──────────────────────────────────────────────────────
+  //
+  // Plain functions, as in `app.tsx`: the lowering turns a call inside a prop
+  // into a binding, and a function that reads signals is re-evaluated when one
+  // of them changes. `computed` would work too and would cache; these are
+  // cheap arithmetic and are read once per draw.
+
+  const birdYpx = (): number => birdY.value / 100
+  const pipeXpx = (): number => pipeX.value / 100
+  /** Bottom pipe's top edge: where the gap ends. */
+  const gapBottom = (): number => gapY.value + PIPE_GAP
+  /** Height of the lower pipe, clamped at zero so it never draws inverted. */
+  const lowerPipeH = (): number => {
+    const h = H - GROUND_H - gapY.value - PIPE_GAP
+    return h > 0 ? h : 0
+  }
+  const scoreText = (): string => `${score.value}`
+  /** Whether the start prompt is on screen. */
+  const showStart = (): number => (started.value === 0 && alive.value === 1 ? 1 : 0)
+  /** Whether the game-over banner is on screen. */
+  const showOver = (): number => (alive.value === 0 ? 1 : 0)
+
+  // ── Simulation ──────────────────────────────────────────────────────────
+
+  /** Reset to the start of a run. */
+  function reset(): any {
+    birdY.value = 16000
+    birdV.value = 0
+    pipeX.value = W * 100
+    gapY.value = 140
+    score.value = 0
+    alive.value = 1
+    started.value = 0
+  }
+
+  /**
+   * One physics step.
+   *
+   * `dt` is in hundredths of a 60 Hz frame, so `dt = 100` is one frame and the
+   * constants above read as per-frame values. `advance` always passes 100: the
+   * simulation runs on a fixed 60 Hz step and the renderer's frame rate only
+   * decides how many steps happen per frame. Scaling the step by the frame
+   * interval instead made the game unplayable — at 25 fps a single step moved
+   * the bird 2.35x as far, so a flap was spent before the next frame was drawn.
+   */
+  function step(dt: number): any {
+    if (alive.value === 0) return
+    if (started.value === 0) return
+
+    birdV.value = birdV.value + (GRAVITY * dt) / 100
+    birdY.value = birdY.value + (birdV.value * dt) / 100
+
+    pipeX.value = pipeX.value - (PIPE_SPEED * dt) / 100
+    if (pipeX.value < -PIPE_W * 100) {
+      pipeX.value = W * 100
+      // A new gap, kept away from the edges so the bird can always reach it.
+      gapY.value = 60 + ((score.value * 37) % 120)
+      score.value = score.value + 1
+      if (score.value > best.value) best.value = score.value
+    }
+
+    const y = birdY.value / 100
+
+    // Ground and ceiling.
+    if (y > H - GROUND_H - BIRD_R) {
+      birdY.value = (H - GROUND_H - BIRD_R) * 100
+      alive.value = 0
+    }
+    if (y < BIRD_R) {
+      birdY.value = BIRD_R * 100
+      birdV.value = 0
+    }
+
+    // Pipe collision: the bird is a circle, the pipe two rectangles.
+    const px = pipeX.value / 100
+    if (BIRD_X + BIRD_R > px && BIRD_X - BIRD_R < px + PIPE_W) {
+      if (y - BIRD_R < gapY.value || y + BIRD_R > gapY.value + PIPE_GAP) {
+        alive.value = 0
+      }
+    }
+  }
+
+  /**
+   * Physics for one frame.
+   *
+   * The hook runs once per band, so without this guard the step ran three times
+   * per frame at three times the intended rate — a flap was integrated away
+   * before the pixels reached the panel, which looked like the button doing
+   * nothing.
+   */
+  function advance(): any {
+    if (currentBand() !== 0) return
+    const now = uptime_ms()
+    // Fixed 60 Hz simulation, decoupled from the render rate.
+    //
+    // The panel runs at 16-25 fps, so a frame is 40-60 ms and the simulation
+    // owes it two or three 16.67 ms steps. Accumulating the remainder rather
+    // than rounding keeps the average rate exact, and the cap stops a long
+    // stall (a debugger, a slow allocation) from replaying hundreds of steps.
+    if (lastMs.value === 0) {
+      lastMs.value = now
+      return
+    }
+    let elapsed = now - lastMs.value
+    lastMs.value = now
+    if (elapsed > 250) elapsed = 250
+    accMs.value = accMs.value + elapsed
+    let steps = 0
+    while (accMs.value >= 17 && steps < 8) {
+      accMs.value = accMs.value - 17
+      step(100)
+      steps = steps + 1
+    }
+  }
+
+  function tick(_ctx: any): any {
+    advance()
+  }
+
+  /** Flap, or restart when dead. */
+  function flap(): any {
+    // One press does both: a dead bird is reset *and* launched. Resetting alone
+    // left the player on the start screen needing a second press, which reads
+    // as "the button stopped working".
+    if (alive.value === 0) reset()
+    started.value = 1
+    birdV.value = FLAP
+  }
+
+  /**
+   * Key handling.
+   *
+   * The board has three buttons on one ADC ladder and no touchscreen, so the
+   * canvas takes focus as a whole and these are the LVGL key codes the focus
+   * ring would otherwise walk with. UP and OK both flap — on a one-button game
+   * a second way to press the same thing costs nothing and removes a mode where
+   * the player has to remember which key does what.
+   */
+  const KEY_UP = 17
+  const KEY_DOWN = 18
+  const KEY_ENTER = 10
+
+  function onKey(key: number): any {
+    if (key === KEY_UP || key === KEY_ENTER) {
+      flap()
+      return
+    }
+    // DOWN restarts a finished run without waiting for the game-over screen to
+    // be dismissed; it does nothing while the bird is alive.
+    if (key === KEY_DOWN && alive.value === 0) reset()
+  }
+
+  // ── The scene ───────────────────────────────────────────────────────────
+
   return (
     <div class="flex flex-col w-full h-full bg-gray-800">
       <canvas width={W} height={H} onFrame={tick} onKey={onKey}>
         {/* Sky. */}
         <rect x={0} y={0} width={W} height={H} fill="#4EC0CA" />
 
-        {/* Pipes: the gap is `gapY`..`gapY + PIPE_GAP`. */}
-        <rect x={() => pipeXpx()} y={0} width={PIPE_W} height={() => gapY} fill="#73BF2E" />
+        {/* Pipes: the gap is `gapY.value`..`gapY.value + PIPE_GAP`. */}
+        <rect x={() => pipeXpx()} y={0} width={PIPE_W} height={() => gapY.value} fill="#73BF2E" />
         <rect
           x={() => pipeXpx()}
           y={() => gapBottom()}
@@ -280,7 +262,7 @@ const App = com(() => {
             rather than a plain rectangle. */}
         <rect
           x={() => pipeXpx() - 3}
-          y={() => gapY - 8}
+          y={() => gapY.value - 8}
           width={PIPE_W + 6}
           height={8}
           fill="#558022"
