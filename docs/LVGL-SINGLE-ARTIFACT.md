@@ -765,28 +765,31 @@ draws synchronously and never marks the scene dirty, so the first tick consumed
 the pending frame that `addRoot` had set, the second found nothing, and the loop
 stopped — the game froze on its opening frame with no error anywhere.
 
-### `onFrame` runs once per band, not once per frame
+### `onFrame` runs once per frame, not once per band
 
-The band loop calls the scene traversal once per band, so an `onFrame` hook runs
-**three times per frame** at three bands. Anything with a side effect has to know
-which pass it is on:
+The band loop calls the scene traversal once per band, so **every node in the
+tree is visited three times per frame**. A hook that ran with the traversal
+therefore stepped its simulation three times at three times the intended rate —
+a flap was spent before the pixels reached the panel, and the button looked dead.
 
-```tsx
-import { canvas, currentBand } from './canvas-host'
+The guard for that lives in the host, not in the example:
 
-function advance(): any {
-  if (currentBand() !== 0) return   // only the first band advances the world
-  // ...
+```ts
+function hookDraw(ctx: Context2D): any {
+  if (bandIndex !== 0) return
+  const hook = frameHook
+  if (hook !== undefined) hook(ctx as unknown as DeviceContext2D)
 }
 ```
 
-`currentBand()` is a function, not an exported `let`: the AOT lowering copies an
-import at the point of use, and a copy would never see the loop advance.
+Banding is the host's own implementation detail — the app draws against
+`width` x `height` and never sees a band — so asking every author to write
+`if (currentBand() !== 0) return` was the host leaking into their simulation.
 
-This is not a detail a game can ignore. The flappy example integrated its physics
-in the hook, so every frame stepped the simulation three times at three times the
-intended rate — a flap was spent before the pixels reached the panel, and the
-button looked dead.
+The consequence is that a hook can no longer paint: it is only asked on the
+first band. Painting belongs to the declarative tree, which is the one thing
+drawn for every band, and a prop that reads a signal is re-evaluated on every
+draw, so the tree animates without a hook at all.
 
 ### Simulate on a fixed step, not on the frame interval
 

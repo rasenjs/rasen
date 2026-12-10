@@ -42,10 +42,15 @@ export interface LvglCanvasProps {
    * This is where a game advances its simulation: the canvas owns the frame
    * clock, so the game does not have to schedule anything itself.
    *
-   * The context is passed in so the hook can draw imperatively, the way a
-   * browser canvas is used. Declarative children are mounted once and capture
-   * their props at mount time, so they cannot animate; a hook that draws is the
-   * only way to move something every frame.
+   * It runs once per *frame*, not once per band. The scene is drawn three
+   * times, once into each band, but that is the host's own implementation and
+   * a hook never sees it.
+   *
+   * Drawing belongs to the declarative tree: a prop that reads a signal is
+   * re-evaluated on every draw, so the tree animates on its own and the hook is
+   * left with the simulation. The context is still passed in for the rare case
+   * that wants to paint imperatively, but such a painting only lands on the
+   * first band.
    */
   onFrame?: (ctx: DeviceContext2D) => any
   /**
@@ -282,25 +287,24 @@ export let pendingFrame: ((now: number) => void) | undefined = undefined
  * declarative children land on top of it.
  */
 function hookDraw(ctx: Context2D): any {
+  // Once per frame, not once per band.
+  //
+  // The scene is drawn three times, once into each band, so every node in the
+  // tree is visited three times. A hook that steps a simulation therefore
+  // advanced three steps per frame — three times the intended rate — and every
+  // author had to write `if (currentBand() !== 0) return` to stop it. Banding
+  // is the host's own implementation detail, so the guard belongs here.
+  //
+  // The hook is consequently only asked on the first band, and it can no
+  // longer paint: painting belongs to the declarative tree, which is the one
+  // thing drawn for every band.
+  if (bandIndex !== 0) return
   const hook = frameHook
   if (hook !== undefined) hook(ctx as unknown as DeviceContext2D)
 }
 
-/**
- * The band the band loop is currently drawing.
- *
- * A hook runs once per band, so anything that must happen once per frame — the
- * simulation step, a timer, a sound — has to know whether this is the first
- * band or a repeat of the same frame. Exposed as a function rather than an
- * exported `let` because the AOT lowering copies an import at the point of use,
- * and a copy would never see the loop advance.
- */
-let bandIndex = 0
-
 /** Index of the band being drawn; 0 means the frame has just started. */
-export function currentBand(): number {
-  return bandIndex
-}
+let bandIndex = 0
 
 /**
  * One frame. Called by the C timer, not by a closure.
