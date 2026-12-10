@@ -31,6 +31,9 @@ import { createCanvasHandle, createContext, canvasWidget, flushCanvas, scheduleF
 import { DeviceContext2D } from './canvas'
 
 declare function rasen_canvas_reparent(widget: number, parent: number): void
+declare function rasen_canvas_now_ms(): number
+declare function rasen_canvas_screen_width(): number
+declare function rasen_canvas_screen_height(): number
 
 export interface LvglCanvasProps {
   width: number
@@ -155,18 +158,38 @@ export let frameRoot: CanvasNode | undefined = undefined
  * animation asks for a frame instead of arming its own timer, and re-arms from
  * inside the callback to keep going.
  */
-export let frameCallback: (() => void) | undefined = undefined
+export let frameCallback: ((now: number) => void) | undefined = undefined
 
 /**
- * Run `cb` once on the next frame.
+ * Run `cb` once on the next frame, with the current time in milliseconds.
  *
- * The device counterpart of `requestAnimationFrame`. The callback runs before
- * the scene is drawn, so a signal it writes is on screen in the same frame.
- * Re-arm from inside it to keep going; there is no cancel, because a canvas
- * lives as long as the screen does.
+ * The device counterpart of `requestAnimationFrame`, down to the argument: a
+ * frame callback is given the clock rather than asking for it, because the
+ * thing that scheduled the frame is the only one that knows when it happened.
+ * The timestamp is monotonic and starts at boot, so a difference is the
+ * elapsed time and the first frame needs no special case.
+ *
+ * The callback runs before the scene is drawn, so a signal it writes is on
+ * screen in the same frame. Re-arm from inside it to keep going; there is no
+ * cancel, because a canvas lives as long as the screen does.
  */
-export function requestFrame(cb: () => void): void {
+export function requestFrame(cb: (now: number) => void): void {
   frameCallback = cb
+}
+
+/**
+ * The display's size in pixels.
+ *
+ * Not constants in the app: 240x320 is a property of the panel the host is
+ * driving, and an app that restates it is an app that breaks on the next
+ * board. Read them when the scene is built — they do not change.
+ */
+export function screenWidth(): number {
+  return rasen_canvas_screen_width()
+}
+
+export function screenHeight(): number {
+  return rasen_canvas_screen_height()
 }
 
 export let frameW = 0
@@ -245,7 +268,7 @@ function frameTick(): void {
   // node would be visited once per band, and a simulation stepped three times
   // per frame runs at three times its intended rate.
   const appFrame = frameCallback
-  if (appFrame !== undefined) appFrame()
+  if (appFrame !== undefined) appFrame(rasen_canvas_now_ms())
   // Draw once per band and flush each one.
   //
   // The surface is one band tall, not a whole frame: a full 240x320 RGB565

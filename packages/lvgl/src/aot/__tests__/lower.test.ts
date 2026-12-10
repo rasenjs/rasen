@@ -605,6 +605,54 @@ describe('lowerToTs — the canvas surface API', () => {
     expect(code).toContain("import { requestFrame } from './canvas-host';")
   })
 
+  it('declares and creates a module-level signal', () => {
+    // The platform resolves an entry point by symbol, so it has to live at
+    // module scope — and the state it writes has to be there with it.
+    const code = lowerOk(`
+      const n = ref(0)
+      export function onInput(c: number, e: number): void { n.value = n.value + 1 }
+      const App = com(() => <div><label>hi</label></div>)
+      run(App)
+    `)
+    expect(code).toContain('export let n: number = 0')
+    expect(code).toContain('n = signal(0)')
+    expect(code).toContain('set(n, get(n) + 1)')
+  })
+
+  it('rewrites a signal read in a module-level helper', () => {
+    const code = lowerOk(`
+      const n = ref(0)
+      const half = (): number => n.value / 2
+      const App = com(() => <div><label>hi</label></div>)
+      run(App)
+    `)
+    expect(code).toContain('const half = (): number => get(n) / 2')
+  })
+
+  it('reads a module-level signal from a prop', () => {
+    // The scene reads `n.value` the same way wherever `n` was declared.
+    const code = lowerOk(`
+      const n = ref(0)
+      const App = com(() => <div><label>{() => n.value}</label></div>)
+      run(App)
+    `)
+    expect(code).toContain('get(n)')
+    expect(code).not.toContain('n.value')
+  })
+
+  it('rejects an unexported entry point', () => {
+    // `onInput` is resolved by the C driver through a weak symbol; a reader has
+    // to be able to see that it is called from outside the module.
+    lowerFails(
+      `
+      function onInput(c: number, e: number): void {}
+      const App = com(() => <div><label>hi</label></div>)
+      run(App)
+    `,
+      'has to be exported'
+    )
+  })
+
   it('emits a component body statement into the builder', () => {
     // The body is replaced by the emitted builder, so a bare call — starting a
     // frame loop, registering a listener — would vanish.

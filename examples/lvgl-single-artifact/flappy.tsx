@@ -27,29 +27,30 @@
  *
  * The canvas owns its own clock and redraws when the scene is dirty, so there
  * is no frame prop to pass it. The game asks for a frame with `requestFrame` —
- * the device's `requestAnimationFrame` — and re-arms from inside the callback.
- * That callback advances the simulation and writes the refs; drawing belongs to
- * the tree.
+ * the device's `requestAnimationFrame`, argument and all: the callback is given
+ * the current time, so the app never needs a clock of its own. It re-arms from
+ * inside the callback, advances the simulation and writes the refs; drawing
+ * belongs to the tree.
  *
  * ## Input
  *
  * The board has three buttons and no touchscreen, and the framework does not
  * pretend otherwise: there is no pointer to synthesise and no `onClick` to
- * write. `bindInput` carries the board's own `(code, event)` pair, and the
- * codes below are this board's.
+ * write. `onInput` is the platform callback — FireflyTS's `CALLBACKS` registry
+ * emits the weak symbol the board's driver probes — and it carries the board's
+ * own `(code, event)` pair.
+ *
+ * Because the driver resolves that symbol by name, `onInput` and the state it
+ * writes are module-level: a function declared inside `com` never reaches the
+ * linker under its own name.
  */
 import { com } from '@rasenjs/core'
 import { run } from '@rasenjs/lvgl'
-import { requestFrame } from '@rasenjs/lvgl/host'
+import { requestFrame, screenWidth, screenHeight } from '@rasenjs/lvgl/host'
 import { ref } from '@rasenjs/reactive-signals'
 // `<canvas>`, `<rect>`, `<circle>`, `<polygon>` and `<text>` need no import:
 // they are the host's intrinsic tags, and the compiler emits the imports its
 // own output needs.
-
-// ─── Host functions ────────────────────────────────────────────────────────
-
-/** Milliseconds since boot, for the frame clock. */
-declare function uptime_ms(): number
 
 // ─── Constants ─────────────────────────────────────────────────────────────
 //
@@ -58,8 +59,10 @@ declare function uptime_ms(): number
 // in integers rather than converting at every draw call. A hundredth of a pixel
 // is finer than the panel can show, and the draw path stays free of soft float.
 
-const W = 240
-const H = 320
+// The panel's size, not the game's opinion of it: `screenWidth()` reads the
+// display the host is driving, so the same scene runs on any board.
+const W = screenWidth()
+const H = screenHeight()
 const GROUND_H = 40
 // Tuned for forgiveness, not for realism.
 //
@@ -87,175 +90,179 @@ const BUTTON_OK = 2
 /** The press, not the release: a game reacts on the way down. */
 const EVENT_PRESS = 0
 
-// ─── The game ──────────────────────────────────────────────────────────────
+// ─── The model ─────────────────────────────────────────────────────────────
+//
+// State and simulation live at module scope, not inside the component, because
+// the board's entry point is a module symbol: `onInput` is resolved by the C
+// driver through a weak reference, and a function declared inside `com` never
+// reaches the linker under its own name. The component below only renders it.
 
-const App = com(() => {
-  // ── Reactive state ──────────────────────────────────────────────────────
-  //
-  // `ref` rather than plain numbers: every prop below reads `.value`, and the
-  // canvas subscribes to those reads, so the scene follows the state without
-  // anyone redrawing it by hand.
-  const birdY = ref(160 * 100) // hundredths of a pixel
-  const birdV = ref(0)
-  const pipeX = ref(W * 100)
-  const gapY = ref(140) // px
-  const score = ref(0)
-  const best = ref(0)
-  const alive = ref(1)
-  const started = ref(0)
-  /** Unconsumed simulation time, milliseconds. */
-  const accMs = ref(0)
-  const lastMs = ref(0)
+// ── Reactive state ──────────────────────────────────────────────────────
+//
+// `ref` rather than plain numbers: every prop below reads `.value`, and the
+// canvas subscribes to those reads, so the scene follows the state without
+// anyone redrawing it by hand.
+const birdY = ref(160 * 100) // hundredths of a pixel
+const birdV = ref(0)
+const pipeX = ref(W * 100)
+const gapY = ref(140) // px
+const score = ref(0)
+const best = ref(0)
+const alive = ref(1)
+const started = ref(0)
+/** Unconsumed simulation time, milliseconds. */
+const accMs = ref(0)
+const lastMs = ref(0)
 
-  // ── Derived values ──────────────────────────────────────────────────────
-  //
-  // Plain functions, as in `app.tsx`: the lowering turns a call inside a prop
-  // into a binding, and a function that reads signals is re-evaluated when one
-  // of them changes. `computed` would work too and would cache; these are
-  // cheap arithmetic and are read once per draw.
+// ── Derived values ──────────────────────────────────────────────────────
+//
+// Plain functions, as in `app.tsx`: the lowering turns a call inside a prop
+// into a binding, and a function that reads signals is re-evaluated when one
+// of them changes. `computed` would work too and would cache; these are
+// cheap arithmetic and are read once per draw.
 
-  const birdYpx = (): number => birdY.value / 100
-  const pipeXpx = (): number => pipeX.value / 100
-  /** Bottom pipe's top edge: where the gap ends. */
-  const gapBottom = (): number => gapY.value + PIPE_GAP
-  /** Height of the lower pipe, clamped at zero so it never draws inverted. */
-  const lowerPipeH = (): number => {
-    const h = H - GROUND_H - gapY.value - PIPE_GAP
-    return h > 0 ? h : 0
-  }
-  const scoreText = (): string => `${score.value}`
-  /** Whether the start prompt is on screen. */
-  const showStart = (): number => (started.value === 0 && alive.value === 1 ? 1 : 0)
-  /** Whether the game-over banner is on screen. */
-  const showOver = (): number => (alive.value === 0 ? 1 : 0)
+const birdYpx = (): number => birdY.value / 100
+const pipeXpx = (): number => pipeX.value / 100
+/** Bottom pipe's top edge: where the gap ends. */
+const gapBottom = (): number => gapY.value + PIPE_GAP
+/** Height of the lower pipe, clamped at zero so it never draws inverted. */
+const lowerPipeH = (): number => {
+  const h = H - GROUND_H - gapY.value - PIPE_GAP
+  return h > 0 ? h : 0
+}
+const scoreText = (): string => `${score.value}`
+/** Whether the start prompt is on screen. */
+const showStart = (): number => (started.value === 0 && alive.value === 1 ? 1 : 0)
+/** Whether the game-over banner is on screen. */
+const showOver = (): number => (alive.value === 0 ? 1 : 0)
 
-  // ── Simulation ──────────────────────────────────────────────────────────
+// ── Simulation ──────────────────────────────────────────────────────────
 
-  /** Reset to the start of a run. */
-  function reset(): void {
-    birdY.value = 16000
-    birdV.value = 0
+/** Reset to the start of a run. */
+function reset(): void {
+  birdY.value = 16000
+  birdV.value = 0
+  pipeX.value = W * 100
+  gapY.value = 140
+  score.value = 0
+  alive.value = 1
+  started.value = 0
+}
+
+/**
+ * One physics step.
+ *
+ * `dt` is in hundredths of a 60 Hz frame, so `dt = 100` is one frame and the
+ * constants above read as per-frame values. `advance` always passes 100: the
+ * simulation runs on a fixed 60 Hz step and the renderer's frame rate only
+ * decides how many steps happen per frame. Scaling the step by the frame
+ * interval instead made the game unplayable — at 25 fps a single step moved
+ * the bird 2.35x as far, so a flap was spent before the next frame was drawn.
+ */
+function step(dt: number): void {
+  if (alive.value === 0) return
+  if (started.value === 0) return
+
+  birdV.value = birdV.value + (GRAVITY * dt) / 100
+  birdY.value = birdY.value + (birdV.value * dt) / 100
+
+  pipeX.value = pipeX.value - (PIPE_SPEED * dt) / 100
+  if (pipeX.value < -PIPE_W * 100) {
     pipeX.value = W * 100
-    gapY.value = 140
-    score.value = 0
-    alive.value = 1
-    started.value = 0
+    // A new gap, kept away from the edges so the bird can always reach it.
+    gapY.value = 60 + ((score.value * 37) % 120)
+    score.value = score.value + 1
+    if (score.value > best.value) best.value = score.value
   }
 
-  /**
-   * One physics step.
-   *
-   * `dt` is in hundredths of a 60 Hz frame, so `dt = 100` is one frame and the
-   * constants above read as per-frame values. `advance` always passes 100: the
-   * simulation runs on a fixed 60 Hz step and the renderer's frame rate only
-   * decides how many steps happen per frame. Scaling the step by the frame
-   * interval instead made the game unplayable — at 25 fps a single step moved
-   * the bird 2.35x as far, so a flap was spent before the next frame was drawn.
-   */
-  function step(dt: number): void {
-    if (alive.value === 0) return
-    if (started.value === 0) return
+  const y = birdY.value / 100
 
-    birdV.value = birdV.value + (GRAVITY * dt) / 100
-    birdY.value = birdY.value + (birdV.value * dt) / 100
+  // Ground and ceiling.
+  if (y > H - GROUND_H - BIRD_R) {
+    birdY.value = (H - GROUND_H - BIRD_R) * 100
+    alive.value = 0
+  }
+  if (y < BIRD_R) {
+    birdY.value = BIRD_R * 100
+    birdV.value = 0
+  }
 
-    pipeX.value = pipeX.value - (PIPE_SPEED * dt) / 100
-    if (pipeX.value < -PIPE_W * 100) {
-      pipeX.value = W * 100
-      // A new gap, kept away from the edges so the bird can always reach it.
-      gapY.value = 60 + ((score.value * 37) % 120)
-      score.value = score.value + 1
-      if (score.value > best.value) best.value = score.value
-    }
-
-    const y = birdY.value / 100
-
-    // Ground and ceiling.
-    if (y > H - GROUND_H - BIRD_R) {
-      birdY.value = (H - GROUND_H - BIRD_R) * 100
+  // Pipe collision: the bird is a circle, the pipe two rectangles.
+  const px = pipeX.value / 100
+  if (BIRD_X + BIRD_R > px && BIRD_X - BIRD_R < px + PIPE_W) {
+    if (y - BIRD_R < gapY.value || y + BIRD_R > gapY.value + PIPE_GAP) {
       alive.value = 0
     }
-    if (y < BIRD_R) {
-      birdY.value = BIRD_R * 100
-      birdV.value = 0
-    }
-
-    // Pipe collision: the bird is a circle, the pipe two rectangles.
-    const px = pipeX.value / 100
-    if (BIRD_X + BIRD_R > px && BIRD_X - BIRD_R < px + PIPE_W) {
-      if (y - BIRD_R < gapY.value || y + BIRD_R > gapY.value + PIPE_GAP) {
-        alive.value = 0
-      }
-    }
   }
+}
 
-  /**
-   * Physics for one frame.
-   *
-   * The host draws the scene three times, once into each band, but calls this
-   * hook once. Banding is the host's own detail; a scene that had to know
-   * about it would be writing the host's implementation into its simulation.
-   */
-  function advance(): void {
-    const now = uptime_ms()
-    // Fixed 60 Hz simulation, decoupled from the render rate.
-    //
-    // The panel runs at 16-25 fps, so a frame is 40-60 ms and the simulation
-    // owes it two or three 16.67 ms steps. Accumulating the remainder rather
-    // than rounding keeps the average rate exact, and the cap stops a long
-    // stall (a debugger, a slow allocation) from replaying hundreds of steps.
-    if (lastMs.value === 0) {
-      lastMs.value = now
-      return
-    }
-    let elapsed = now - lastMs.value
+/**
+ * Physics for one frame.
+ *
+ * The host draws the scene three times, once into each band, but calls this
+ * hook once. Banding is the host's own detail; a scene that had to know
+ * about it would be writing the host's implementation into its simulation.
+ */
+function advance(now: number): void {
+  // Fixed 60 Hz simulation, decoupled from the render rate.
+  //
+  // The panel runs at 16-25 fps, so a frame is 40-60 ms and the simulation
+  // owes it two or three 16.67 ms steps. Accumulating the remainder rather
+  // than rounding keeps the average rate exact, and the cap stops a long
+  // stall (a debugger, a slow allocation) from replaying hundreds of steps.
+  if (lastMs.value === 0) {
     lastMs.value = now
-    if (elapsed > 250) elapsed = 250
-    accMs.value = accMs.value + elapsed
-    let steps = 0
-    while (accMs.value >= 17 && steps < 8) {
-      accMs.value = accMs.value - 17
-      step(100)
-      steps = steps + 1
-    }
+    return
   }
-
-  /**
-   * The frame loop.
-   *
-   * `requestFrame` is the device's `requestAnimationFrame`: the canvas owns the
-   * clock, so the game asks for a frame and re-arms from inside the callback.
-   */
-  function loop(): void {
-    advance()
-    requestFrame(loop)
+  let elapsed = now - lastMs.value
+  lastMs.value = now
+  if (elapsed > 250) elapsed = 250
+  accMs.value = accMs.value + elapsed
+  let steps = 0
+  while (accMs.value >= 17 && steps < 8) {
+    accMs.value = accMs.value - 17
+    step(100)
+    steps = steps + 1
   }
+}
 
-  /** Flap, or restart when dead. */
-  function flap(): void {
-    // One press does both: a dead bird is reset *and* launched. Resetting alone
-    // left the player on the start screen needing a second press, which reads
-    // as "the button stopped working".
-    if (alive.value === 0) reset()
-    started.value = 1
-    birdV.value = FLAP
-  }
+/**
+ * The frame loop.
+ *
+ * `requestFrame` is the device's `requestAnimationFrame`: the canvas owns the
+ * clock, so the game asks for a frame, is given the time, and re-arms from
+ * inside the callback.
+ */
+function loop(now: number): void {
+  advance(now)
+  requestFrame(loop)
+}
 
-  // Input is the board's, not the canvas's, and not the framework's either:
-  // `onInput` is a platform callback (FireflyTS's `CALLBACKS` registry), so
-  // defining it here is the whole subscription. The codes below are this
-  // board's own — the FoloToy AI Passport's three-button ADC ladder.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- called from C
-  function onInput(code: number, event: number): void {
-    if (event !== EVENT_PRESS) return
-    if (code === BUTTON_UP || code === BUTTON_OK) flap()
-  }
+/** Flap, or restart when dead. */
+function flap(): void {
+  // One press does both: a dead bird is reset *and* launched. Resetting alone
+  // left the player on the start screen needing a second press, which reads
+  // as "the button stopped working".
+  if (alive.value === 0) reset()
+  started.value = 1
+  birdV.value = FLAP
+}
 
+// Input is the board's, not the canvas's, and not the framework's either:
+// `onInput` is a platform callback (FireflyTS's `CALLBACKS` registry), so
+// defining it here is the whole subscription. The codes below are this
+// board's own — the FoloToy AI Passport's three-button ADC ladder.
+export function onInput(code: number, event: number): void {
+  if (event !== EVENT_PRESS) return
+  if (code === BUTTON_UP || code === BUTTON_OK) flap()
+}
+
+// ─── The scene ─────────────────────────────────────────────────────────────
+
+const App = com(() => {
   // Start the loop at mount. A bare call in the component body is emitted into
   // the builder, so it runs once, when the canvas exists.
   requestFrame(loop)
-
-  // ── The scene ───────────────────────────────────────────────────────────
 
   return (
     <div class="flex flex-col w-full h-full bg-gray-800">

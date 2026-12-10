@@ -699,19 +699,38 @@ An animation asks for a frame the way a browser one asks for
 `requestAnimationFrame`:
 
 ```tsx
-import { requestFrame } from '@rasenjs/lvgl'
+import { requestFrame } from '@rasenjs/lvgl/host'
 
-function loop(): void {
-  advance()          // write the signals
+function loop(now: number): void {
+  advance(now)       // write the signals
   requestFrame(loop) // re-arm
 }
 requestFrame(loop)
 ```
 
+The callback is given the clock, like the browser's: `requestAnimationFrame`
+passes a timestamp because the thing that scheduled the frame is the only one
+that knows when it happened. An app that has to declare its own
+`declare function uptime_ms()` is an app restating a host fact — and on a
+FireflyTS target it is also a duplicate, since `millis()` is already a builtin.
+The host reads the panel clock once per frame and hands it over.
+
 The callback runs once per frame, before anything is drawn, so a signal it
 writes is on screen in the same frame. It is deliberately *not* a scene node: a
 node is visited once per band, and a simulation stepped three times per frame
 runs at three times its intended rate.
+
+The surface size comes from the host for the same reason:
+
+```tsx
+import { screenWidth, screenHeight } from '@rasenjs/lvgl/host'
+
+const W = screenWidth()  // 240 on this board, whatever it is on the next
+const H = screenHeight()
+```
+
+`240x320` is a property of the panel being driven, not of the app; a scene that
+restates it is a scene that breaks on the next board.
 
 Input is not on the canvas at all, and the framework does not name the board's
 inputs either.
@@ -727,7 +746,8 @@ So the channel carries the platform's own `(code, event)` pair and the app
 decides what it means. The subscription is not a Rasen API at all: FireflyTS's
 `CALLBACKS` registry already owns the weak-symbol contract a C driver uses to
 reach a TypeScript function, so `onInput` is declared there and the app simply
-defines it.
+defines it — **exported, at module scope**, because that is the symbol the
+driver resolves:
 
 ```ts
 // This board's vocabulary, matching `bsp_btn_t` in its BSP.
@@ -735,7 +755,7 @@ const BUTTON_UP = 0
 const BUTTON_OK = 2
 const EVENT_PRESS = 0
 
-function onInput(code: number, event: number): void {
+export function onInput(code: number, event: number): void {
   if (event !== EVENT_PRESS) return
   if (code === BUTTON_UP || code === BUTTON_OK) flap()
 }
@@ -751,6 +771,19 @@ tab to the next widget.
 The codes are the board's, declared by the app, because a three-button ADC
 ladder, a touchscreen and a rotary encoder are all "input", and which one a
 board has is the board's business — not the canvas's, and not the framework's.
+
+### Why the handler's state is at module scope
+
+A component's body is replaced by the builder the lowering emits, so whatever a
+component declares is local to that builder. An entry point cannot be: the
+driver calls `onInput` by name, from outside any component. So `ref()` means at
+module level exactly what it means inside `com` — `export let x: number` in the
+output, one `signal()` created in `main`, and every `.value` rewritten to
+`get`/`set`. The component is left with nothing but the tree.
+
+The lowering rejects an `on*` function that is not exported: it still links,
+because the symbol is emitted either way, but nothing in the source then says
+the platform calls it.
 
 ### A press is one event, and it is the press
 

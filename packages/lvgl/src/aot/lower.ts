@@ -1264,6 +1264,73 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     }
   }
 
+  // ── Pass 1b: module-level state ──────────────────────────────────────
+  //
+  // A component's body is replaced by its builder, so the only place a symbol
+  // the platform resolves can live is module scope: `onInput` is reached by the
+  // board's driver through a weak reference, and a function declared inside
+  // `com` is not that symbol. Its state has to be there with it, so `ref()` at
+  // module level means what it means inside a component.
+  const moduleSignals: { name: string; initial: number }[] = []
+  {
+    const kept: BabelTypes.Statement[] = []
+    for (const stmt of ast.program.body) {
+      const decl =
+        stmt.type === 'ExportNamedDeclaration' && stmt.declaration ? stmt.declaration : stmt
+      if (decl.type !== 'VariableDeclaration') {
+        kept.push(stmt)
+        continue
+      }
+      const live: BabelTypes.VariableDeclarator[] = []
+      for (const d of decl.declarations) {
+        if (!isRefDeclarator(d) || d.id.type !== 'Identifier') {
+          live.push(d)
+          continue
+        }
+        const arg = (d.init as BabelTypes.CallExpression).arguments[0]
+        moduleSignals.push({
+          name: d.id.name,
+          initial: arg && arg.type === 'NumericLiteral' ? arg.value : 0,
+        })
+      }
+      decl.declarations = live
+      // An `export const x = ref(0)` loses its whole declaration; `export {}` is
+      // a syntax error, so the statement goes rather than being left empty.
+      if (live.length > 0) kept.push(stmt)
+    }
+    ast.program.body = kept
+
+    if (moduleSignals.length > 0) {
+      ctx.signalNames = new Set(moduleSignals.map((s) => s.name))
+      // Pass 1 keys on "has a body", which a plain function matches too; only a
+      // component whose root is a factory call is replaced by pass 2.
+      const componentNames = [...componentFns.entries()]
+        .filter(([, fn]) => componentBody(fn)?.type === 'CallExpression')
+        .map(([n]) => n)
+      for (const stmt of ast.program.body) {
+        if (stmt.type === 'ImportDeclaration') continue
+        // A component declaration is rewritten by pass 2, with its own signals
+        // in scope; walking it here would look for the wrong names.
+        if (componentNames.some((n) => declaresName(stmt, n))) continue
+        rewriteChildren(ctx, stmt)
+      }
+    }
+  }
+
+  // An `on*` function is an entry point, not a helper: the platform's C driver
+  // resolves it by symbol, which fails silently if it never reaches the linker.
+  // Exporting it is also the only way a reader can tell it is called from
+  // outside the module.
+  for (const stmt of ast.program.body) {
+    if (stmt.type !== 'FunctionDeclaration' || !stmt.id) continue
+    if (!stmt.id.name.startsWith('on') || stmt.id.name === 'on') continue
+    error(
+      ctx,
+      stmt,
+      `\`${stmt.id.name}\` is a platform entry point and has to be exported: the driver resolves it by symbol`
+    )
+  }
+
   // ── Pass 2: rewrite each component into a builder function ───────────
   for (const [name, fn] of componentFns) {
     const body = componentBody(fn)
@@ -1289,7 +1356,12 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     ctx.closures = []
     ctx.visibility = []
 
-    const signals = collectRefs(fn)
+    // A module-level signal is a signal to the props as well: the scene reads
+    // `gapY.value` the same way whether `gapY` was declared above the component
+    // or inside it. Only the declaration and the create call differ — the module
+    // ones are already declared and are created once, in `main`.
+    const ownSignals = collectRefs(fn)
+    const signals = [...moduleSignals, ...ownSignals]
     ctx.signalNames = new Set(signals.map((s) => s.name))
     ctx.helpers = collectHelpers(fn)
     // Signals are module-level, not function-local.
@@ -1300,7 +1372,7 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     // count, fmt)` receives whatever the previous call left behind — a
     // pointer-shaped value that faults on first write. A module-level binding
     // is a plain global and is read directly.
-    for (const s of signals) {
+    for (const s of ownSignals) {
       ctx.lines.push(`  ${s.name} = signal(${s.initial})`)
     }
 
@@ -1334,7 +1406,7 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     // only emits `number` globals into `ff$gcRoots` when they are `ref`-typed,
     // which `number` is not, so the runtime keeps its own root table and
     // `rasen_signal_new` registers each handle there.
-    const signalDecls = signals.map((s) => `export let ${s.name}: number = 0`).join('\n')
+    const signalDecls = ownSignals.map((s) => `export let ${s.name}: number = 0`).join('\n')
     const widgetDecls = ctx.widgets
       .map((w) => `export let ${w}: ${ctx.anyWidgets.has(w) ? 'any' : 'number'} = 0`)
       .join('\n')
@@ -1372,6 +1444,21 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     }
   }
 
+  // Module signals are declared once, above the code that reads them. A
+  // component declares its own inside its builder, which runs at mount; these
+  // are read by entry points that exist before the first frame, so they are
+  // hoisted to the top of the module instead.
+  if (moduleSignals.length > 0) {
+    const decls = moduleSignals.map((s) => `export let ${s.name}: number = 0`).join('\n')
+    const nodes = parse(decls, { sourceType: 'module', plugins: ['typescript'] })
+      .program.body as BabelTypes.Statement[]
+    const at = ast.program.body.reduce(
+      (acc, stmt, i) => (stmt.type === 'ImportDeclaration' ? i + 1 : acc),
+      0
+    )
+    ast.program.body.splice(at, 0, ...nodes)
+  }
+
   // ── Pass 3: `run(App)` → exported `main` ─────────────────────────────
   // FireflyTS requires an exported `main` taking no parameters, and rejects a
   // bare top-level call. The C side owns the screen, so `main` asks for it.
@@ -1382,7 +1469,11 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     if (e.callee.type !== 'Identifier' || e.callee.name !== 'run') return stmt
     const arg = e.arguments[0]
     if (!arg || arg.type !== 'Identifier') return stmt
-    return parse(`export function main(): void { ${arg.name}(rasen_screen()) }`, {
+    // A module signal is a C-side handle: the slot is declared above, and the
+    // cell is created here, before anything can write it.
+    const inits = moduleSignals.map((s) => `${s.name} = signal(${s.initial});`).join(' ')
+    const body = inits === '' ? `${arg.name}(rasen_screen())` : `${inits} ${arg.name}(rasen_screen())`
+    return parse(`export function main(): void { ${body} }`, {
       sourceType: 'module',
       plugins: ['typescript'],
     }).program.body[0] as BabelTypes.Statement

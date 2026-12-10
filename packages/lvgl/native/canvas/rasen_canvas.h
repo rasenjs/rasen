@@ -75,7 +75,20 @@ void rasen_canvas_band(rasen_canvas_t *c, int32_t index);
  * under the lock, so the buffer is never written while it is being blitted.
  */
 void rasen_canvas_schedule(void *cb);
-/** Install the key callback and put the canvas in the focus ring. */
+
+/**
+ * Milliseconds since boot, monotonic.
+ *
+ * The frame clock the host hands a `requestFrame` callback. It lives here
+ * rather than in the application because the thing that scheduled the frame is
+ * the only one that knows when it happened — and because every app would
+ * otherwise invent its own binding to `esp_timer_get_time`.
+ */
+int32_t rasen_canvas_now_ms(void);
+
+/** The display's width and height in pixels, as LVGL sees it. */
+int32_t rasen_canvas_screen_width(void);
+int32_t rasen_canvas_screen_height(void);
 
 /** Destroy the surface and its widget. */
 void rasen_canvas_destroy(rasen_canvas_t *c);

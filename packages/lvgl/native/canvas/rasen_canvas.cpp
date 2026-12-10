@@ -828,6 +828,20 @@ static void canvas_cover_check_cb(lv_event_t *e) {
 } // namespace
 
 
+int32_t rasen_canvas_screen_width(void) {
+    lv_display_t *d = lv_display_get_default();
+    return d ? (int32_t)lv_display_get_horizontal_resolution(d) : 0;
+}
+
+int32_t rasen_canvas_screen_height(void) {
+    lv_display_t *d = lv_display_get_default();
+    return d ? (int32_t)lv_display_get_vertical_resolution(d) : 0;
+}
+
+int32_t rasen_canvas_now_ms(void) {
+    return (int32_t)(esp_timer_get_time() / 1000);
+}
+
 void rasen_canvas_schedule(void *cb) {
     if (!cb) return;
     // One pending frame at a time: a second request before the first runs would
