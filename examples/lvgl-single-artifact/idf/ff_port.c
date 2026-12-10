@@ -14,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_private/freertos_debug.h"
+#include "esp_cpu.h"
 
 /**
  * Conservative stack scan range: from the current frame to the real end of the
@@ -86,3 +87,30 @@ static char s_ff_heap[FF_HEAP_BYTES] __attribute__((aligned(8)));
 char *ff_heap_lo(void) { return s_ff_heap; }
 char *ff_heap_hi(void) { return s_ff_heap + FF_HEAP_BYTES; }
 
+
+/**
+ * CPU cycle counter.
+ *
+ * The runtime's `cycles()` builtin reads the platform's free-running counter;
+ * the bare-metal ESP32-C3 port reads the `mcycle` CSR, but under ESP-IDF the
+ * symbol is left for the application to provide.
+ *
+ * Not a bare `csrr %0, mcycle`: the C3 does not implement that CSR, and the
+ * instruction faults (`Illegal instruction`, MTVAL 0xb0002573). The portable
+ * counter is `esp_cpu_get_cycle_count`, which the architecture layer maps onto
+ * whatever the part actually has.
+ */
+unsigned int cycles(void)
+{
+    return (unsigned int)esp_cpu_get_cycle_count();
+}
+
+/** UART number printing, for profiling probes.
+ *
+ * The bare-metal port writes through its own console; the IDF port leaves the
+ * symbol to the application, so probes in a device build need it here.
+ */
+void printNum(int v)
+{
+    printf("%d\n", (int)v);
+}
