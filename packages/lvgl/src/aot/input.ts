@@ -27,10 +27,12 @@
  * with no canvas would have no input at all.
  */
 
-declare function rasen_input_set_handler(handler: any): any
+declare function rasen_input_set_handler(
+  handler: ((code: number, event: number) => void) | undefined
+): void
 
 /** The app's handler, if it subscribed. */
-export let inputHandler: ((code: number, event: number) => any) | undefined = undefined
+export let inputHandler: ((code: number, event: number) => void) | undefined = undefined
 
 /**
  * The exact closure object handed to C.
@@ -39,7 +41,7 @@ export let inputHandler: ((code: number, event: number) => any) | undefined = un
  * reachable from a root — and it must be the *same* object C holds, not a fresh
  * thunk per reference.
  */
-export let inputHandle: ((code: number, event: number) => any) | undefined = undefined
+export let inputHandle: ((code: number, event: number) => void) | undefined = undefined
 
 /**
  * Subscribe to the board's input.
@@ -47,14 +49,14 @@ export let inputHandle: ((code: number, event: number) => any) | undefined = und
  * One slot, not a list: one board, one app. Installing a handler also takes the
  * buttons away from the focus ring.
  */
-export function bindInput(cb: (code: number, event: number) => any): any {
+export function bindInput(cb: (code: number, event: number) => void): void {
   inputHandler = cb
   inputHandle = inputDispatch
   rasen_input_set_handler(inputHandle)
 }
 
 /** The C side's entry point. */
-export function inputDispatch(code: number, event: number): any {
+export function inputDispatch(code: number, event: number): void {
   const handler = inputHandler
   if (handler !== undefined) handler(code, event)
 }

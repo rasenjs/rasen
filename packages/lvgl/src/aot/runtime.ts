@@ -46,22 +46,22 @@
 
 declare function rasen_signal_new(initial: number): number
 declare function rasen_signal_get(sig: number): number
-declare function rasen_signal_set(sig: number, value: number): any
-declare function rasen_observe(sig: number, fn: any): any
-declare function rasen_bind_label_int(obj: number, sig: number, fmt: string): any
-declare function rasen_bind_bar_value(obj: number, sig: number): any
-declare function rasen_bind_slider_value(obj: number, sig: number): any
-declare function rasen_bind_arc_value(obj: number, sig: number): any
-declare function lv_label_set_text(obj: number, text: string): any
-declare function rasen_set_bar_value(obj: number, value: number): any
-declare function rasen_set_slider_value(obj: number, value: number): any
-declare function rasen_set_arc_value(obj: number, value: number): any
-declare function rasen_on_click_closure(obj: number, handler: any): any
-declare function rasen_on_change_closure(obj: number, handler: any): any
-declare function rasen_apply_style(obj: number, styleId: number): any
+declare function rasen_signal_set(sig: number, value: number): void
+declare function rasen_observe(sig: number, fn: any): bool
+declare function rasen_bind_label_int(obj: number, sig: number, fmt: string): void
+declare function rasen_bind_bar_value(obj: number, sig: number): void
+declare function rasen_bind_slider_value(obj: number, sig: number): void
+declare function rasen_bind_arc_value(obj: number, sig: number): void
+declare function lv_label_set_text(obj: number, text: string): void
+declare function rasen_set_bar_value(obj: number, value: number): void
+declare function rasen_set_slider_value(obj: number, value: number): void
+declare function rasen_set_arc_value(obj: number, value: number): void
+declare function rasen_on_click_closure(obj: number, handler: any): void
+declare function rasen_on_change_closure(obj: number, handler: any): void
+declare function rasen_apply_style(obj: number, styleId: number): void
 declare function rasen_style_apply_named(obj: number, className: string): number
-declare function rasen_focus_add(obj: number): any
-declare function rasen_bind_hidden(obj: number, sig: number, equals: number): any
+declare function rasen_focus_add(obj: number): void
+declare function rasen_bind_hidden(obj: number, sig: number, equals: number): void
 
 // ─── Cells ─────────────────────────────────────────────────────────────────
 //
@@ -81,7 +81,7 @@ export function get(sig: number): number {
 }
 
 /** Write a cell. */
-export function set(sig: number, value: number): any {
+export function set(sig: number, value: number): void {
   rasen_signal_set(sig, value)
 }
 
@@ -92,7 +92,7 @@ export function set(sig: number, value: number): any {
  * effect, or a derived value the compiler could not see. `bindText` uses it
  * internally, so the common case never calls it directly.
  */
-export function observe(sig: number, fn: () => any): any {
+export function observe(sig: number, fn: () => void): void {
   rasen_observe(sig, fn)
 }
 
@@ -110,7 +110,7 @@ export function observe(sig: number, fn: () => any): any {
  * cannot prove gets no observation, so the caller must pass a
  * `bindTextOn` form instead.
  */
-export function bindText(widget: number, render: () => string, ...cells: number[]): any {
+export function bindText(widget: number, render: () => string, ...cells: number[]): void {
   // The first call writes the current value; the rest are change-driven.
   lv_label_set_text(widget, render())
   for (let i = 0; i < cells.length; i++) {
@@ -124,42 +124,42 @@ export function bindText(widget: number, render: () => string, ...cells: number[
  * This is the hoisted form: one observer, no closure, no string building. It is
  * the single biggest win for a label driven by a counter.
  */
-export function bindInt(widget: number, sig: number, format: string): any {
+export function bindInt(widget: number, sig: number, format: string): void {
   rasen_bind_label_int(widget, sig, format)
 }
 
 /** Write a widget's text once. The hoisted form of a constant binding. */
-export function setText(widget: number, text: string): any {
+export function setText(widget: number, text: string): void {
   lv_label_set_text(widget, text)
 }
 
 /** Bind a bar's value to a cell. */
-export function bindBarValue(widget: number, sig: number): any {
+export function bindBarValue(widget: number, sig: number): void {
   rasen_bind_bar_value(widget, sig)
 }
 
 /** Bind a slider's value to a cell. */
-export function bindSliderValue(widget: number, sig: number): any {
+export function bindSliderValue(widget: number, sig: number): void {
   rasen_bind_slider_value(widget, sig)
 }
 
 /** Bind an arc's value to a cell. */
-export function bindArcValue(widget: number, sig: number): any {
+export function bindArcValue(widget: number, sig: number): void {
   rasen_bind_arc_value(widget, sig)
 }
 
 /** Write a bar's value once. */
-export function setBarValue(widget: number, value: number): any {
+export function setBarValue(widget: number, value: number): void {
   rasen_set_bar_value(widget, value)
 }
 
 /** Write a slider's value once. */
-export function setSliderValue(widget: number, value: number): any {
+export function setSliderValue(widget: number, value: number): void {
   rasen_set_slider_value(widget, value)
 }
 
 /** Write an arc's value once. */
-export function setArcValue(widget: number, value: number): any {
+export function setArcValue(widget: number, value: number): void {
   rasen_set_arc_value(widget, value)
 }
 
@@ -176,17 +176,17 @@ export function setArcValue(widget: number, value: number): any {
  * bindHidden(sensorsPage, page, 1)
  * ```
  */
-export function bindHidden(widget: number, sig: number, equals: number): any {
+export function bindHidden(widget: number, sig: number, equals: number): void {
   rasen_bind_hidden(widget, sig, equals)
 }
 
 /** Attach a click handler. */
-export function bindClick(widget: number, handler: () => any): any {
+export function bindClick(widget: number, handler: () => void): void {
   rasen_on_click_closure(widget, handler)
 }
 
 /** Attach a change handler. */
-export function bindChange(widget: number, handler: () => any): any {
+export function bindChange(widget: number, handler: () => void): void {
   rasen_on_change_closure(widget, handler)
 }
 
@@ -204,7 +204,7 @@ export function bindChange(widget: number, handler: () => any): any {
  * The overload is the whole point: the same call site works either way, so
  * turning hoisting off is a compiler flag rather than a source change.
  */
-export function applyStyle(widget: number, style: number | string): any {
+export function applyStyle(widget: number, style: number | string): void {
   // Two entry points rather than a `typeof` branch: FireflyTS compiles a union
   // parameter to a tagged value, and the tag check is not reliable enough to
   // dispatch on. The compiler knows which form it emitted, so it calls the
@@ -217,12 +217,12 @@ export function applyStyle(widget: number, style: number | string): any {
 }
 
 /** Apply a hoisted style table by index. */
-export function applyStyleId(widget: number, styleId: number): any {
+export function applyStyleId(widget: number, styleId: number): void {
   rasen_apply_style(widget, styleId)
 }
 
 /** Apply a style by class string, resolved at runtime. */
-export function applyStyleName(widget: number, className: string): any {
+export function applyStyleName(widget: number, className: string): void {
   rasen_style_apply_named(widget, className)
 }
 
@@ -239,6 +239,6 @@ export function applyStyleName(widget: number, className: string): any {
  * Called for buttons, sliders and switches — anything the user can act on. A
  * label or a bar is not focusable: there is nothing to do to it.
  */
-export function focusAdd(widget: number): any {
+export function focusAdd(widget: number): void {
   rasen_focus_add(widget)
 }

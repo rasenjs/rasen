@@ -53,18 +53,18 @@ import type { CanvasSurface } from '@rasenjs/canvas-2d/src/types-core'
 
 
 declare function rasen_canvas_create(w: number, h: number): number
-declare function rasen_canvas_band(c: number, index: number): any
+declare function rasen_canvas_band(c: number, index: number): void
 declare function rasen_canvas_band_count(c: number): number
 declare function rasen_canvas_widget(c: number): number
-declare function rasen_canvas_reparent_all(c: number, parent: number): any
-declare function rasen_canvas_flush(c: number): any
-declare function rasen_canvas_schedule(cb: () => any): any
-declare function rasen_canvas_save(c: number): any
-declare function rasen_canvas_restore(c: number): any
-declare function rasen_canvas_reset_transform(c: number): any
-declare function rasen_canvas_translate(c: number, x: number, y: number): any
-declare function rasen_canvas_scale(c: number, sx: number, sy: number): any
-declare function rasen_canvas_rotate(c: number, radians: number): any
+declare function rasen_canvas_reparent_all(c: number, parent: number): void
+declare function rasen_canvas_flush(c: number): void
+declare function rasen_canvas_schedule(cb: () => void): void
+declare function rasen_canvas_save(c: number): void
+declare function rasen_canvas_restore(c: number): void
+declare function rasen_canvas_reset_transform(c: number): void
+declare function rasen_canvas_translate(c: number, x: number, y: number): void
+declare function rasen_canvas_scale(c: number, sx: number, sy: number): void
+declare function rasen_canvas_rotate(c: number, radians: number): void
 declare function rasen_canvas_transform(
   c: number,
   a: number,
@@ -73,7 +73,7 @@ declare function rasen_canvas_transform(
   d: number,
   e: number,
   f: number
-): any
+): void
 declare function rasen_canvas_set_transform(
   c: number,
   a: number,
@@ -82,25 +82,25 @@ declare function rasen_canvas_set_transform(
   d: number,
   e: number,
   f: number
-): any
-declare function rasen_canvas_set_alpha(c: number, alpha: number): any
-declare function rasen_canvas_set_fill(c: number, rgb: number): any
-declare function rasen_canvas_set_stroke(c: number, rgb: number): any
-declare function rasen_canvas_set_line_width(c: number, w: number): any
-declare function rasen_canvas_set_font_size(c: number, px: number): any
-declare function rasen_canvas_set_text_align(c: number, align: number): any
-declare function rasen_canvas_set_text_baseline(c: number, baseline: number): any
-declare function rasen_canvas_begin_path(c: number): any
-declare function rasen_canvas_close_path(c: number): any
-declare function rasen_canvas_move_to(c: number, x: number, y: number): any
-declare function rasen_canvas_line_to(c: number, x: number, y: number): any
+): void
+declare function rasen_canvas_set_alpha(c: number, alpha: number): void
+declare function rasen_canvas_set_fill(c: number, rgb: number): void
+declare function rasen_canvas_set_stroke(c: number, rgb: number): void
+declare function rasen_canvas_set_line_width(c: number, w: number): void
+declare function rasen_canvas_set_font_size(c: number, px: number): void
+declare function rasen_canvas_set_text_align(c: number, align: number): void
+declare function rasen_canvas_set_text_baseline(c: number, baseline: number): void
+declare function rasen_canvas_begin_path(c: number): void
+declare function rasen_canvas_close_path(c: number): void
+declare function rasen_canvas_move_to(c: number, x: number, y: number): void
+declare function rasen_canvas_line_to(c: number, x: number, y: number): void
 declare function rasen_canvas_quadratic_to(
   c: number,
   cx: number,
   cy: number,
   x: number,
   y: number
-): any
+): void
 declare function rasen_canvas_bezier_to(
   c: number,
   c1x: number,
@@ -109,7 +109,7 @@ declare function rasen_canvas_bezier_to(
   c2y: number,
   x: number,
   y: number
-): any
+): void
 declare function rasen_canvas_arc(
   c: number,
   x: number,
@@ -118,17 +118,17 @@ declare function rasen_canvas_arc(
   a0: number,
   a1: number,
   ccw: boolean
-): any
-declare function rasen_canvas_rect(c: number, x: number, y: number, w: number, h: number): any
-declare function rasen_canvas_fill(c: number): any
-declare function rasen_canvas_stroke(c: number): any
-declare function rasen_canvas_clear(c: number): any
-declare function rasen_canvas_fill_rect(c: number, x: number, y: number, w: number, h: number): any
-declare function rasen_canvas_stroke_rect(c: number, x: number, y: number, w: number, h: number): any
-declare function rasen_canvas_fill_circle(c: number, x: number, y: number, r: number): any
-declare function rasen_canvas_stroke_circle(c: number, x: number, y: number, r: number): any
-declare function rasen_canvas_fill_text(c: number, text: string, x: number, y: number): any
-declare function rasen_canvas_measure_text(c: number, text: string, w: number, h: number): any
+): void
+declare function rasen_canvas_rect(c: number, x: number, y: number, w: number, h: number): void
+declare function rasen_canvas_fill(c: number): void
+declare function rasen_canvas_stroke(c: number): void
+declare function rasen_canvas_clear(c: number): void
+declare function rasen_canvas_fill_rect(c: number, x: number, y: number, w: number, h: number): void
+declare function rasen_canvas_stroke_rect(c: number, x: number, y: number, w: number, h: number): void
+declare function rasen_canvas_fill_circle(c: number, x: number, y: number, r: number): void
+declare function rasen_canvas_stroke_circle(c: number, x: number, y: number, r: number): void
+declare function rasen_canvas_fill_text(c: number, text: string, x: number, y: number): void
+declare function rasen_canvas_measure_text(c: number, text: string, w: number, h: number): void
 
 // ─── Colour parsing ────────────────────────────────────────────────────────
 
@@ -230,14 +230,14 @@ export interface DeviceContext2D {
   readonly canvas: CanvasSurface
 
   // State
-  save(): any
-  restore(): any
-  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): any
-  resetTransform(): any
-  transform(a: number, b: number, c: number, d: number, e: number, f: number): any
-  translate(x: number, y: number): any
-  scale(sx: number, sy: number): any
-  rotate(radians: number): any
+  save(): void
+  restore(): void
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void
+  resetTransform(): void
+  transform(a: number, b: number, c: number, d: number, e: number, f: number): void
+  translate(x: number, y: number): void
+  scale(sx: number, sy: number): void
+  rotate(radians: number): void
 
   // Style
   fillStyle: string
@@ -252,12 +252,12 @@ export interface DeviceContext2D {
   textBaseline: string
 
   // Paths
-  beginPath(): any
-  closePath(): any
-  moveTo(x: number, y: number): any
-  lineTo(x: number, y: number): any
-  quadraticCurveTo(cx: number, cy: number, x: number, y: number): any
-  bezierCurveTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): any
+  beginPath(): void
+  closePath(): void
+  moveTo(x: number, y: number): void
+  lineTo(x: number, y: number): void
+  quadraticCurveTo(cx: number, cy: number, x: number, y: number): void
+  bezierCurveTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): void
   /**
    * Angles are **radians**, as in the browser API.
    *
@@ -265,8 +265,8 @@ export interface DeviceContext2D {
    * FP argument registers the AOT caller does not fill — so the binding scales
    * by 1000 on the way in. Callers write the browser form, `0` to `Math.PI * 2`.
    */
-  arc(x: number, y: number, r: number, a0: number, a1: number, counterclockwise?: boolean): any
-  arcTo(x1: number, y1: number, x2: number, y2: number, r: number): any
+  arc(x: number, y: number, r: number, a0: number, a1: number, counterclockwise?: boolean): void
+  arcTo(x1: number, y1: number, x2: number, y2: number, r: number): void
   ellipse(
     x: number,
     y: number,
@@ -276,22 +276,22 @@ export interface DeviceContext2D {
     a0: number,
     a1: number,
     counterclockwise?: boolean
-  ): any
-  rect(x: number, y: number, w: number, h: number): any
-  clip(): any
+  ): void
+  rect(x: number, y: number, w: number, h: number): void
+  clip(): void
 
   // Drawing
-  fill(): any
-  stroke(): any
-  fillRect(x: number, y: number, w: number, h: number): any
-  strokeRect(x: number, y: number, w: number, h: number): any
-  clearRect(x: number, y: number, w: number, h: number): any
-  fillText(text: string, x: number, y: number, maxWidth?: number): any
-  strokeText(text: string, x: number, y: number, maxWidth?: number): any
+  fill(): void
+  stroke(): void
+  fillRect(x: number, y: number, w: number, h: number): void
+  strokeRect(x: number, y: number, w: number, h: number): void
+  clearRect(x: number, y: number, w: number, h: number): void
+  fillText(text: string, x: number, y: number, maxWidth?: number): void
+  strokeText(text: string, x: number, y: number, maxWidth?: number): void
   measureText(text: string): { width: number; height: number }
-  drawImage(image: any, dx: number, dy: number, dw?: number, dh?: number): any
+  drawImage(image: any, dx: number, dy: number, dw?: number, dh?: number): void
   getImageData(sx: number, sy: number, sw: number, sh: number): any
-  putImageData(imageData: any, dx: number, dy: number): any
+  putImageData(imageData: any, dx: number, dy: number): void
 
   // Members `Context2D` carries that this surface has no way to honour. The
   // slots exist so the layout matches; nothing writes through them.
@@ -312,16 +312,16 @@ export interface DeviceContext2D {
   fontVariantCaps: string
   textRendering: string
   getLineDash(): number[]
-  setLineDash(segments: number[]): any
+  setLineDash(segments: number[]): void
   createLinearGradient(x0: number, y0: number, x1: number, y1: number): any
   createRadialGradient(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): any
   createConicGradient(startAngle: number, x: number, y: number): any
   createPattern(image: any, repetition: string): any
   isPointInPath(x: number, y: number): number
   isPointInStroke(x: number, y: number): number
-  drawFocusIfNeeded(element: any): any
-  roundRect(x: number, y: number, w: number, h: number, radii?: any): any
-  reset(): any
+  drawFocusIfNeeded(element: any): void
+  roundRect(x: number, y: number, w: number, h: number, radii?: any): void
+  reset(): void
   getTransform(): any
 
   // The surface handle. `Context2D` has no equivalent, so it is last: every
@@ -541,7 +541,7 @@ declare function rasen_canvas_arc_to(
   x2: number,
   y2: number,
   r: number
-): any
+): void
 
 /** Measure text, unpacked from the C side's packed result. */
 function measureTextPacked(handle: number, text: string): { width: number; height: number } {
@@ -637,7 +637,7 @@ export function createCanvasHandle(width: number, height: number): number {
  * The surface is one widget per band, so the single-widget reparent the host
  * used to call would leave all but the first strip outside the container.
  */
-export function reparentCanvas(handle: number, parent: number): any {
+export function reparentCanvas(handle: number, parent: number): void {
   rasen_canvas_reparent_all(handle, parent)
 }
 
@@ -657,12 +657,12 @@ export function canvasBandCount(handle: number): number {
 }
 
 /** Select the band the next draw lands in. */
-export function selectCanvasBand(handle: number, index: number): any {
+export function selectCanvasBand(handle: number, index: number): void {
   rasen_canvas_band(handle, index)
 }
 
 /** Mark the surface dirty so LVGL re-blits it. */
-export function flushCanvas(ctx: DeviceContext2D): any {
+export function flushCanvas(ctx: DeviceContext2D): void {
   rasen_canvas_flush(ctx.handle)
 }
 

@@ -30,7 +30,7 @@ import type { Context2D } from '@rasenjs/canvas-2d/src/types-core'
 import { createCanvasHandle, createContext, canvasWidget, flushCanvas, scheduleFrame, canvasBandCount, selectCanvasBand, reparentCanvas } from './canvas'
 import { DeviceContext2D } from './canvas'
 
-declare function rasen_canvas_reparent(widget: number, parent: number): any
+declare function rasen_canvas_reparent(widget: number, parent: number): void
 
 export interface LvglCanvasProps {
   width: number
@@ -69,7 +69,7 @@ export let frameHandleCanvas = 0
 export function canvas(
   width: number,
   height: number,
-  children: Array<(parent: CanvasNode) => any>
+  children: Array<(parent: CanvasNode) => void>
 ): (parent: number) => number {
   // Plain scalars and closures as direct arguments: no props object in
   // between. An interface the compiler has not registered falls to the
@@ -107,7 +107,7 @@ export function canvas(
     // A conditional child (`{alive === 0 ? <text/> : null}`) puts a null in the
     // list, and calling it would jump to the null sentinel. Skip those.
     for (let i = 0; i < children.length; i++) {
-      const mount: (parent: CanvasNode) => any = children[i]
+      const mount: (parent: CanvasNode) => void = children[i]
       if (mount === null || mount === undefined) continue
       mount(root)
     }
@@ -155,7 +155,7 @@ export let frameRoot: CanvasNode | undefined = undefined
  * animation asks for a frame instead of arming its own timer, and re-arms from
  * inside the callback to keep going.
  */
-export let frameCallback: (() => any) | undefined = undefined
+export let frameCallback: (() => void) | undefined = undefined
 
 /**
  * Run `cb` once on the next frame.
@@ -165,7 +165,7 @@ export let frameCallback: (() => any) | undefined = undefined
  * Re-arm from inside it to keep going; there is no cancel, because a canvas
  * lives as long as the screen does.
  */
-export function requestFrame(cb: () => any): any {
+export function requestFrame(cb: () => void): void {
   frameCallback = cb
 }
 
@@ -192,7 +192,7 @@ function lvglSchedule(cb: (now: number) => void): () => void {
   return noopCancel
 }
 
-function noopCancel(): any {}
+function noopCancel(): void {}
 
 /**
  * The closures this host has handed to C.
@@ -204,20 +204,20 @@ function noopCancel(): any {}
  * died. Rooting them in module-level slots keeps the collector honest; the
  * slots live as long as the canvas does, which is as long as the closures do.
  */
-export let rootedFrameTick: (() => any) | undefined = undefined
-export let frameHandle: (() => any) | undefined = undefined
+export let rootedFrameTick: (() => void) | undefined = undefined
+export let frameHandle: (() => void) | undefined = undefined
 
 /**
  * Schedule the rooted frame closure, never a fresh reference: a new thunk
  * object per call site would be unrooted and could die mid-animation.
  */
-function scheduleFrameFrame(): any {
+function scheduleFrameFrame(): void {
   const h = frameHandle
   if (h !== undefined) scheduleFrame(h)
 }
 
 /** Draw the whole scene into whichever band is currently selected. */
-function drawBand(ctx: DeviceContext2D): any {
+function drawBand(ctx: DeviceContext2D): void {
   // `RenderContext.draw` clears the surface itself, so clearing here as well
   // wrote every band twice before the scene had drawn anything. The hook is
   // expected to paint its own background (a canvas has no alpha channel, so
@@ -230,9 +230,6 @@ function drawBand(ctx: DeviceContext2D): any {
 /** The callback `RenderContext` wants run on the next tick. */
 export let pendingFrame: ((now: number) => void) | undefined = undefined
 
-/** Index of the band being drawn; 0 means the frame has just started. */
-let bandIndex = 0
-
 /**
  * One frame. Called by the C timer, not by a closure.
  *
@@ -240,7 +237,7 @@ let bandIndex = 0
  * which is what lets the frame be blitted immediately afterwards. A deferred
  * draw would clear the buffer after the hook had already painted into it.
  */
-function frameTick(): any {
+function frameTick(): void {
   const ctx = frameCtx
   if (ctx === undefined) return
   // The app's frame callback runs once per frame, before anything is drawn, so
@@ -262,7 +259,6 @@ function frameTick(): any {
   // exactly as a browser canvas would.
   const bands = canvasBandCount(frameHandleCanvas)
   for (let i = 0; i < bands; i++) {
-    bandIndex = i
     selectCanvasBand(frameHandleCanvas, i)
     drawBand(ctx)
     flushCanvas(ctx)
