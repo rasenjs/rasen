@@ -448,3 +448,61 @@ describe('lowerToTs — compound assignment', () => {
     expect(code).not.toContain('page.value')
   })
 })
+
+describe('lowerToTs — local declarations', () => {
+  it('hoists a function declared inside the component', () => {
+    // The component body is replaced by the emitted builder, so a local
+    // `function` would vanish and `onFrame={tick}` would reach FireflyTS as an
+    // undefined identifier.
+    const code = lowerOk(`
+      const App = com(() => {
+        const n = ref(0)
+        function bump(): any { n.value = n.value + 1 }
+        return <button onClick={() => bump()}><label>a</label></button>
+      })
+      run(App)
+    `)
+    expect(code).toContain('function bump(): any {')
+    expect(code).toContain('set(n, get(n) + 1)')
+  })
+
+  it('hoists a helper declared inside the component', () => {
+    const code = lowerOk(`
+      const App = com(() => {
+        const n = ref(0)
+        const twice = (): number => n.value * 2
+        return <label>{twice()}</label>
+      })
+      run(App)
+    `)
+    expect(code).toContain('const twice = (): number => get(n) * 2')
+  })
+
+  it('leaves ref() bindings to the signal table', () => {
+    const code = lowerOk(`
+      const App = com(() => {
+        const n = ref(0)
+        return <label>{n.value}</label>
+      })
+      run(App)
+    `)
+    expect(code).toContain('export let n: number = 0')
+    expect(code).not.toContain('const n = ref(0)')
+  })
+
+  it('rewrites a bare signal read as the whole right-hand side', () => {
+    // `a.value = b.value` has no operator to hang the rewrite on, so the
+    // right-hand side is the signal read itself.
+    const code = lowerOk(`
+      const App = com(() => {
+        const a = ref(0)
+        const b = ref(0)
+        function copy(): any { a.value = b.value }
+        return <label>{a.value}</label>
+      })
+      run(App)
+    `)
+    expect(code).toContain('set(a, get(b))')
+    expect(code).not.toContain('b.value')
+  })
+})

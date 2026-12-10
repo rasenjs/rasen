@@ -376,6 +376,10 @@ function rewriteDeep(
   node: BabelTypes.Node,
   isSignalValue: (n: BabelTypes.Node) => string | null
 ): string {
+  // The root is tested too: `x.value` as a whole right-hand side is a signal
+  // read, and `walk` only ever visits children.
+  const root = rewriteNode(node, isSignalValue)
+  if (root) return generate(root).code
   const clone = JSON.parse(JSON.stringify(node)) as BabelTypes.Node
   const walk = (n: BabelTypes.Node): void => {
     for (const key of Object.keys(n) as (keyof typeof n)[]) {
@@ -892,6 +896,90 @@ function collectHelpers(fn: BabelTypes.Node): Map<string, BabelTypes.Node> {
   return out
 }
 
+/** The statements of a component's body, unwrapping `com(() => …)`. */
+function componentStatements(fn: BabelTypes.Node): BabelTypes.Statement[] {
+  if (
+    fn.type === 'CallExpression' &&
+    fn.callee.type === 'Identifier' &&
+    fn.callee.name === 'com' &&
+    fn.arguments.length > 0
+  ) {
+    return componentStatements(fn.arguments[0] as BabelTypes.Node)
+  }
+  const body =
+    fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression'
+      ? fn.body
+      : fn.type === 'FunctionDeclaration'
+        ? fn.body
+        : null
+  if (!body || body.type !== 'BlockStatement') return []
+  return body.body as BabelTypes.Statement[]
+}
+
+/**
+ * Drop comments from a cloned node.
+ *
+ * Babel attaches a leading comment to the statement *and* to its first child,
+ * so generating a clone prints it twice. The hoisted copy is a translation of
+ * the original, not a second copy of its documentation.
+ */
+function stripComments(n: BabelTypes.Node): void {
+  const walk = (node: BabelTypes.Node): void => {
+    const rec = node as unknown as Record<string, unknown>
+    delete rec.leadingComments
+    delete rec.trailingComments
+    delete rec.innerComments
+    for (const key of Object.keys(rec)) {
+      if (key === 'loc' || key === 'start' || key === 'end' || key === 'type') continue
+      const value = rec[key]
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item && typeof item === 'object' && 'type' in item) walk(item as BabelTypes.Node)
+        }
+      } else if (value && typeof value === 'object' && 'type' in value) {
+        walk(value as BabelTypes.Node)
+      }
+    }
+  }
+  walk(n)
+}
+
+/** Is this declarator a `ref(...)` binding, which becomes a signal? */
+function isRefDeclarator(d: BabelTypes.VariableDeclarator): boolean {
+  if (d.id.type !== 'Identifier' || !d.init) return false
+  if (d.init.type !== 'CallExpression') return false
+  return d.init.callee.type === 'Identifier' && d.init.callee.name === 'ref'
+}
+
+/**
+ * Hoist a component's local declarations to module level.
+ *
+ * Only `ref()` bindings stay behind: they become signals, which the builder
+ * assigns. Everything else — helper functions, constants, the frame and key
+ * callbacks — is emitted as a module-level declaration with its signal reads
+ * rewritten, because the component body itself is discarded.
+ */
+function hoistLocals(ctx: Ctx, fn: BabelTypes.Node): string {
+  const out: string[] = []
+  for (const stmt of componentStatements(fn)) {
+    if (stmt.type === 'FunctionDeclaration' && stmt.id) {
+      const clone = JSON.parse(JSON.stringify(stmt)) as BabelTypes.Node
+      stripComments(clone)
+      rewriteChildren(ctx, clone)
+      out.push(generate(clone).code)
+      continue
+    }
+    if (stmt.type !== 'VariableDeclaration') continue
+    const clone = JSON.parse(JSON.stringify(stmt)) as BabelTypes.VariableDeclaration
+    clone.declarations = clone.declarations.filter((d) => !isRefDeclarator(d))
+    if (clone.declarations.length === 0) continue
+    stripComments(clone)
+    rewriteChildren(ctx, clone)
+    out.push(generate(clone).code)
+  }
+  return out.join('\n')
+}
+
 /** Does this top-level statement declare `name`? */
 function declaresName(stmt: BabelTypes.Statement, name: string): boolean {
   if (stmt.type === 'ExportNamedDeclaration') {
@@ -1160,10 +1248,28 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     // in arithmetic, so the dynamic boxing path is not reached.
     const closureDecls = ctx.closures.map((c) => `export let ${c}: any = 0`).join('\n')
     const roots = ctx.gcRoots.map((slot) => `export let ${slot}: any = 0`).join('\n')
-    const replacement = parse(
-      `${signalDecls}\n${widgetDecls}\n${closureDecls}\n${roots}\nexport function ${name}(root: number): any {\n${ctx.lines.join('\n')}\n}`,
-      { sourceType: 'module', plugins: ['typescript'] }
-    ).program.body
+    // Local declarations are hoisted to module level.
+    //
+    // The component body is replaced by the emitted builder, so anything
+    // declared inside it other than a `ref()` would vanish — `onFrame={tick}`
+    // then reaches FireflyTS as an undefined identifier. Signals are already
+    // module-level globals, so a hoisted function reads them through the same
+    // `get()` the JSX does.
+    const hoisted = hoistLocals(ctx, fn)
+    // Joined rather than interpolated: hoisted code can contain backticks (a
+    // template literal in a helper), which would end the template.
+    const source = [
+      signalDecls,
+      widgetDecls,
+      closureDecls,
+      roots,
+      hoisted,
+      `export function ${name}(root: number): any {\n${ctx.lines.join('\n')}\n}`,
+    ].join('\n')
+    const replacement = parse(source, {
+      sourceType: 'module',
+      plugins: ['typescript'],
+    }).program.body
 
     const idx = ast.program.body.findIndex((stmt) => declaresName(stmt, name))
     if (idx >= 0) {
