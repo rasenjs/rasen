@@ -577,19 +577,19 @@ describe('lowerToTs — the canvas surface API', () => {
     expect(code).toContain('canvas(240, 320, [')
   })
 
-  it('points the host subpath at the staged module', () => {
-    // The app writes `@rasenjs/lvgl/host`, which the editor can resolve; the
+  it('points a host subpath at the staged module', () => {
+    // The app writes `@rasenjs/lvgl/input`, which the editor can resolve; the
     // generated file links against the copy the build stages beside it.
     const code = lowerOk(`
-      import { bindButton } from '@rasenjs/lvgl/host'
+      import { bindInput } from '@rasenjs/lvgl/input'
       const App = com(() => {
-        bindButton(function (b: number) {})
+        bindInput(function (c: number, e: number) {})
         return <div><canvas width={240} height={320} /></div>
       })
       run(App)
     `)
-    expect(code).toContain("import { bindButton } from './canvas-host';")
-    expect(code).not.toContain('@rasenjs/lvgl/host')
+    expect(code).toContain("import { bindInput } from './input';")
+    expect(code).not.toContain('@rasenjs/lvgl/input')
   })
 
   it('imports requestFrame when the app asks for a frame', () => {

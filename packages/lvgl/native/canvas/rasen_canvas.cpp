@@ -803,9 +803,6 @@ extern "C" void rasen_focus_add(lv_obj_t *obj);
 extern "C" void rasen_focus_set_key_sink(lv_obj_t *obj);
 
 namespace {
-/** The AOT key callback, if the canvas declared `onKey`. */
-void *s_key_cb = nullptr;
-
 /**
  * Tell LVGL this band's widget covers its own area opaquely.
  *
@@ -828,33 +825,8 @@ static void canvas_cover_check_cb(lv_event_t *e) {
     lv_event_set_cover_res(e, LV_COVER_RES_COVER);
 }
 
-/**
- * LVGL key event -> AOT callback.
- *
- * The canvas takes focus as one widget, so the focus ring's navigation keys
- * arrive here instead of moving to a neighbour. `LV_KEY_UP`/`LV_KEY_ENTER` are
- * passed through as their LVGL codes; the game decides what they mean.
- */
-void canvas_key_event_cb(lv_event_t *e) {
-    void *cb = s_key_cb;
-    if (!cb) return;
-    const uint32_t key = lv_event_get_key(e);
-    ff$call(cb, (long)key, 0, 0, 0);
-}
 } // namespace
 
-void rasen_canvas_on_key(void *widget, void *handler) {
-    if (!widget) return;
-    s_key_cb = handler;
-    // `lv_canvas` is not clickable by default, and an object that is not
-    // clickable cannot take focus, so it would never receive a key event.
-    lv_obj_add_flag((lv_obj_t *)widget, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb((lv_obj_t *)widget, canvas_key_event_cb, LV_EVENT_KEY, NULL);
-    rasen_focus_add((lv_obj_t *)widget);
-    // Take the arrow keys away from the focus ring: a game wants UP to flap,
-    // not to tab to the next widget.
-    rasen_focus_set_key_sink((lv_obj_t *)widget);
-}
 
 void rasen_canvas_schedule(void *cb) {
     if (!cb) return;

@@ -33,14 +33,15 @@
  *
  * ## Input
  *
- * The board has three buttons and no touchscreen, so the host synthesises a
- * pointer: UP and DOWN move it, OK presses at it. The canvas takes the same
- * four handlers a DOM `<canvas>` does, and a press that lands on no shape is a
- * press on the surface — which is all this game needs.
+ * The board has three buttons and no touchscreen, and the framework does not
+ * pretend otherwise: there is no pointer to synthesise and no `onClick` to
+ * write. `bindInput` carries the board's own `(code, event)` pair, and the
+ * codes below are this board's.
  */
 import { com } from '@rasenjs/core'
 import { run } from '@rasenjs/lvgl'
-import { BUTTON_OK, BUTTON_UP, bindButton, requestFrame } from '@rasenjs/lvgl/host'
+import { requestFrame } from '@rasenjs/lvgl/host'
+import { bindInput } from '@rasenjs/lvgl/input'
 import { ref } from '@rasenjs/reactive-signals'
 // `<canvas>`, `<rect>`, `<circle>`, `<polygon>` and `<text>` need no import:
 // they are the host's intrinsic tags, and the compiler emits the imports its
@@ -75,6 +76,18 @@ const PIPE_GAP = 78
 const PIPE_SPEED = 160 // 1.6 px per frame
 const BIRD_X = 64
 const BIRD_R = 11
+
+// ─── This board's input ───────────────────────────────────────────────────
+//
+// The framework carries `(code, event)` and nothing else: which buttons a board
+// has is the board's business. These are the FoloToy AI Passport's, matching
+// `bsp_btn_t` and `bsp_btn_ev_t` in its BSP.
+
+const BUTTON_UP = 0
+const BUTTON_DOWN = 1
+const BUTTON_OK = 2
+/** The press, not the release: a game reacts on the way down. */
+const EVENT_PRESS = 0
 
 // ─── The game ──────────────────────────────────────────────────────────────
 
@@ -230,10 +243,12 @@ const App = com(() => {
     birdV.value = FLAP
   }
 
-  // Input is the board's, not the canvas's: the device has three buttons and
-  // no pointer, so the app subscribes to them once.
-  bindButton(function (button: number) {
-    if (button === BUTTON_UP || button === BUTTON_OK) flap()
+  // Input is the board's, not the canvas's. The framework does not know what a
+  // button is, so the codes below are this board's own — the FoloToy AI
+  // Passport's three-button ADC ladder, as its BSP reports them.
+  bindInput(function (code: number, event: number) {
+    if (event !== EVENT_PRESS) return
+    if (code === BUTTON_UP || code === BUTTON_OK) flap()
   })
 
   // Start the loop at mount. A bare call in the component body is emitted into

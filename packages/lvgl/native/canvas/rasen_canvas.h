@@ -76,7 +76,6 @@ void rasen_canvas_band(rasen_canvas_t *c, int32_t index);
  */
 void rasen_canvas_schedule(void *cb);
 /** Install the key callback and put the canvas in the focus ring. */
-void rasen_canvas_on_key(void *widget, void *handler);
 
 /** Destroy the surface and its widget. */
 void rasen_canvas_destroy(rasen_canvas_t *c);

@@ -160,6 +160,18 @@ const CANVAS_COMPONENTS = new Set([
 ])
 
 /**
+ * Package subpaths that name a module the build stages beside the output.
+ *
+ * The app writes `@rasenjs/lvgl/host`, which is what a reader expects and what
+ * the editor can resolve; the generated file links against the copy the build
+ * puts next to it.
+ */
+const STAGED_MODULES: Record<string, string> = {
+  '@rasenjs/lvgl/host': './canvas-host',
+  '@rasenjs/lvgl/input': './input',
+}
+
+/**
  * The `<canvas>` host component.
  *
  * The staged path, not `@rasenjs/lvgl`: the generated file is linked against
@@ -1426,7 +1438,8 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
   // moves to `./canvas-host`.
   ast.program.body = ast.program.body.map((stmt) => {
     if (stmt.type !== 'ImportDeclaration') return stmt
-    if (stmt.source.value !== '@rasenjs/lvgl/host') return stmt
+    const staged = STAGED_MODULES[stmt.source.value]
+    if (staged === undefined) return stmt
     const names = stmt.specifiers
       .map((sp) => {
         if (sp.type !== 'ImportSpecifier') return sp.local.name
@@ -1434,7 +1447,7 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
         return imported === sp.local.name ? imported : `${imported} as ${sp.local.name}`
       })
       .join(', ')
-    return parse(`import { ${names} } from '${CANVAS_HOST_MODULE}';`, {
+    return parse(`import { ${names} } from '${staged}';`, {
       sourceType: 'module',
       plugins: ['typescript'],
     }).program.body[0] as BabelTypes.Statement

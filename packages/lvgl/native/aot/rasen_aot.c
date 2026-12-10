@@ -1203,6 +1203,28 @@ void rasen_focus_activate(void) {
     lv_obj_send_event(focused, LV_EVENT_CLICKED, NULL);
 }
 
+/**
+ * The app's input handler, if it subscribed.
+ *
+ * The runtime does not name the board's inputs. A three-button ADC ladder, a
+ * touchscreen and a rotary encoder are all "input", and which one a board has
+ * is the board's business — so this carries the platform's own code and event
+ * numbers and lets the app decide what they mean.
+ */
+static void *s_input_handler;
+
+void rasen_input_set_handler(void *handler) {
+    s_input_handler = handler;
+}
+
+bool rasen_input_has_handler(void) {
+    return s_input_handler != NULL;
+}
+
+void rasen_input_dispatch(int32_t code, int32_t event) {
+    if (s_input_handler) ff$callA(s_input_handler, code, event, 0, 0);
+}
+
 /** The widget that wants raw keys instead of focus navigation, if any. */
 static lv_obj_t *s_key_sink;
 

@@ -70,29 +70,25 @@ static void button_task(void *arg) {
             ESP_LOGW(TAG, "LVGL lock timeout, dropping event");
             continue;
         }
-        // A widget that took the keys (a canvas) gets them raw: a game wants
-        // UP to flap, not to tab to the next widget.
-        uint32_t key = 0;
-        switch (msg.btn) {
-            case BSP_BTN_UP: key = LV_KEY_UP; break;
-            case BSP_BTN_DOWN: key = LV_KEY_DOWN; break;
-            case BSP_BTN_OK: key = LV_KEY_ENTER; break;
-        }
-        // A key sink is a game, and a game reacts to the press. It must not also
-        // see the CLICK that the same physical press produces on release: that
-        // dispatched the key twice and every tap flapped twice, which read as
-        // the bird jumping on its own.
+        // An app that subscribed to input owns the buttons.
         //
-        // Focus navigation is the mirror image. It wants the CLICK only —
-        // acting on PRESS would move the ring on the way down and again on the
-        // way up.
-        const bool is_press = msg.ev == BSP_BTN_PRESS;
-        const bool sink = rasen_focus_is_key_sink(rasen_focus_focused());
-        if (sink) {
-            // `rasen_focus_key_sink` dispatches the key as a side effect, so it
-            // is only called for the event that should reach the game.
-            if (is_press) (void)rasen_focus_key_sink(rasen_focus_focused(), key);
+        // The runtime does not know what the board's inputs are, so it forwards
+        // the platform's own `(code, event)` pair and the app decides. Both
+        // PRESS and CLICK are forwarded: a game reacts to the press, a menu to
+        // the click, and only the app knows which it is.
+        if (rasen_input_has_handler()) {
+            if (msg.ev == BSP_BTN_PRESS || msg.ev == BSP_BTN_CLICK) {
+                rasen_input_dispatch((int32_t)msg.btn, (int32_t)msg.ev);
+            }
         } else {
+            // No subscriber: the buttons drive the focus ring, which is what
+            // makes a paged UI usable with three buttons and no touchscreen.
+            // CLICK only — acting on PRESS would move the ring on the way down
+            // and again on the way up.
+            if (msg.ev != BSP_BTN_CLICK) {
+                bsp_lvgl_unlock();
+                continue;
+            }
             switch (msg.btn) {
                 case BSP_BTN_UP:
                     rasen_focus_prev();

@@ -713,29 +713,41 @@ writes is on screen in the same frame. It is deliberately *not* a scene node: a
 node is visited once per band, and a simulation stepped three times per frame
 runs at three times its intended rate.
 
-Input is not on the canvas at all.
+Input is not on the canvas at all, and the framework does not name the board's
+inputs either.
 
 A canvas is a drawing surface; it does not know what a button is. Putting
 `onClick` on it would mean synthesising a pointer the board does not have, and
-every canvas would restate the device's input capabilities. The board's three
-buttons are a host concern, so the app subscribes to them once:
+every canvas would restate the device's capabilities. But naming the buttons in
+the framework is the same mistake one level up: a three-button ADC ladder, a
+touchscreen and a rotary encoder are all "input", and which one a board has is
+the board's business.
+
+So the channel carries the platform's own `(code, event)` pair and the app
+decides what it means:
 
 ```ts
-import { BUTTON_OK, BUTTON_UP, bindButton } from '@rasenjs/lvgl/host'
+import { bindInput } from '@rasenjs/lvgl/input'
 
-bindButton(function (button: number) {
-  if (button === BUTTON_UP || button === BUTTON_OK) flap()
+// This board's vocabulary, matching `bsp_btn_t` in its BSP.
+const BUTTON_UP = 0
+const BUTTON_OK = 2
+const EVENT_PRESS = 0
+
+bindInput(function (code: number, event: number) {
+  if (event !== EVENT_PRESS) return
+  if (code === BUTTON_UP || code === BUTTON_OK) flap()
 })
 ```
 
-`bindButton` is global on purpose: one board, one set of buttons, one player.
-The canvas still registers as the focus ring's **key sink**, so the buttons
-reach the app instead of walking the ring — but the key codes are translated
-into `BUTTON_*`, because a key code is not what the app subscribed to.
+`bindInput` is global on purpose: one board, one app. Installing a handler also
+takes the buttons away from the focus ring — a game wants UP to flap, not to tab
+to the next widget — and with no handler installed the ring navigates as usual,
+which is what makes a paged UI usable with three buttons and no touchscreen.
 
-It is spelled `bindButton` and not `onButton` because the AOT linker rejects an
-exported name that starts with `on`: an `on*` callback is module-local by
-design.
+It is spelled `bindInput` and not `onInput` because the AOT linker rejects an
+exported name that starts with `on`: an `on*` callback is a platform weak-symbol
+convention, module-local by design.
 
 ### A press is one event, and it is the press
 
@@ -1044,7 +1056,7 @@ and `rasen_canvas_on_key` therefore hold `void *` and dispatch through
 | Lowering tests | 45 pass (`packages/lvgl/src/aot/__tests__/`) |
 | Canvas on device | 240x320 RGB565 in 2 bands, 25.9 fps, 35 s soak: 0 panics, 0 OOM |
 | Canvas pixels | `sky=58 ground=160 body=219 wing=170 eye=0` — the palette as designed |
-| Canvas input | `bindButton` receives the board's buttons; UP or OK starts the run |
+| Canvas input | `bindInput` receives the board's own codes; UP or OK starts the run |
 | Canvas frame loop | re-arms while a `requestFrame` callback is registered; the game animates without a key press |
 | Canvas text | `fillText` honours `textAlign`; the start and game-over prompts are centred and legible |
 | Canvas glyphs | `lit=22/23/13` pixels in the buffer after the LovyanGFX `setBuffer` fix |

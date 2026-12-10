@@ -458,6 +458,21 @@ void rasen_focus_activate(void);
  * key sink makes the button bridge deliver `LV_KEY_*` codes to `obj` instead of
  * walking the ring. Passing `NULL` gives the ring back.
  */
+/**
+ * Install the app's input handler.
+ *
+ * The handler is called with the platform's own `(code, event)` pair for every
+ * input event. While one is installed the buttons belong to the app: the focus
+ * ring does not also navigate, because a game wants UP to flap, not to tab.
+ */
+void rasen_input_set_handler(void *handler);
+
+/** Whether the app subscribed to input. */
+bool rasen_input_has_handler(void);
+
+/** Deliver one input event to the app's handler. */
+void rasen_input_dispatch(int32_t code, int32_t event);
+
 void rasen_focus_set_key_sink(lv_obj_t *obj);
 
 /**

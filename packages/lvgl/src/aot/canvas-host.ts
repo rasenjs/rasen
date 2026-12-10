@@ -31,7 +31,6 @@ import { createCanvasHandle, createContext, canvasWidget, flushCanvas, scheduleF
 import { DeviceContext2D } from './canvas'
 
 declare function rasen_canvas_reparent(widget: number, parent: number): any
-declare function rasen_canvas_on_key(widget: number, handler: any): any
 
 export interface LvglCanvasProps {
   width: number
@@ -95,16 +94,6 @@ export function canvas(
     // the component was mounted into so they participate in that container's
     // layout. All of them: the surface is one widget per band.
     reparentCanvas(handle, parent)
-    // The key hook is installed before the first frame so a press that arrives
-    // while the opening frame is still drawing is not lost.
-    // Root the closure that C actually holds *before* handing it over. The C
-    // static is invisible to the collector, and an unrooted closure dies in
-    // the next collection — the probe showed its fnId flip from the dispatch
-    // wrapper to whatever was allocated in its place once the game loop had
-    // run a few collections.
-    keyHandle = makeKeyDispatch(keyDispatch)
-    rasen_canvas_on_key(canvasWidgetHandle, keyHandle)
-
     // The scene root comes from `@rasenjs/canvas-2d`, not from a local copy:
     // that package owns the traversal, the dirty flag and the frame schedule,
     // and a second implementation of the same three things is a second set of
@@ -180,66 +169,6 @@ export function requestFrame(cb: () => any): any {
   frameCallback = cb
 }
 
-/**
- * The app's button handler, if it subscribed.
- *
- * One slot, not a list: the board has one set of buttons and the app has one
- * player.
- *
- * Named `bindButton`, not `onButton`: the AOT linker rejects an exported name
- * that starts with `on`, because an `on*` callback is module-local by design. `bindButton` is global on purpose — a canvas is a drawing surface, and
- * asking it what a button means would make every canvas restate the device's
- * input capabilities. The canvas takes focus as a single widget, so the buttons
- * reach the app instead of walking the focus ring.
- */
-export let buttonHandler: ((button: number) => any) | undefined = undefined
-
-/** The board's three buttons, as `bindButton` reports them. */
-export const BUTTON_UP = 0
-export const BUTTON_DOWN = 1
-export const BUTTON_OK = 2
-
-/**
- * Subscribe to the board's buttons.
- *
- * The device has no pointer and no touchscreen, so there is nothing to
- * hit-test: a press is a press, and the app decides what it means. This is the
- * whole input API for a canvas game.
- *
- * ```ts
- * bindButton(function (button: number) {
- *   if (button === BUTTON_OK) flap()
- * })
- * ```
- */
-export function bindButton(cb: (button: number) => any): any {
-  buttonHandler = cb
-}
-
-/** The LVGL key codes the button task sends. */
-const KEY_UP = 17
-const KEY_DOWN = 18
-const KEY_ENTER = 10
-
-/**
- * The C side's key entry point.
- *
- * A fixed function, like `frameTick`: the timer and the input task both call it
- * by address, and a fresh closure per key would be a heap object the collector
- * cannot see.
- *
- * Keys are translated, not forwarded: LVGL models the board's buttons as keys
- * because that is how a widget receives input, but a key code is not what the
- * app subscribed to.
- */
-export function keyDispatch(key: number): any {
-  const handler = buttonHandler
-  if (handler === undefined) return
-  if (key === KEY_UP) handler(BUTTON_UP)
-  else if (key === KEY_DOWN) handler(BUTTON_DOWN)
-  else if (key === KEY_ENTER) handler(BUTTON_OK)
-}
-
 export let frameW = 0
 export let frameH = 0
 
@@ -275,17 +204,7 @@ function noopCancel(): any {}
  * died. Rooting them in module-level slots keeps the collector honest; the
  * slots live as long as the canvas does, which is as long as the closures do.
  */
-export let rootedKeyDispatch: ((key: number) => any) | undefined = undefined
 export let rootedFrameTick: (() => any) | undefined = undefined
-/**
- * The exact closure object handed to C for key events.
- *
- * `keyDispatch` as a value is itself a fresh thunk closure every time it is
- * referenced; rooting *a* reference is not enough — C must hold the same
- * object the root holds, so the reference goes through one module slot and
- * that slot's value is what crosses the boundary.
- */
-export let keyHandle: ((key: number) => any) | undefined = undefined
 export let frameHandle: (() => any) | undefined = undefined
 
 /**
@@ -295,11 +214,6 @@ export let frameHandle: (() => any) | undefined = undefined
 function scheduleFrameFrame(): any {
   const h = frameHandle
   if (h !== undefined) scheduleFrame(h)
-}
-
-/** Box a key dispatch function into a stable, rootable closure object. */
-function makeKeyDispatch(fn: (key: number) => any): (key: number) => any {
-  return fn
 }
 
 /** Draw the whole scene into whichever band is currently selected. */
