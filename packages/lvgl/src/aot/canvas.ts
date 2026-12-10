@@ -574,10 +574,18 @@ function alignCode(align: string): number {
   return 0
 }
 
-/** `textBaseline` → the C side's 0/1/2. */
+/**
+ * `textBaseline` → the C side's code.
+ *
+ * `alphabetic` is not folded into `bottom`: canvas anchors the *baseline* there
+ * and `bottom` anchors the bottom of the box, one descent apart. Sharing a code
+ * drew alphabetic text a descent too high, which is why the device's text sat
+ * above the bar it was meant to be centred in.
+ */
 function baselineCode(baseline: string): number {
   if (baseline === 'middle') return 1
-  if (baseline === 'bottom' || baseline === 'alphabetic' || baseline === 'ideographic') return 2
+  if (baseline === 'alphabetic') return 3
+  if (baseline === 'bottom' || baseline === 'ideographic') return 2
   return 0
 }
 

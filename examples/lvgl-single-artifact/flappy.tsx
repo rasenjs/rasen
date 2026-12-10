@@ -341,6 +341,7 @@ const App = com(() => {
           fontSize={16}
           fill="#FFFFFF"
           textAlign="center"
+          textBaseline="top"
           opacity={() => showStart()}
         />
         <text
@@ -350,6 +351,7 @@ const App = com(() => {
           fontSize={14}
           fill="#FFFFFF"
           textAlign="center"
+          textBaseline="top"
           opacity={() => showStart()}
         />
 
@@ -362,6 +364,7 @@ const App = com(() => {
           fontSize={16}
           fill="#FFFFFF"
           textAlign="center"
+          textBaseline="top"
           opacity={() => showOver()}
         />
         <text
@@ -371,6 +374,7 @@ const App = com(() => {
           fontSize={14}
           fill="#FFFFFF"
           textAlign="center"
+          textBaseline="top"
           opacity={() => showOver()}
         />
       </canvas>

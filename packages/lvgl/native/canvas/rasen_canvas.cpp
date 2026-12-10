@@ -191,6 +191,29 @@ Point g_scratch[kPathCapacity];
  */
 constexpr int kMaxBands = 8;
 
+/**
+ * `LGFX_Sprite` with the font metrics exposed.
+ *
+ * Canvas's `textBaseline: 'alphabetic'` anchors the *baseline* — the line the
+ * letters sit on — while LovyanGFX's `bottom_*` datum anchors the bottom of the
+ * box, which is one descent lower. Drawing alphabetic text with `bottom_*` and
+ * no offset put it a descent too high, which read as "the text is not aligned
+ * with the bar".
+ *
+ * `_font_metrics` is protected, so the difference has to come from a subclass;
+ * this is the only reason the sprite is not a plain `LGFX_Sprite`.
+ */
+class TextSprite : public lgfx::LGFX_Sprite {
+public:
+    using lgfx::LGFX_Sprite::LGFX_Sprite;
+
+    /** Rows between the glyph baseline and the bottom of the text box. */
+    int32_t fontDescent() const {
+        const int32_t d = (int32_t)(_font_metrics.height - _font_metrics.baseline);
+        return d > 0 ? d : 0;
+    }
+};
+
 struct rasen_canvas_t {
     /** Logical surface: what the app draws against. */
     int32_t w = 0;
@@ -224,7 +247,7 @@ struct rasen_canvas_t {
     int32_t widget_count = 0;
     /** The widget `rasen_canvas_widget` reports: the first band's. */
     lv_obj_t *widget = nullptr;
-    lgfx::LGFX_Sprite *gfx = nullptr;
+    TextSprite *gfx = nullptr;
     /**
      * The panel, for pushing a band straight to it.
      *
@@ -515,9 +538,25 @@ const lgfx::IFont *font_for(int32_t px) {
     return &lgfx::fonts::Font0;
 }
 
+/**
+ * The `textBaseline` values, as the TypeScript side encodes them.
+ *
+ * Kept in step with `baselineCode` in `aot/canvas.ts`. `alphabetic` needs its
+ * own value rather than sharing `bottom`: the two anchor the box one descent
+ * apart, and `fill_text` has to tell them apart to place the string where a
+ * browser canvas would.
+ */
+constexpr int32_t kBaselineTop = 0;
+constexpr int32_t kBaselineMiddle = 1;
+constexpr int32_t kBaselineBottom = 2;
+constexpr int32_t kBaselineAlphabetic = 3;
+
 /** Map the Canvas 2D text alignment onto LovyanGFX's datum. */
 lgfx::textdatum_t datum_for(int32_t align, int32_t baseline) {
     // LovyanGFX datums are named by where the anchor sits inside the text box.
+    // `alphabetic` is anchored like the box bottom here and then shifted by the
+    // descent in `fill_text`, so it uses the same datum.
+    if (baseline == kBaselineAlphabetic) baseline = kBaselineBottom;
     if (baseline == 1) { // middle
         if (align == 1) return lgfx::middle_center;
         if (align == 2) return lgfx::middle_right;
@@ -590,7 +629,7 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
     c->panel = bsp_display_panel();
 
     trig_init();
-    c->gfx = new lgfx::LGFX_Sprite();
+    c->gfx = new TextSprite();
     if (!c->gfx) {
         ESP_LOGE("rasen_canvas", "sprite alloc failed");
         free(c->buffers[0]);
@@ -1269,14 +1308,36 @@ void rasen_canvas_fill_text(rasen_canvas_t *c, const char *text, int32_t x, int3
     c->state.m.apply(x, y, &dx, &dy);
     c->gfx->setFont(font_for(c->state.font_size));
     const int32_t fh = (int32_t)c->gfx->fontHeight();
+
+    // Where the anchor sits inside the box depends on the baseline, and the
+    // band test has to use the box, not the anchor. It used to assume the
+    // anchor was the top for every baseline, so a bottom-anchored string was
+    // tested one full height away from where it actually draws — a string
+    // wholly inside the band could be rejected, or one outside it drawn.
+    //
+    // `alphabetic` gets its own case: the anchor is the glyph baseline, so the
+    // box bottom is `descent` below it (`descent` is zero on a bitmap face).
+    const int32_t baseline = c->state.text_baseline;
+    int32_t anchorY = (int32_t)dy;
+    int32_t boxTop;
+    if (baseline == kBaselineMiddle) {
+        boxTop = anchorY - fh / 2;
+    } else if (baseline == kBaselineAlphabetic) {
+        anchorY += c->gfx->fontDescent();
+        boxTop = anchorY - fh;
+    } else if (baseline == kBaselineBottom) {
+        boxTop = anchorY - fh;
+    } else {
+        boxTop = anchorY; // kBaselineTop
+    }
+
     // Reject only when the whole glyph box misses the band. A string that
     // straddles the boundary must be drawn by *both* passes: each one clips to
     // its own rows, and together they reconstruct the full string. Rejecting a
     // straddling string in one pass leaves a gap where the other pass's half
     // does not reach, which showed up as a coloured seam through the text.
-    const int32_t top = (int32_t)dy;
-    const int32_t bottom = top + fh;
-    if (bottom <= c->band_y || top >= c->band_y + c->band_h) return;
+    const int32_t bottom = boxTop + fh;
+    if (bottom <= c->band_y || boxTop >= c->band_y + c->band_h) return;
     // A string at zero opacity is invisible, and LovyanGFX's font renderer has
     // no per-draw alpha — a glyph is either written or not. Bailing out is the
     // only way to honour `globalAlpha` here. Partial alpha still draws opaque;
@@ -1288,7 +1349,7 @@ void rasen_canvas_fill_text(rasen_canvas_t *c, const char *text, int32_t x, int3
     c->gfx->setTextColor(c->state.fill565);
     // The sprite is the band, so the origin moves with it. A negative y is
     // correct here: LovyanGFX clips the rows above the band.
-    c->gfx->drawString(text, (int32_t)dx, top - c->band_y);
+    c->gfx->drawString(text, (int32_t)dx, anchorY - c->band_y);
 
 }
 
