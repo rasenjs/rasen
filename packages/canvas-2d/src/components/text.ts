@@ -137,11 +137,19 @@ export const text: Component2D<TextProps> = (
         ? (unref<number>(props.opacity))
         : 1
 
+      // A text at zero opacity is invisible, and bailing out here is what keeps
+      // a hidden overlay hidden. Relying on the alpha reaching the rasteriser is
+      // not enough: `globalAlpha` is a plain field on the context object, and the
+      // device context's `save`/`restore` only cover its C-side state — so a
+      // scene that hides an overlay with `opacity={() => 0}` had both overlays'
+      // words drawn on top of each other.
+      if (opacity <= 0) return
+
       // text 不像 rect/image 那样走 withDrawProps 的 save/restore ——
       // 若在这里改 globalAlpha 而不恢复，本次绘制后 ctx 的 alpha 被永久污染，
       // 之后所有未显式传 opacity 的节点（如静态层）都会以污染后的 alpha 绘制。
       const prevAlpha = ctx.globalAlpha
-      if (opacity < 1) ctx.globalAlpha = prevAlpha * opacity
+      ctx.globalAlpha = prevAlpha * opacity
 
       ctx.fillStyle = fill
       ctx.font = font
@@ -236,7 +244,7 @@ export const text: Component2D<TextProps> = (
         }
       }
 
-      if (opacity < 1) ctx.globalAlpha = prevAlpha
+      ctx.globalAlpha = prevAlpha
     },
 
     on: pointerHandlersFrom(props),

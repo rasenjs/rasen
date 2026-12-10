@@ -1277,6 +1277,13 @@ void rasen_canvas_fill_text(rasen_canvas_t *c, const char *text, int32_t x, int3
     const int32_t top = (int32_t)dy;
     const int32_t bottom = top + fh;
     if (bottom <= c->band_y || top >= c->band_y + c->band_h) return;
+    // A string at zero opacity is invisible, and LovyanGFX's font renderer has
+    // no per-draw alpha — a glyph is either written or not. Bailing out is the
+    // only way to honour `globalAlpha` here. Partial alpha still draws opaque;
+    // honouring it would mean rendering the glyphs to a scratch surface and
+    // blending, which nothing on this screen needs.
+    if (c->state.alpha <= 0.0f) return;
+
     c->gfx->setTextDatum(datum_for(c->state.text_align, c->state.text_baseline));
     c->gfx->setTextColor(c->state.fill565);
     // The sprite is the band, so the origin moves with it. A negative y is

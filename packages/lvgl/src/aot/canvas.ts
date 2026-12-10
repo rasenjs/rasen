@@ -458,6 +458,11 @@ export function createContext(handle: number, width: number, height: number): De
     },
     fillText: (text: string, x: number, y: number) => {
       rasen_canvas_set_fill(handle, parseFillColor(currentContext.fillStyle))
+      // Text has to publish `globalAlpha` like every other draw call. Without
+      // this the C side kept whatever alpha the previous shape left behind, so
+      // the guard in `rasen_canvas_fill_text` read a value that had nothing to
+      // do with this string.
+      rasen_canvas_set_alpha(handle, currentContext.globalAlpha * 1000)
       rasen_canvas_set_font_size(handle, parseFontSize(currentContext.font))
       rasen_canvas_set_text_align(handle, alignCode(currentContext.textAlign))
       rasen_canvas_set_text_baseline(handle, baselineCode(currentContext.textBaseline))
