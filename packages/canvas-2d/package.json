@@ -16,6 +16,10 @@
       "types": "./src/node.ts",
       "import": "./src/node.ts"
     },
+    "./src/components/*": {
+      "types": "./src/components/*.ts",
+      "import": "./src/components/*.ts"
+    },
     "./src/render-context": {
       "types": "./src/render-context.ts",
       "import": "./src/render-context.ts"

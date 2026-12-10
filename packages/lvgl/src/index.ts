@@ -78,6 +78,14 @@ export interface DivProps {
   class?: PropValue<string>
   onClick?: () => void
   onLongPress?: () => void
+  /**
+   * Show this element only while the condition holds.
+   *
+   * The AOT lowering turns the one shape it can hoist — `cell.value === k` —
+   * into a `bindHidden` on the widget, so a paged UI builds every page once and
+   * hides the inactive ones instead of rebuilding the tree on a switch.
+   */
+  show?: PropValue<boolean>
   children?: Mountable<LvglHost>[]
 }
 

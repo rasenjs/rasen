@@ -506,3 +506,58 @@ describe('lowerToTs — local declarations', () => {
     expect(code).not.toContain('b.value')
   })
 })
+
+describe('lowerToTs — the canvas surface', () => {
+  it('imports the canvas host and the components the scene calls', () => {
+    // The subtree is passed through, so `rect({...})` stays in the output and
+    // has to resolve there. The author writes `<rect>` with no import, the same
+    // contract the LVGL tags have.
+    const code = lowerOk(`
+      const App = com(() => {
+        const x = ref(0)
+        return <div><canvas width={240} height={320}>
+          <rect x={() => x.value} y={0} width={10} height={10} fill="#fff" />
+          <circle x={0} y={0} radius={4} fill="#000" />
+        </canvas></div>
+      })
+      run(App)
+    `)
+    expect(code).toContain("import { canvas } from './canvas-host';")
+    expect(code).toContain("import { rect } from '@rasenjs/canvas-2d/src/components/rect';")
+    expect(code).toContain("import { circle } from '@rasenjs/canvas-2d/src/components/circle';")
+  })
+
+  it('reaches a component nested inside a group', () => {
+    const code = lowerOk(`
+      const App = com(() => {
+        return <div><canvas width={240} height={320}>
+          <group><circle x={0} y={0} radius={4} fill="#000" /></group>
+        </canvas></div>
+      })
+      run(App)
+    `)
+    expect(code).toContain("import { group } from '@rasenjs/canvas-2d/src/components/group';")
+    expect(code).toContain("import { circle } from '@rasenjs/canvas-2d/src/components/circle';")
+  })
+
+  it('keeps a hand-written import instead of repeating it', () => {
+    const code = lowerOk(`
+      import { rect } from '@rasenjs/canvas-2d/src/components/rect'
+      const App = com(() => {
+        return <div><canvas width={240} height={320}>
+          <rect x={0} y={0} width={10} height={10} fill="#fff" />
+        </canvas></div>
+      })
+      run(App)
+    `)
+    expect(code.match(/import \{ rect \}/g)?.length).toBe(1)
+  })
+
+  it('imports nothing when the scene has no canvas', () => {
+    const code = lowerOk(`
+      const App = com(() => <div><label>a</label></div>)
+      run(App)
+    `)
+    expect(code).not.toContain('canvas-host')
+  })
+})

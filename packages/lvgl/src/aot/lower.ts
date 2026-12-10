@@ -134,6 +134,57 @@ const TEXT_FACTORIES = new Set(['label', 'text'])
 const PASSTHROUGH = new Set(['canvas'])
 
 /**
+ * The components a `<canvas>` subtree can use.
+ *
+ * The subtree is passed through verbatim, so its factory calls stay in the
+ * output and have to resolve there. An author writes `<rect>` with no import —
+ * the same contract the LVGL tags have — so the compiler emits one module per
+ * component, exactly as a hand-written import would.
+ */
+const CANVAS_COMPONENTS = new Set([
+  'arc',
+  'arrow',
+  'circle',
+  'ellipse',
+  'group',
+  'image',
+  'line',
+  'path',
+  'polygon',
+  'rect',
+  'ring',
+  'sprite',
+  'star',
+  'text',
+  'wedge',
+])
+
+/**
+ * The `<canvas>` host component.
+ *
+ * The staged path, not `@rasenjs/lvgl`: the generated file is linked against
+ * the copies the build puts beside it, and importing the package would pull the
+ * whole runtime host onto the device. The file is copied from this package, so
+ * it is still the lvgl module's canvas — a path the build controls, not a
+ * dependency the app declares.
+ */
+const CANVAS_HOST_MODULE = './canvas-host'
+
+/** Where one canvas component lives. */
+function canvasComponentModule(name: string): string {
+  return `@rasenjs/canvas-2d/src/components/${name}`
+}
+
+/** Note the canvas components a passed-through subtree calls. */
+function collectCanvasImports(ctx: Ctx, node: BabelTypes.Node): void {
+  const names = new Set<string>()
+  collectCallees(node, names)
+  for (const n of names) {
+    if (CANVAS_COMPONENTS.has(n)) ctx.canvasImports.add(n)
+  }
+}
+
+/**
  * Widgets the user can act on, and therefore has to be able to reach by focus.
  *
  * The board has no touchscreen, so this set is what makes the UI usable at all:
@@ -168,6 +219,16 @@ interface Ctx {
    * producing nothing.
    */
   helpers: Map<string, BabelTypes.Node>
+  /**
+   * Canvas component factories the output calls.
+   *
+   * The `<canvas>` subtree is passed through verbatim, so `rect({...})` stays
+   * in the output and has to resolve there. Collected here, imported once at
+   * the end.
+   */
+  canvasImports: Set<string>
+  /** Whether any component mounted a `<canvas>`. */
+  canvasHost: boolean
   nextId: number
   widgetCount: number
   /** Emitted statements for the component being lowered. */
@@ -594,6 +655,7 @@ function emitPassthrough(
   // two disagreed by one slot — the key hook was initialised from the word
   // after the props object.
   if (tag === 'canvas') {
+    ctx.canvasHost = true
     const byKey: Record<string, string> = {}
     let childrenArg = ''
     for (const p of props.properties) {
@@ -605,6 +667,7 @@ function emitPassthrough(
             ? p.key.value
             : null
       if (key === 'children') {
+        collectCanvasImports(ctx, p.value)
         childrenArg = printExpr(ctx, p.value)
         continue
       }
@@ -1123,6 +1186,8 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     hoist: options.hoist ?? true,
     filename: '',
     helpers: new Map(),
+    canvasImports: new Set(),
+    canvasHost: false,
     gcRoots: [],
     widgets: [],
     closures: [],
@@ -1333,6 +1398,50 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
       if (ast.program.body[i].type === 'ImportDeclaration') at = i + 1
     }
     ast.program.body.splice(at, 0, ...inserted)
+  }
+
+  // ── Pass 4c: import the canvas surface the output calls ──────────────
+  // The `<canvas>` subtree is passed through, so its factory calls stay in the
+  // output and need a binding. The author writes `<rect>` with no import, so
+  // the imports are emitted here — and skipped when the module already binds
+  // the name, which keeps a hand-written import working untouched.
+  const canvasDecls: BabelTypes.Statement[] = []
+  if (ctx.canvasHost || ctx.canvasImports.size > 0) {
+    const bound = new Set<string>()
+    for (const stmt of ast.program.body) {
+      if (stmt.type === 'ImportDeclaration') {
+        for (const sp of stmt.specifiers) bound.add(sp.local.name)
+      } else if (stmt.type === 'VariableDeclaration') {
+        for (const d of stmt.declarations) {
+          if (d.id.type === 'Identifier') bound.add(d.id.name)
+        }
+      } else if (stmt.type === 'FunctionDeclaration' && stmt.id) {
+        bound.add(stmt.id.name)
+      }
+    }
+    const wanted: string[] = []
+    if (ctx.canvasHost && !bound.has('canvas')) {
+      wanted.push(`import { canvas } from '${CANVAS_HOST_MODULE}';`)
+    }
+    for (const name of ctx.canvasImports) {
+      if (bound.has(name)) continue
+      wanted.push(`import { ${name} } from '${canvasComponentModule(name)}';`)
+    }
+    for (const src of wanted) {
+      canvasDecls.push(
+        parse(src, {
+          sourceType: 'module',
+          plugins: ['typescript'],
+        }).program.body[0] as BabelTypes.Statement
+      )
+    }
+  }
+  if (canvasDecls.length > 0) {
+    let at = 0
+    for (let i = 0; i < ast.program.body.length; i++) {
+      if (ast.program.body[i].type === 'ImportDeclaration') at = i + 1
+    }
+    ast.program.body.splice(at, 0, ...canvasDecls)
   }
 
   // ── Pass 5: drop imports the lowering made unnecessary ───────────────

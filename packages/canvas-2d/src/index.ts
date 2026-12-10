@@ -63,6 +63,7 @@ export type { SpriteProps } from './components/sprite'
 export type { SpineProps } from './components/spine'
 export type { PathProps } from './components/path'
 export type { GroupProps } from './components/group'
+export type { CanvasIntrinsicElements } from './jsx-elements'
 
 // 类型导出
 export type {
