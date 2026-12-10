@@ -62,7 +62,7 @@ export const wedge: Component2D<WedgeProps> = (
       // 将角度从度数转换为弧度
       const angleRadians = (angleDegrees * Math.PI) / 180
 
-      const needsSave = beginDrawProps(ctx, props, x, y)
+      const drawToken = beginDrawProps(ctx, props, x, y)
         ctx.beginPath()
         ctx.moveTo(x, y)
         ctx.arc(x, y, radius, 0, angleRadians, false)
@@ -78,7 +78,7 @@ export const wedge: Component2D<WedgeProps> = (
           ctx.lineWidth = lineWidth
           ctx.stroke()
         }
-      endDrawProps(ctx, needsSave)
+      endDrawProps(ctx, drawToken)
     },
 
     on: pointerHandlersFrom(props),

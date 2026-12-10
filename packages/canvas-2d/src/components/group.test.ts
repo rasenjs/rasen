@@ -107,6 +107,8 @@ describe('group', () => {
 
   describe('共享效果', () => {
     it('应该对所有子组件应用相同的透明度', async () => {
+      const drawnAlpha: number[] = []
+      ;(ctx.fillRect as any).mockImplementation(() => { drawnAlpha.push(ctx.globalAlpha) })
       const mountable = group({
         opacity: 0.5,
         children: [
@@ -117,8 +119,13 @@ describe('group', () => {
       cleanupFns.push(mountable(root, undefined))
       await waitForAsync()
 
-      // 验证透明度被设置
-      expect(ctx.globalAlpha).toBe(0.5)
+      // The children must draw at the group's opacity, and the group must hand
+      // the previous value back afterwards. Asserting the value *after* the
+      // draw only passed because the mock's `save`/`restore` were no-ops and
+      // the alpha leaked — the bug that made a device frame draw itself to
+      // black at alpha 0.
+      expect(drawnAlpha).toEqual([0.5, 0.5])
+      expect(ctx.globalAlpha).toBe(1)
     })
 
     it('应该支持裁剪区域', async () => {
@@ -329,6 +336,8 @@ describe('group', () => {
     })
 
     it('应该响应opacity属性变化', async () => {
+      const drawnAlpha: number[] = []
+      ;(ctx.fillRect as any).mockImplementation(() => { drawnAlpha.push(ctx.globalAlpha) })
       // 使用真实的 Vue 响应式系统
       const vueRuntime = createReactiveRuntime()
       setReactiveRuntime(vueRuntime)
@@ -345,11 +354,14 @@ describe('group', () => {
       expect(ctx.globalAlpha).toBe(1)
 
       // 更新opacity
+      drawnAlpha.length = 0
       opacity.value = 0.5
       await waitForAsync()
 
-      // 验证透明度被更新
-      expect(ctx.globalAlpha).toBe(0.5)
+      // The child is drawn at the new opacity, and the value is handed back.
+      expect(drawnAlpha.length).toBeGreaterThan(0)
+      expect(drawnAlpha.every((a) => a === 0.5)).toBe(true)
+      expect(ctx.globalAlpha).toBe(1)
     })
   })
 })

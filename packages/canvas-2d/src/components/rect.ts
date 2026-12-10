@@ -133,7 +133,7 @@ export const rect: Component2D<RectProps> = (
         : undefined
 
       // 样式先落到 ctx，再画；endDrawProps 负责收尾 save/restore
-      const needsSave = beginDrawProps(ctx, props, x + width / 2, y + height / 2)
+      const drawToken = beginDrawProps(ctx, props, x + width / 2, y + height / 2)
         // 如果有圆角，使用路径绘制
         if (cornerRadius !== undefined && cornerRadius !== 0) {
           drawRoundedRect(ctx, x, y, width, height, cornerRadius)
@@ -161,7 +161,7 @@ export const rect: Component2D<RectProps> = (
             ctx.strokeRect(x, y, width, height)
           }
         }
-      endDrawProps(ctx, needsSave)
+      endDrawProps(ctx, drawToken)
     },
 
     hit: (px: number, py: number) => {

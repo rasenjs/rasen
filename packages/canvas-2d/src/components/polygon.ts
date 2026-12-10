@@ -125,7 +125,7 @@ export const polygon: Component2D<PolygonProps> = (props: PolygonProps) => {
 
       if (points.length < 4) return
 
-      const needsSave = beginDrawProps(ctx, props, centerX, centerY)
+      const drawToken = beginDrawProps(ctx, props, centerX, centerY)
         ctx.beginPath()
 
         if (cornerRadius > 0 && closed) {
@@ -191,7 +191,7 @@ export const polygon: Component2D<PolygonProps> = (props: PolygonProps) => {
           ctx.lineWidth = lineWidth
           ctx.stroke()
         }
-      endDrawProps(ctx, needsSave)
+      endDrawProps(ctx, drawToken)
     },
 
     on: pointerHandlersFrom(props),

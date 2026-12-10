@@ -73,9 +73,9 @@ export const sprite: Component2D<SpriteProps> = (
       const cropX = col * frameWidth
       const cropY = row * frameHeight
 
-      const needsSave = beginDrawProps(ctx, props, x + width / 2, y + height / 2)
+      const drawToken = beginDrawProps(ctx, props, x + width / 2, y + height / 2)
         ctx.drawImage(img, cropX, cropY, frameWidth, frameHeight, x, y, width, height)
-      endDrawProps(ctx, needsSave)
+      endDrawProps(ctx, drawToken)
     },
 
     on: pointerHandlersFrom(props),

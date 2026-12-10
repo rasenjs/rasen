@@ -266,7 +266,7 @@ export const path = (
     },
 
     draw: (ctx: Context2D) => {
-      const needsSave = beginDrawProps(ctx, props)
+      const drawToken = beginDrawProps(ctx, props)
         const stroke = props.stroke
           ? (unref<string>(props.stroke))
           : undefined
@@ -304,7 +304,7 @@ export const path = (
           ctx.lineWidth = lineWidth
           ctx.stroke()
         }
-      endDrawProps(ctx, needsSave)
+      endDrawProps(ctx, drawToken)
     },
 
     on: pointerHandlersFrom(props),

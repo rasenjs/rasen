@@ -284,7 +284,7 @@ export function beginDrawProps<
   props: T,
   transformCenterX?: number,
   transformCenterY?: number
-): boolean {
+): number {
   const needsSave =
     props.shadowColor !== undefined ||
     props.opacity !== undefined ||
@@ -300,6 +300,7 @@ export function beginDrawProps<
     props.translateX !== undefined ||
     props.translateY !== undefined
 
+  const prevAlpha = ctx.globalAlpha
   if (needsSave) {
     ctx.save()
   }
@@ -309,14 +310,28 @@ export function beginDrawProps<
   applyCommonDrawProps(ctx, props)
   applyLineStyleProps(ctx, props)
 
-  return needsSave
+  // Return the ambient alpha, not just "did we save".
+  //
+  // `save`/`restore` are supposed to undo `applyCommonDrawProps`'s
+  // `globalAlpha` write, and on a browser canvas they do. The device context
+  // only pushes its C-side state, though: `globalAlpha` is a plain field on the
+  // JS object, so a shape at `opacity: 0` left it at 0 and every later shape —
+  // starting with the next frame's background — drew invisibly. Handing the
+  // previous value back and restoring it here makes the scope hold on any
+  // backend, whatever `save`/`restore` happen to cover.
+  //
+  // `-1` means "nothing was saved": alpha is never negative, so it is free as a
+  // sentinel and keeps the pair's one return slot.
+  return needsSave ? prevAlpha : -1
 }
 
 /** Close the scope `beginDrawProps` opened. */
-export function endDrawProps(ctx: Context2D, needsSave: boolean): void {
-  if (needsSave) {
-    ctx.restore()
-  }
+export function endDrawProps(ctx: Context2D, token: number): void {
+  if (token < 0) return
+  // Restore the alpha *before* `restore`: on a backend whose `restore` also
+  // covers it this is a no-op, and on one that does not it is the only fix.
+  ctx.globalAlpha = token
+  ctx.restore()
 }
 
 /**
@@ -342,14 +357,9 @@ export function withDrawProps<
   transformCenterX?: number,
   transformCenterY?: number
 ): void {
-  const needsSave = beginDrawProps(
-    ctx,
-    props,
-    transformCenterX,
-    transformCenterY
-  )
+  const token = beginDrawProps(ctx, props, transformCenterX, transformCenterY)
   drawFn()
-  endDrawProps(ctx, needsSave)
+  endDrawProps(ctx, token)
 }
 
 /**

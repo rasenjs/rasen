@@ -95,7 +95,7 @@ export const image: Component2D<ImageProps> = (
           ? crop.height
           : imgHeight
 
-      const needsSave = beginDrawProps(ctx, props, x + width / 2, y + height / 2)
+      const drawToken = beginDrawProps(ctx, props, x + width / 2, y + height / 2)
         if (crop) {
           ctx.drawImage(
             img,
@@ -111,7 +111,7 @@ export const image: Component2D<ImageProps> = (
         } else {
           ctx.drawImage(img, x, y, width, height)
         }
-      endDrawProps(ctx, needsSave)
+      endDrawProps(ctx, drawToken)
     },
 
     on: pointerHandlersFrom(props),

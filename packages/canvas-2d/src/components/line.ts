@@ -71,7 +71,7 @@ export const line: Component2D<LineProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      const needsSave = beginDrawProps(ctx, props)
+      const drawToken = beginDrawProps(ctx, props)
         const stroke = props.stroke
           ? (unref<string>(props.stroke))
           : '#000000'
@@ -129,7 +129,7 @@ export const line: Component2D<LineProps> = (
         }
 
         ctx.stroke()
-      endDrawProps(ctx, needsSave)
+      endDrawProps(ctx, drawToken)
     },
 
     on: pointerHandlersFrom(props),

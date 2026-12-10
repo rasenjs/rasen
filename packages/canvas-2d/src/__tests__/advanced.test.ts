@@ -723,6 +723,14 @@ describe('@rasenjs/canvas-2d 高级功能', () => {
   describe('透明度 (Opacity)', () => {
     describe('全局透明度', () => {
       it('应该应用全局透明度', async () => {
+        // Capture the alpha *while* the shape draws, and check it is handed
+        // back afterwards. Asserting it after the draw only passed because the
+        // mock's `save`/`restore` were no-ops: the value leaked, which on a
+        // device meant a shape at `opacity: 0` left the whole next frame
+        // drawing itself at alpha 0.
+        let drawnAlpha = -1
+        ;(ctx.fillRect as any).mockImplementation(() => { drawnAlpha = ctx.globalAlpha })
+
         const mountable = rect({
           x: 0,
           y: 0,
@@ -737,7 +745,8 @@ describe('@rasenjs/canvas-2d 高级功能', () => {
 
         await waitForAsync()
 
-        expect(ctx.globalAlpha).toBe(0.5)
+        expect(drawnAlpha).toBe(0.5)
+        expect(ctx.globalAlpha).toBe(1)
       })
     })
 

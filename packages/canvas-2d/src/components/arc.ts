@@ -52,7 +52,7 @@ export const arc: Component2D<ArcProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      const needsSave = beginDrawProps(ctx, props, unref<number>(props.x), unref<number>(props.y))
+      const drawToken = beginDrawProps(ctx, props, unref<number>(props.x), unref<number>(props.y))
         const x = unref<number>(props.x)
         const y = unref<number>(props.y)
         const radius = unref<number>(props.radius)
@@ -84,7 +84,7 @@ export const arc: Component2D<ArcProps> = (
           ctx.lineWidth = lineWidth
           ctx.stroke()
         }
-      endDrawProps(ctx, needsSave)
+      endDrawProps(ctx, drawToken)
     },
 
     on: pointerHandlersFrom(props),

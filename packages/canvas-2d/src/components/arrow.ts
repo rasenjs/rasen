@@ -134,7 +134,7 @@ export const arrow: Component2D<ArrowProps> = (
         }
       }
 
-      const needsSave = beginDrawProps(ctx, props, centerX, centerY)
+      const drawToken = beginDrawProps(ctx, props, centerX, centerY)
         ctx.beginPath()
         ctx.moveTo(points[0], points[1])
 
@@ -161,7 +161,7 @@ export const arrow: Component2D<ArrowProps> = (
             points[len - 1]
           )
         }
-      endDrawProps(ctx, needsSave)
+      endDrawProps(ctx, drawToken)
     },
 
     on: pointerHandlersFrom(props),
