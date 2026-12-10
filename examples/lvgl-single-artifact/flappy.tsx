@@ -33,11 +33,9 @@
 import { com } from '@rasenjs/core'
 import { run } from '@rasenjs/lvgl'
 import { ref } from '@rasenjs/reactive-signals'
-import { canvas, currentBand } from './canvas-host'
-import { rect } from '@rasenjs/canvas-2d/src/components/rect'
-import { circle } from '@rasenjs/canvas-2d/src/components/circle'
-import { polygon } from '@rasenjs/canvas-2d/src/components/polygon'
-import { text } from '@rasenjs/canvas-2d/src/components/text'
+// `<canvas>`, `<rect>`, `<circle>`, `<polygon>` and `<text>` need no import:
+// they are the host's intrinsic tags, and the compiler emits the imports its
+// own output needs.
 
 // ─── Host functions ────────────────────────────────────────────────────────
 
@@ -114,7 +112,7 @@ const App = com(() => {
   // ── Simulation ──────────────────────────────────────────────────────────
 
   /** Reset to the start of a run. */
-  function reset(): any {
+  function reset(): void {
     birdY.value = 16000
     birdV.value = 0
     pipeX.value = W * 100
@@ -134,7 +132,7 @@ const App = com(() => {
    * interval instead made the game unplayable — at 25 fps a single step moved
    * the bird 2.35x as far, so a flap was spent before the next frame was drawn.
    */
-  function step(dt: number): any {
+  function step(dt: number): void {
     if (alive.value === 0) return
     if (started.value === 0) return
 
@@ -174,13 +172,11 @@ const App = com(() => {
   /**
    * Physics for one frame.
    *
-   * The hook runs once per band, so without this guard the step ran three times
-   * per frame at three times the intended rate — a flap was integrated away
-   * before the pixels reached the panel, which looked like the button doing
-   * nothing.
+   * The host draws the scene three times, once into each band, but calls this
+   * hook once. Banding is the host's own detail; a scene that had to know
+   * about it would be writing the host's implementation into its simulation.
    */
-  function advance(): any {
-    if (currentBand() !== 0) return
+  function advance(): void {
     const now = uptime_ms()
     // Fixed 60 Hz simulation, decoupled from the render rate.
     //
@@ -204,12 +200,12 @@ const App = com(() => {
     }
   }
 
-  function tick(_ctx: any): any {
+  function tick(_ctx: unknown): void {
     advance()
   }
 
   /** Flap, or restart when dead. */
-  function flap(): any {
+  function flap(): void {
     // One press does both: a dead bird is reset *and* launched. Resetting alone
     // left the player on the start screen needing a second press, which reads
     // as "the button stopped working".
@@ -231,7 +227,7 @@ const App = com(() => {
   const KEY_DOWN = 18
   const KEY_ENTER = 10
 
-  function onKey(key: number): any {
+  function onKey(key: number): void {
     if (key === KEY_UP || key === KEY_ENTER) {
       flap()
       return

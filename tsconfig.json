@@ -18,5 +18,10 @@
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true
   },
-  "exclude": ["node_modules", "dist"]
+  // `examples` is excluded because every example directory owns a tsconfig:
+  // this file has no `include`, so without the exclusion it claims their files
+  // as a second project, and the editor can report that project's diagnostics
+  // instead — which is what made an LVGL example show "cannot use JSX unless
+  // the --jsx flag is provided" while its own tsconfig was clean.
+  "exclude": ["node_modules", "dist", "examples"]
 }
