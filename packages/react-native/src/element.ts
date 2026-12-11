@@ -136,16 +136,18 @@ export function element(
     // ── Style ────────────────────────────────────────────────────
     if (styleProp !== undefined) {
       if (typeof styleProp === 'function') {
-        // Apply initial style immediately, then watch for changes.
+        // Resolve the initial style, then re-apply on every tracked change.
         const runtime = getReactiveRuntime()
         const applyStyle = (next: unknown): void => {
           if (next && typeof next === 'object') {
             for (const [k, v] of Object.entries(next as Record<string, unknown>)) {
-              el.style.setProperty(k, String(v))
+              el.style.setProperty(k, v)
             }
           }
         }
-        applyStyle(styleProp as unknown as Record<string, unknown>)
+        // `subscribe` does not deliver the initial value; reading it through
+        // the getter is what applies the mounted style.
+        applyStyle((styleProp as () => Record<string, unknown>)())
         const stop = runtime.subscribe(
           styleProp as () => Record<string, unknown>,
           (next) => applyStyle(next)

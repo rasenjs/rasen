@@ -10,7 +10,11 @@
  * Users choose their own reactivity (e.g., @rasenjs/reactive-signals).
  */
 
-import type { SyncComponent, PropValue, Mountable, Ref } from '@rasenjs/core'
+import {
+  toValue,
+  type PropValue,
+  type Mountable
+} from '@rasenjs/core'
 
 // ============ GPUI Host Type ============
 
@@ -52,15 +56,6 @@ export interface TextProps {
   children: PropValue<string | number>
 }
 
-// ============ Utility Functions ============
-
-function toValue<T>(value: PropValue<T>): T {
-  if (value && typeof value === 'object' && 'value' in value) {
-    return (value as Ref<T>).value
-  }
-  return value as T
-}
-
 // ============ Components (Three-Phase Pattern) ============
 
 /**
@@ -84,7 +79,7 @@ function createChildHost(parentDescriptor: ElementDescriptor): GpuiHost {
 /**
  * div - Container component following Rasen three-phase pattern
  */
-export const div: SyncComponent<GpuiHost, [DivProps]> = (props) => {
+export const div: (props: DivProps) => Mountable<GpuiHost> = (props) => {
   // === Setup Phase ===
   
   // === Return Mount Function ===
@@ -118,7 +113,7 @@ export const div: SyncComponent<GpuiHost, [DivProps]> = (props) => {
     if (props.children) {
       const childHost = createChildHost(descriptor)
       for (const childMountable of props.children) {
-        childUnmounts.push(childMountable(childHost))
+        childUnmounts.push(childMountable(childHost, undefined))
       }
     }
     
@@ -137,7 +132,7 @@ export const div: SyncComponent<GpuiHost, [DivProps]> = (props) => {
  * 
  * Usage: text({ children: "Hello" }) or text({ children: count })
  */
-export const text: SyncComponent<GpuiHost, [TextProps]> = (props) => {
+export const text: (props: TextProps) => Mountable<GpuiHost> = (props) => {
   // === Setup Phase ===
   
   // === Return Mount Function ===
@@ -161,7 +156,7 @@ export const text: SyncComponent<GpuiHost, [TextProps]> = (props) => {
 /**
  * button - Interactive button component
  */
-export const button: SyncComponent<GpuiHost, [DivProps & { label?: PropValue<string> }]> = (props) => {
+export const button: (props: DivProps & { label?: PropValue<string> }) => Mountable<GpuiHost> = (props) => {
   return (host: GpuiHost) => {
     const childUnmounts: ((() => void) | undefined)[] = []
     
@@ -183,7 +178,7 @@ export const button: SyncComponent<GpuiHost, [DivProps & { label?: PropValue<str
     if (props.children) {
       const childHost = createChildHost(descriptor)
       for (const childMountable of props.children) {
-        childUnmounts.push(childMountable(childHost))
+        childUnmounts.push(childMountable(childHost, undefined))
       }
     }
     
@@ -239,7 +234,7 @@ function __rerender(): ElementDescriptor | null {
   
   // Create fresh host and mount
   const rootHost = createHost()
-  const result = __mountFn(rootHost)
+  const result = __mountFn(rootHost, undefined)
   __unmountFn = typeof result === 'function' ? result : null
   
   const elements = rootHost.getElements()

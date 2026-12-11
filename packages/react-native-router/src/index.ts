@@ -55,25 +55,25 @@ import {
 import { touchableOpacity } from '@rasenjs/react-native'
 import type { Mountable } from '@rasenjs/core'
 import type { Router } from '@rasenjs/router'
-import type { Host } from '@rasenjs/react-native'
+import type { N } from '@rasenjs/react-native'
 import type { TouchableOpacityProps } from '@rasenjs/react-native'
 
 export { layout, makeRouterReactive, type ViewsConfig, type LayoutComponent }
 
 export function createRouterView<TRoutes extends Record<string, unknown>>(
   router: Router<TRoutes>,
-  views: ViewsConfig<TRoutes, Host>,
+  views: ViewsConfig<TRoutes, N>,
   options: {
-    default?: () => Mountable<Host>
+    default?: () => Mountable<N>
   } = {}
 ) {
-  return createRouterViewFactory<TRoutes, Host>(router, views, {
+  return createRouterViewFactory<TRoutes, N>(router, views, {
     ...options
   })
 }
 
 export function createRouterLink<TRoutes extends Record<string, unknown>>(router: Router<TRoutes>) {
-  return createRouterLinkFactory<TRoutes, Host, TouchableOpacityProps>(router, touchableOpacity)
+  return createRouterLinkFactory<TRoutes, N, TouchableOpacityProps>(router, touchableOpacity)
 }
 
 export const createLink = createRouterLink

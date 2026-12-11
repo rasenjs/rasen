@@ -335,3 +335,5 @@ declare module '@rasenjs/core' {
   /** `computed()` hands out the read-only half. */
   interface ReadonlyRef<T> extends Signal.Computed<T> {}
 }
+
+export { signalsEraseAdapter, signalsEraseLvglAdapter } from './erase'

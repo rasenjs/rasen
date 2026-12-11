@@ -11,7 +11,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest'
 import { com } from '@rasenjs/core'
-import { div, mount, hydrate } from '@rasenjs/dom'
+import { div, hydrate } from '@rasenjs/dom'
 import { createRouter, route, createMemoryHistory } from '@rasenjs/router'
 import { createRouterView } from '@rasenjs/router-dom'
 import { useReactiveRuntime } from '@rasenjs/reactive-signals'

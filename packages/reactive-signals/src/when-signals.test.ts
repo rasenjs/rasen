@@ -19,12 +19,12 @@ describe('signals ref driving core when', () => {
           mounted.push('unmount')
         }
       },
-    })(null as never)
+    })(null as never, undefined)
     expect(mounted).toEqual([])
     open.value = true
     await Promise.resolve()
     await Promise.resolve()
     expect(mounted).toContain('then')
-    unmount()
+    unmount?.()
   })
 })
