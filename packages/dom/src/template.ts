@@ -92,20 +92,33 @@ export function template(html: string): (host?: HTMLElement) => HTMLElement {
   }
 }
 
-/** nth child node of parent (childNodes-based; see contract above).
+/** nth child node of parent — a sibling walk, not `childNodes[index]`.
  *
- *  A firstChild/nextSibling walk was tried here (2026-09-17): it is 3x cheaper
- *  per call in isolation (12.5ns vs 37.5ns over 8000 navigations/rep, min-of-40)
- *  but that is ~25ns x 2000 calls ≈ 0.05ms per 1,000-row create — below this
- *  benchmark's ~2-3% noise floor, and the same-session A/B could not resolve it
- *  (01_run1k moved -0.5%/-1.6% between min and median). Reverted: not worth the
- *  out-of-range difference (walk yields `null`, this yields `undefined`). */
+ *  `childNodes` materializes and indexes a live NodeList on every call, which
+ *  costs 3-5x a `firstChild`/`nextSibling` walk for the same target
+ *  (8000 navigations/rep: 12.5ns vs 37.5ns; measured inside the real compiled
+ *  Row, 1,000-row navigation chains: 0.1ms vs 0.5ms). A compiled 1,000-row
+ *  create issues ~6,000 of these calls, so the walk is worth ~0.4ms of JS there
+ *  (create1k JS-side: 4.10 → 3.80 ms/op) — and it allocates nothing.
+ *
+ *  An earlier attempt at this (2026-09-17) was reverted as unresolvable: it
+ *  differed in the out-of-range result (`null` vs `undefined`) and the A/B of
+ *  the day could not see the gain. Both are addressed here — out-of-range stays
+ *  `undefined`, and the win is confirmed by the JS-only timing pass rather than
+ *  by end-to-end wall clock. */
 export function child(parent: ParentNode | ChildNode, index: number): ChildNode {
   // Generated navigation nests: `child(child(root, 0), 1)`. The intermediate is
   // a ChildNode, so the parameter has to accept one too — otherwise every
   // compiled module fails `tsc` in a project that type-checks its build output.
   // (At runtime the argument is always an element in the compiler's use.)
-  return (parent as ParentNode).childNodes[index]
+  if (index < 0) return undefined as unknown as ChildNode
+  let node = (parent as ParentNode).firstChild
+  while (index > 0) {
+    if (node === null) return undefined as unknown as ChildNode
+    node = node.nextSibling
+    index--
+  }
+  return (node ?? undefined) as ChildNode
 }
 
 

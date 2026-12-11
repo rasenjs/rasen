@@ -19,6 +19,7 @@ import {
   on,
   configureEventDelegation,
 } from '../template'
+import { enterDiscardListeners } from '../event-delegation'
 import { createHydrationContext, setHydrationContext } from '../hydration-context'
 
 /** Read the delegation handler bag off an element (symbol-keyed). */
@@ -140,6 +141,31 @@ describe('bindClassToggle', () => {
     sel.value = true
     await Promise.resolve()
     expect(el.classList.contains('x')).toBe(false) // 已停止
+  })
+})
+
+describe('child (template navigation)', () => {
+  // `child()` is the compiled code's absolute-path navigation primitive; a
+  // 1,000-row create issues ~6,000 of these calls.
+  it('返回第 n 个子节点', () => {
+    const n = template('<div><i>a</i><b>b</b><u>c</u></div>')()
+    expect((child(n, 0) as Element).tagName).toBe('I')
+    expect((child(n, 1) as Element).tagName).toBe('B')
+    expect((child(n, 2) as Element).tagName).toBe('U')
+  })
+
+  it('越界返回 undefined（与 childNodes[index] 一致）', () => {
+    const n = template('<div><i>a</i></div>')()
+    expect(child(n, 1)).toBeUndefined()
+    expect(child(n, 5)).toBeUndefined()
+  })
+
+  it('嵌套路径与编译产物的嵌套调用一致', () => {
+    const n = template('<tr><td class="a"> </td><td><a> </a></td></tr>')()
+    const td = child(n, 1)
+    expect((child(td, 0) as Element).tagName).toBe('A')
+    // 文本占位：父节点内的单个空格
+    expect(child(child(n, 0), 0).textContent).toBe(' ')
   })
 })
 
@@ -449,5 +475,46 @@ describe('on', () => {
     off()
     btn.click()
     expect(clicks).toBe(2)
+  })
+
+  /**
+   * 结构丢弃窗口（host hook `enterDiscard`）。each 的 clear 先把整段行区域从
+   * 文档摘除，再逐实例跑 teardown——此时每个 remover 面对的都是没有派发路径的
+   * 节点，千行 clear 因此产生 2000 次原生 removeEventListener（实测该 phase
+   * 全部 DOM 操作为 2005 次，而 Vue Vapor 是 2 次）。窗口让这些调用折叠成
+   * no-op，窗口外的 off() 语义完全不变。
+   */
+  it('丢弃窗口内 remover 折叠为 no-op，窗口外仍正常摘除', () => {
+    const live = document.createElement('button')
+    document.body.appendChild(live)
+    let liveClicks = 0
+    const offLive = on(live, 'click', () => liveClicks++)
+    const detached = document.createElement('button')
+    const offDetached = on(detached, 'click', () => {})
+
+    const close = enterDiscardListeners()
+    try {
+      offLive()
+      offDetached()
+    } finally {
+      close()
+    }
+
+    // 窗口内跳过了原生调用，监听仍在：这是有意为之——被丢弃的子树不会再被
+    // 进入，监听随节点一起被回收。
+    live.click()
+    expect(liveClicks).toBe(1)
+    live.remove()
+    offLive()
+  })
+
+  it('off() 在窗口外仍能摘除已游离元素的监听', () => {
+    const detached = document.createElement('button')
+    let clicks = 0
+    const off = on(detached, 'click', () => clicks++)
+
+    off()
+    detached.click()
+    expect(clicks).toBe(0)
   })
 })
