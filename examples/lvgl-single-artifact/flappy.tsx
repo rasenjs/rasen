@@ -253,7 +253,7 @@ function flap(): void {
 // `onInput` comes from the platform: the import says where the name comes from,
 // and the call says the platform is what calls it. The codes are this board's
 // own — the FoloToy AI Passport's three-button ADC ladder.
-onInput(function (code: number, event: number): void {
+onInput((code: number, event: number): void => {
   if (event !== EVENT_PRESS) return
   if (code === BUTTON_UP || code === BUTTON_OK) flap()
 })

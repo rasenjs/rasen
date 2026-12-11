@@ -756,7 +756,7 @@ const BUTTON_UP = 0
 const BUTTON_OK = 2
 const EVENT_PRESS = 0
 
-onInput(function (code: number, event: number): void {
+onInput((code: number, event: number): void => {
   if (event !== EVENT_PRESS) return
   if (code === BUTTON_UP || code === BUTTON_OK) flap()
 })
@@ -770,9 +770,9 @@ import", which is a different thing.
 
 The call is not a runtime registration. The handler *is* the entry point, so
 FireflyTS rewrites the call into the function declaration the driver resolves —
-no closure, no slot, no GC root. A function literal becomes the entry point
-directly; a named function is forwarded to, which costs one call per event and
-keeps the handler reusable. Registering anywhere but at module scope is an
+no closure, no slot, no GC root. An arrow or function literal becomes the entry
+point directly; a named function is forwarded to, which costs one call per event
+and keeps the handler reusable. Registering anywhere but at module scope is an
 error, because a call inside a function body would never become a symbol.
 
 The driver probes `extern void onInput(int32_t, int32_t) __attribute__((weak))`
