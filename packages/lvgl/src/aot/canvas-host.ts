@@ -73,7 +73,7 @@ export let frameHandleCanvas = 0
 export function canvas(
   width: number,
   height: number,
-  children: Array<(parent: CanvasNode) => void>
+  children: Array<(parent: CanvasNode, hooks?: unknown) => void>
 ): (parent: number) => number {
   // Plain scalars and closures as direct arguments: no props object in
   // between. An interface the compiler has not registered falls to the
@@ -110,8 +110,14 @@ export function canvas(
     //
     // A conditional child (`{alive === 0 ? <text/> : null}`) puts a null in the
     // list, and calling it would jump to the null sentinel. Skip those.
+    // No hooks yet. `canvas-2d` has them (`canvasHostHooks`), and a scene tree
+    // can answer all four — but handing them over is blocked on a compiler bug:
+    // a function stored in an object field and then called is invoked without
+    // its closure `env` slot, so the callee's arguments land one place off and
+    // `createMarker(parent, kind)` receives `kind` as `parent`. Until that is
+    // fixed, passing the hooks turns a wrong-looking list into a hard fault.
     for (let i = 0; i < children.length; i++) {
-      const mount: (parent: CanvasNode) => void = children[i]
+      const mount = children[i]
       if (mount === null || mount === undefined) continue
       mount(root)
     }

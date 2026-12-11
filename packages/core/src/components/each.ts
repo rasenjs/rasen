@@ -401,7 +401,7 @@ export function each<T extends object, N = unknown>(
 
           if (sourcesBuf.length < newCount) sourcesBuf.length = newCount
           if (usedBuf.length < oldCount) usedBuf = new Uint8Array(oldCount)
-          else usedBuf.fill(0, 0, oldCount)
+          else clearU8(usedBuf, oldCount)
 
           let additions = 0
           for (let i = 0; i < newCount; i++) {
@@ -487,11 +487,11 @@ export function each<T extends object, N = unknown>(
             lisResBuf
           )
           // usedBuf 已完成移除检测使命，此处复用作 kept 层的 LIS 成员标记
-          usedBuf.fill(0, 0, keptOld)
+          clearU8(usedBuf, keptOld)
           for (let t = 0; t < lisLen; t++) usedBuf[lisResBuf[t]] = 1
 
           if (movedBuf.length < newCount) movedBuf = new Uint8Array(newCount)
-          else movedBuf.fill(0, 0, newCount)
+          else clearU8(movedBuf, newCount)
           let ki = 0
           for (let i = 0; i < newCount; i++) {
             if (sourcesBuf[i] >= 0) {
@@ -738,7 +738,11 @@ export function repeat<N = unknown>(
     items: () => {
       // toValue 统一处理 getter / Ref / 普通值
       const value = toValue(count)
-      return Array.from({ length: value }, (_, i) => i)
+      // `Array.from({ length })` is not in the bare-metal backend's supported
+      // set; an explicit loop is the same result with no callback allocation.
+      const out: number[] = []
+      for (let i = 0; i < value; i++) out.push(i)
+      return out
     },
     render: render as (item: number, index: number) => Mountable<N>
   })
@@ -748,6 +752,18 @@ export function repeat<N = unknown>(
  * 计算最长递增子序列的 kept 下标（缓冲区版本，零分配）。
  * 结果写入 out[0..outLen)，返回 outLen。调用方保证三个缓冲区长度 ≥ n。
  */
+/**
+ * `buf.fill(0, 0, n)`, written out.
+ *
+ * `fill` is not in the bare-metal backend's supported array-method set, and
+ * these buffers exist precisely so a diff does not re-allocate them. Keeping
+ * the reuse means writing the clear as a loop instead of dropping to
+ * `new Uint8Array(n)` on every pass.
+ */
+function clearU8(buf: Uint8Array, n: number): void {
+  for (let i = 0; i < n; i++) buf[i] = 0
+}
+
 function longestIncreasingSubsequenceInto(
   arr: number[],
   n: number,
