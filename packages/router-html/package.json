@@ -26,7 +26,8 @@
     "dev": "tsup --watch",
     "test": "echo 'No tests configured'",
     "test:watch": "../../node_modules/.bin/vitest",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "typecheck": "../../node_modules/.bin/tsc --noEmit"
   },
   "dependencies": {
     "@rasenjs/core": "workspace:^",

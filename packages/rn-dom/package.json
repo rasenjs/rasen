@@ -28,7 +28,8 @@
     "dev": "tsup --watch",
     "test": "vitest run --config vitest.config.ts",
     "clean": "rm -rf dist",
-    "prepublishOnly": "yarn clean && yarn build"
+    "prepublishOnly": "yarn clean && yarn build",
+    "typecheck": "../../node_modules/.bin/tsc --noEmit"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
