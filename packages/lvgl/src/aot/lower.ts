@@ -1093,7 +1093,15 @@ function identifierUsed(ast: BabelTypes.File, name: string): boolean {
     // keep `import { run }` alive, or the device build resolves a package that
     // has no business there. Computed access (`sc[name]`) is a real reference.
     const isMember = node.type === 'MemberExpression'
-    const isProp = node.type === 'ObjectProperty' || node.type === 'ClassProperty'
+    // A type member's key is not a value reference either: `interface Runner {
+    // run: () => void }` must not keep `import { run }` alive.
+    const isProp =
+      node.type === 'ObjectProperty' ||
+      node.type === 'ObjectMethod' ||
+      node.type === 'ClassProperty' ||
+      node.type === 'ClassMethod' ||
+      node.type === 'TSPropertySignature' ||
+      node.type === 'TSMethodSignature'
     for (const key of Object.keys(node)) {
       if (key === 'loc' || key === 'start' || key === 'end') continue
       if (key === 'property' && isMember && node.computed !== true) continue
