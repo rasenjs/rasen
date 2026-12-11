@@ -21,6 +21,7 @@
 import type { TextHandle } from '@rasenjs/core'
 import { getHydrationContext } from './hydration-context'
 import { isMarkerMatch } from './marker-constants'
+import { enterDiscardListeners } from './event-delegation'
 
 /**
  * 插入 —— 按 `HostHooks.insert` 的**容器归属规则**实现。契约写在 core 的
@@ -147,6 +148,12 @@ export const hostHooks = {
   detach: (node: Node): void => {
     node.parentNode?.removeChild(node)
   },
+
+  /**
+   * 结构丢弃窗口：区间已整段摘除，区域内节点没有派发路径，逐实例 teardown 里
+   * 的事件移除折叠为 no-op（见 event-delegation 的 enterDiscardListeners）。
+   */
+  enterDiscard: (): (() => void) => enterDiscardListeners(),
 
   /** 区间批量摘除：整段覆盖时走 textContent 快速路径，否则 Range 摘除 */
   extractRange: (parent: HTMLElement, start: Node, end: Node): void => {

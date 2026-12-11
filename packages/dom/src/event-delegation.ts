@@ -38,6 +38,30 @@ type HandlerBag = Record<string, EventListenerOrEventListenerObject>
 let delegateRoot: Document | Element | null = null
 const attachedRootEvents = new Set<string>()
 
+/**
+ * Depth of an in-progress structural discard (see
+ * {@link enterDiscardListeners}). While non-zero, listener removers are
+ * no-ops: the subtree they belong to is being dropped wholesale, so every
+ * `removeEventListener` would be a native call against a node that no longer
+ * has a dispatch path.
+ */
+let discardDepth = 0
+
+/**
+ * Open a structural-discard window; returns its closer. Listener removers
+ * become no-ops until the closer runs — see {@link attachEvent} for the
+ * contract and why the window exists.
+ */
+export function enterDiscardListeners(): () => void {
+  discardDepth++
+  let closed = false
+  return () => {
+    if (closed) return
+    closed = true
+    discardDepth--
+  }
+}
+
 function rootDispatch(event: Event): void {
   let node = event.target as Element | null
   while (node && node.nodeType === 1) {
@@ -70,7 +94,18 @@ export function attachEvent(
 ): () => void {
   if (delegateRoot === null || !DELEGATABLE_EVENTS.has(event)) {
     el.addEventListener(event, handler)
-    return () => el.removeEventListener(event, handler)
+    return () => {
+      // Inside a structural discard (`each()` clear removes the whole row
+      // region from the document before running per-row teardown) the element
+      // is already detached: it has no dispatch path left, and its listener is
+      // collected together with the node. Detaching then is unobservable work —
+      // and for a 1,000-row Clear it was 2,000 native calls, the entire DOM-op
+      // budget of the phase (2,005 ops vs Vue Vapor's 2). Outside that window
+      // the removal is unconditional, so `off()` on a detached-but-alive
+      // element still behaves exactly as before.
+      if (discardDepth > 0) return
+      el.removeEventListener(event, handler)
+    }
   }
 
   const host = el as unknown as Record<symbol, HandlerBag | undefined>
