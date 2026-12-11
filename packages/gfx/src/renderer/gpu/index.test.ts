@@ -70,35 +70,6 @@ function hooksOf(r: WebGPURenderer): Hooks {
   return r as unknown as Hooks
 }
 
-function sealedItem(vBase: number, vCount: number, iBase: number, iCount: number, texture: unknown): BatchItem {
-  return {
-    sealed: { vBase, vCount, iBase, iCount, textures: [texture], blendMode: 'normal', premultiplied: false, skipTonemap: true },
-    layer: 0
-  } as unknown as BatchItem
-}
-
-/** Fake GroupStreams for the legacy path: one quad, no normals. */
-function fakeStreams(vertices: number[]): GroupStreams {
-  const n = vertices.length / 3
-  return {
-    positions: new Float32Array(vertices),
-    colors: new Float32Array(n * 4).fill(1),
-    packedColors: null,
-    uvs: new Float32Array(n * 2),
-    normals: new Float32Array(n * 3),
-    texIndices: new Float32Array(n),
-    totalVertices: n,
-    totalIndices: n,
-    allIndexed: false,
-    hasNormals: false,
-    allPackedColor: false,
-    hasTexture: false,
-    colorCount: 0,
-    packedColorCount: 0,
-    indices: null
-  } as unknown as GroupStreams
-}
-
 describe('WebGPURenderer canvas-context seam', () => {
   it('takes the injected context and never reaches for a canvas', () => {
     // A domlike context whose `getContext` would throw if the renderer ever

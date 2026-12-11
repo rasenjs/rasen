@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { WebGLRenderer as BatchRenderer } from '../index'
 import { createMockWebGLContext } from '../../../test-utils'
 import type { BlendMode } from '../../base'
+import type { GlContext } from '../../../node'
 
 /**
  * The shipped GL renderer caps draw groups at ONE texture (the merged
@@ -101,7 +102,7 @@ function elementDraws(gl: Record<string, any>): Array<[number, number, number, n
 describe('BatchRenderer sealed runs (fast lane)', () => {
   it('merges same-key markers into ONE run covering every marker at the run offset', () => {
     const gl = makeMockGl2()
-    const r = new BatchRenderer(gl, IDENTITY)
+    const r = new BatchRenderer(gl as unknown as GlContext, { projectionMatrix: IDENTITY })
     const tex = {} as WebGLTexture
     sealMesh(r, tex)
     sealMesh(r, tex)
@@ -125,7 +126,7 @@ describe('BatchRenderer sealed runs (fast lane)', () => {
 
   it('draws each run at its OWN element offset — not the buffer start', () => {
     const gl = makeMockGl2()
-    const r = new BatchRenderer(gl, IDENTITY)
+    const r = new BatchRenderer(gl as unknown as GlContext, { projectionMatrix: IDENTITY })
     const texA = {} as WebGLTexture
     const texB = {} as WebGLTexture
     sealMesh(r, texA) // run 1: vBase 0, iBase 0
@@ -149,7 +150,7 @@ describe('BatchRenderer sealed runs (fast lane)', () => {
 
   it('splits sealed runs on texture change and binds each run its own texture', () => {
     const gl = makeMockGl2()
-    const r = new BatchRenderer(gl, IDENTITY)
+    const r = new BatchRenderer(gl as unknown as GlContext, { projectionMatrix: IDENTITY })
     const texA = {} as WebGLTexture
     const texB = {} as WebGLTexture
     sealMesh(r, texA)
@@ -166,7 +167,7 @@ describe('BatchRenderer sealed runs (fast lane)', () => {
 
   it('keeps separate blend modes in separate runs (key change splits)', () => {
     const gl = makeMockGl2()
-    const r = new BatchRenderer(gl, IDENTITY)
+    const r = new BatchRenderer(gl as unknown as GlContext, { projectionMatrix: IDENTITY })
     const tex = {} as WebGLTexture
     sealMesh(r, tex, 'normal')
     sealMesh(r, tex, 'additive')
@@ -178,7 +179,7 @@ describe('BatchRenderer sealed runs (fast lane)', () => {
 
   it('re-zeroes the texIndex attribute with ZEROS after a multi-texture legacy group', () => {
     const gl = makeMockGl2()
-    const r = new MergedTextureRenderer(gl, IDENTITY)
+    const r = new MergedTextureRenderer(gl as unknown as GlContext, { projectionMatrix: IDENTITY })
     const texA = {} as WebGLTexture
     const texB = {} as WebGLTexture
     // Two adjacent legacy items with different textures merge into one
@@ -220,7 +221,7 @@ function arrayUploads(gl: Record<string, any>): Array<{ offset: number; data: Fl
 describe('BatchRenderer sealed clean-stream upload skip', () => {
   it('skips uv/color/index uploads when the producer declares them unchanged (second frame)', () => {
     const gl = makeMockGl2()
-    const r = new BatchRenderer(gl, IDENTITY)
+    const r = new BatchRenderer(gl as unknown as GlContext, { projectionMatrix: IDENTITY })
     const tex = {} as WebGLTexture
 
     // Frame 1: everything uploads.
@@ -266,7 +267,7 @@ describe('BatchRenderer sealed clean-stream upload skip', () => {
 
   it('re-uploads a clean stream after a legacy group overwrote the low range', () => {
     const gl = makeMockGl2()
-    const r = new BatchRenderer(gl, IDENTITY)
+    const r = new BatchRenderer(gl as unknown as GlContext, { projectionMatrix: IDENTITY })
     const tex = {} as WebGLTexture
 
     sealMesh(r, tex)
@@ -302,7 +303,7 @@ describe('BatchRenderer sealed clean-stream upload skip', () => {
 
   it('re-uploads everything after a buffer reallocation (orphaning wipes content)', () => {
     const gl = makeMockGl2()
-    const r = new BatchRenderer(gl, IDENTITY)
+    const r = new BatchRenderer(gl as unknown as GlContext, { projectionMatrix: IDENTITY })
     const tex = {} as WebGLTexture
 
     sealMesh(r, tex)

@@ -20,13 +20,13 @@ import type { GlContext } from '../node'
 describe('RenderContext lifecycle', () => {
   let gl: GlContext
   let rafCallbacks: Array<() => void>
-  let rafSpy: MockInstance<(callback: FrameRequestCallback) => number>
+  let rafSpy: MockInstance<[callback: FrameRequestCallback], number>
 
   beforeEach(() => {
     // jsdom may not define rAF — provide a real function before spying so the
     // RenderContext constructor (continuous mode) doesn't crash.
     if (typeof globalThis.requestAnimationFrame !== 'function') {
-      ;(globalThis as unknown as { requestAnimationFrame: FrameRequestCallback }).requestAnimationFrame = () => 0
+      ;(globalThis as unknown as { requestAnimationFrame: (cb: FrameRequestCallback) => number }).requestAnimationFrame = () => 0
     }
     gl = createMockWebGLContext()
     rafCallbacks = []

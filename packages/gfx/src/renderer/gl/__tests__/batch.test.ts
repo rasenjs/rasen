@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { WebGLRenderer as BatchRenderer } from '../index'
 import { createMockWebGLContext } from '../../../test-utils'
 
@@ -7,6 +7,9 @@ function makeMockGl() {
   const calls: number[][] = []
   const gl = createMockWebGLContext() as unknown as WebGLRenderingContext & {
     blendFuncSeparate: (...args: number[]) => void
+    bufferData: WebGLRenderingContext['bufferData'] & {
+      mock: { calls: unknown[][] }
+    }
   }
   gl.blendFuncSeparate = (...args: number[]) => { calls.push(args) }
   // Constants used by the blend switch.
@@ -19,7 +22,7 @@ function makeMockGl() {
 describe('BatchRenderer blend modes', () => {
   it('uses normal blend for default items', () => {
     const { gl, calls } = makeMockGl()
-    const r = new BatchRenderer(gl, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    const r = new BatchRenderer(gl, { projectionMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })
     r.addShape(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), { r: 1, g: 1, b: 1, a: 1 }, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
     r.flush()
     expect(calls.length).toBeGreaterThan(0)
@@ -29,7 +32,7 @@ describe('BatchRenderer blend modes', () => {
 
   it('uses additive blend for additive items', () => {
     const { gl, calls } = makeMockGl()
-    const r = new BatchRenderer(gl, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    const r = new BatchRenderer(gl, { projectionMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })
     r.addShape(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), { r: 1, g: 1, b: 1, a: 1 }, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], undefined, null, undefined, undefined, undefined, undefined, undefined, false, 'additive')
     r.flush()
     expect(calls.length).toBeGreaterThan(0)
@@ -39,7 +42,7 @@ describe('BatchRenderer blend modes', () => {
 
   it('uses additive blend with ONE src for PMA additive items', () => {
     const { gl, calls } = makeMockGl()
-    const r = new BatchRenderer(gl, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    const r = new BatchRenderer(gl, { projectionMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })
     r.addShape(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), { r: 1, g: 1, b: 1, a: 1 }, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], undefined, null, undefined, undefined, undefined, undefined, undefined, true, 'additive')
     r.flush()
     expect(calls.length).toBeGreaterThan(0)
@@ -49,7 +52,7 @@ describe('BatchRenderer blend modes', () => {
 
   it('uses multiply blend', () => {
     const { gl, calls } = makeMockGl()
-    const r = new BatchRenderer(gl, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    const r = new BatchRenderer(gl, { projectionMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })
     r.addShape(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), { r: 1, g: 1, b: 1, a: 1 }, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], undefined, null, undefined, undefined, undefined, undefined, undefined, false, 'multiply')
     r.flush()
     expect(calls.length).toBeGreaterThan(0)
@@ -59,7 +62,7 @@ describe('BatchRenderer blend modes', () => {
 
   it('uses screen blend', () => {
     const { gl, calls } = makeMockGl()
-    const r = new BatchRenderer(gl, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    const r = new BatchRenderer(gl, { projectionMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })
     r.addShape(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), { r: 1, g: 1, b: 1, a: 1 }, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], undefined, null, undefined, undefined, undefined, undefined, undefined, false, 'screen')
     r.flush()
     expect(calls.length).toBeGreaterThan(0)
@@ -69,7 +72,7 @@ describe('BatchRenderer blend modes', () => {
 
   it('preserves draw order across blend modes (contiguous runs, not grouping)', () => {
     const { gl, calls } = makeMockGl()
-    const r = new BatchRenderer(gl, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    const r = new BatchRenderer(gl, { projectionMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })
     const verts = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])
     const m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     const color = { r: 1, g: 1, b: 1, a: 1 }
@@ -93,7 +96,7 @@ describe('BatchRenderer indexed items', () => {
 
   it('expands indices into a flat triangle list on the legacy (non-indexed) path', () => {
     const { gl } = makeMockGl()
-    const r = new BatchRenderer(gl, IDENTITY)
+    const r = new BatchRenderer(gl, { projectionMatrix: IDENTITY })
     // Quad as two triangles sharing an edge: 4 unique vertices, 6 indices.
     const verts = new Float32Array([0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0])
     const indices = [0, 1, 2, 0, 2, 3]
@@ -102,7 +105,9 @@ describe('BatchRenderer indexed items', () => {
     // drawArrays draws the EXPANDED count (2 triangles = 6 vertices), not 4.
     expect(gl.drawArrays).toHaveBeenCalledWith(4 /* TRIANGLES */, 0, 6)
     // First 18-element bufferData call = positions: v0,v1,v2 then v0,v2,v3.
-    const posCall = gl.bufferData.mock.calls.find((c) => (c[1] as { length?: number })?.length === 18)
+    const posCall = gl.bufferData.mock.calls.find(
+      (c: unknown[]) => (c[1] as { length?: number })?.length === 18
+    )
     expect(posCall).toBeTruthy()
     expect(Array.from(posCall![1] as Float32Array)).toEqual([
       0, 0, 0, 10, 0, 0, 10, 10, 0,
@@ -112,7 +117,7 @@ describe('BatchRenderer indexed items', () => {
 
   it('handles a mixed indexed/non-indexed group (indexed item expands, other draws as-is)', () => {
     const { gl } = makeMockGl()
-    const r = new BatchRenderer(gl, IDENTITY)
+    const r = new BatchRenderer(gl, { projectionMatrix: IDENTITY })
     const quad = new Float32Array([0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0])
     const tri = new Float32Array([50, 0, 0, 60, 0, 0, 55, 10, 0])
     r.addShape(quad, { r: 1, g: 1, b: 1, a: 1 }, IDENTITY, undefined, null, undefined, undefined, undefined, undefined, undefined, undefined, undefined, [0, 1, 2, 0, 2, 3])

@@ -207,6 +207,8 @@ export class WebGLRenderer extends Renderer {
       camera?: CameraConfig
       schedule?: (cb: () => void) => () => void
       projectionMatrix?: Mat4x4f | number[]
+      /** View-frustum culling (off by default); consumed by the base renderer. */
+      culling?: boolean
     } = {}
   ) {
     super(options)

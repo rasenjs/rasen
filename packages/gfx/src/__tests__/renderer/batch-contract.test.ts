@@ -15,7 +15,7 @@
  *
  * If one of these fails after a perf refactor, rendering changed — stop.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest'
 import { createRoot, createNode } from '../../node'
 import { getRenderContext, hasRenderContext } from '../../renderer/gl/index'
 import { WebGLRenderer as BatchRenderer } from '../../renderer/gl/index'
@@ -50,7 +50,7 @@ function translate(x: number, y: number): Mat4x4f {
 describe('BatchRenderer contract (WebGL2 perf-refactor safety net)', () => {
   let gl: GlContext
   let rafCallbacks: Array<() => void>
-  let rafSpy: ReturnType<typeof vi.spyOn>
+  let rafSpy: MockInstance<[callback: FrameRequestCallback], number>
 
   beforeEach(() => {
     if (typeof globalThis.requestAnimationFrame !== 'function') {
@@ -99,7 +99,7 @@ describe('BatchRenderer contract (WebGL2 perf-refactor safety net)', () => {
   /** Every uploaded Float32Array (bufferData + bufferSubData if present).
    * Picks the Float32Array argument regardless of call signature
    * (bufferData(target, data, usage) vs bufferSubData(target, offset, data)). */
-  function uploads(): ArrayBufferView[] {
+  function uploads(): ArrayLike<number>[] {
     const sub = (gl as unknown as { bufferSubData?: ReturnType<typeof vi.fn> }).bufferSubData
     const calls = [
       ...(gl.bufferData as unknown as ReturnType<typeof vi.fn>).mock.calls,
@@ -109,7 +109,7 @@ describe('BatchRenderer contract (WebGL2 perf-refactor safety net)', () => {
     // Float32Array. Accept either typed-array flavor.
     return calls
       .map((c) => c.find((a) => a instanceof Float32Array || a instanceof Uint8Array) as unknown)
-      .filter((d): d is ArrayBufferView => d instanceof Float32Array || d instanceof Uint8Array)
+      .filter((d): d is ArrayLike<number> => d instanceof Float32Array || d instanceof Uint8Array)
   }
 
   /** Last blend call's (srcRGB, dstRGB) — blendFuncSeparate preferred, blendFunc fallback. */
@@ -176,7 +176,9 @@ describe('BatchRenderer contract (WebGL2 perf-refactor safety net)', () => {
 
     ;(gl.drawArrays as unknown as ReturnType<typeof vi.fn>).mockClear()
     frame((rc) => {
-      rc.addShape('test', quad(0, 0, 8, 8), { r: 1, g: 1, b: 1, a: 1 }, translate(0, 0), undefined, tex, undefined, undefined, undefined, undefined, undefined, true)
+      // `premultiplied` is the 12th component-facing argument; typed as a
+      // BlendMode by the overload union, so it needs an explicit assertion.
+      rc.addShape('test', quad(0, 0, 8, 8), { r: 1, g: 1, b: 1, a: 1 }, translate(0, 0), undefined, tex, undefined, undefined, undefined, undefined, undefined, true as unknown as BlendMode)
     })
     expect(lastBlend()?.[0]).toBe(ONE)
   })
@@ -243,7 +245,7 @@ describe('BatchRenderer contract (WebGL2 perf-refactor safety net)', () => {
   // -- layers (direct BatchRenderer — layer flushing is driven by the overlay pass) --
 
   it('flush(layer) draws only that layer and keeps others queued', () => {
-    const br = new BatchRenderer(gl, Mat4x4f.identity())
+    const br = new BatchRenderer(gl, { projectionMatrix: Mat4x4f.identity() })
     const tex = { id: 't' } as unknown as WebGLTexture
     br.addShape(quad(0, 0, 8, 8), { r: 1, g: 1, b: 1, a: 1 }, Mat4x4f.identity(), undefined, tex, undefined, undefined, undefined, 0)
     br.addShape(quad(10, 0, 8, 8), { r: 1, g: 1, b: 1, a: 1 }, Mat4x4f.identity(), undefined, tex, undefined, undefined, undefined, 0)
@@ -282,7 +284,7 @@ function ortho(size: number): Mat4x4f {
 describe('BatchRenderer frustum culling (opt-in)', () => {
   let gl: GlContext
   let rafCallbacks: Array<() => void>
-  let rafSpy: ReturnType<typeof vi.spyOn>
+  let rafSpy: MockInstance<[callback: FrameRequestCallback], number>
 
   /** All drawArrays TRIANGLES vertex counts so far (local: draws() in the
    *  contract describe is scoped there). */
@@ -365,7 +367,7 @@ describe('BatchRenderer frustum culling (opt-in)', () => {
 describe('BatchRenderer staticContent groups (opt-in transform skip)', () => {
   let gl: GlContext
   let rafCallbacks: Array<() => void>
-  let rafSpy: ReturnType<typeof vi.spyOn>
+  let rafSpy: MockInstance<[callback: FrameRequestCallback], number>
 
   beforeEach(() => {
     if (typeof globalThis.requestAnimationFrame !== 'function') {

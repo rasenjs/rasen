@@ -36,7 +36,7 @@ function triangle(): Float32Array {
 describe('material pass', () => {
   it('creates no material state until one is asked for', () => {
     const gl = createMockWebGLContext()
-    const renderer = new WebGLRenderer(gl, IDENTITY as unknown as number[])
+    const renderer = new WebGLRenderer(gl, { projectionMatrix: IDENTITY })
 
     // The feature is entirely absent, which is the property that makes it free.
     expect(renderer.materialsActive).toBe(false)
@@ -51,7 +51,7 @@ describe('material pass', () => {
     const gl = createMockWebGLContext() as unknown as Record<string, unknown>
     gl.getShaderParameter = () => false
 
-    const renderer = new WebGLRenderer(gl as never, IDENTITY as unknown as number[])
+    const renderer = new WebGLRenderer(gl as never, { projectionMatrix: IDENTITY })
     // null, not a throw: a broken effect must not take the whole scene down.
     expect(renderer.createMaterial(MATERIAL)).toBeNull()
     // And the feature stays dormant, because no program was ever registered.
@@ -61,7 +61,7 @@ describe('material pass', () => {
 
   it('draws a queued material with its own program, and clears the queue', () => {
     const gl = createMockWebGLContext()
-    const renderer = new WebGLRenderer(gl, IDENTITY as unknown as number[])
+    const renderer = new WebGLRenderer(gl, { projectionMatrix: IDENTITY })
     const spy = gl.useProgram as unknown as { mock: { calls: unknown[] } }
 
     const material = renderer.createMaterial(MATERIAL)
@@ -83,7 +83,7 @@ describe('material pass', () => {
 
   it('uploads the material geometry and issues one draw', () => {
     const gl = createMockWebGLContext()
-    const renderer = new WebGLRenderer(gl, IDENTITY as unknown as number[])
+    const renderer = new WebGLRenderer(gl, { projectionMatrix: IDENTITY })
     const draws = (gl.drawArrays as unknown as { mock: { calls: unknown[][] } }).mock.calls
 
     const material = renderer.createMaterial(MATERIAL)!
@@ -98,7 +98,7 @@ describe('material pass', () => {
 
   it('drops queued draws when a material is destroyed', () => {
     const gl = createMockWebGLContext()
-    const renderer = new WebGLRenderer(gl, IDENTITY as unknown as number[])
+    const renderer = new WebGLRenderer(gl, { projectionMatrix: IDENTITY })
     const draws = (gl.drawArrays as unknown as { mock: { calls: unknown[][] } }).mock.calls
 
     const material = renderer.createMaterial(MATERIAL)!
@@ -120,14 +120,14 @@ describe('material pass', () => {
     const transform = IDENTITY as unknown as number[]
 
     const plainGl = createMockWebGLContext()
-    const plain = new WebGLRenderer(plainGl, IDENTITY as unknown as number[])
+    const plain = new WebGLRenderer(plainGl, { projectionMatrix: IDENTITY })
     plain.addShape(shape, color, transform)
     plain.draw()
     const plainDraws = (plainGl.drawArrays as unknown as { mock: { calls: unknown[] } }).mock.calls
       .length
 
     const materialisedGl = createMockWebGLContext()
-    const materialised = new WebGLRenderer(materialisedGl, IDENTITY as unknown as number[])
+    const materialised = new WebGLRenderer(materialisedGl, { projectionMatrix: IDENTITY })
     // Feature in use: a program exists — but nothing is queued for the pass.
     expect(materialised.createMaterial(MATERIAL)).not.toBeNull()
     materialised.addShape(shape, color, transform)

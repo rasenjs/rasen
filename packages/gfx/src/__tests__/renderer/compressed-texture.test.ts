@@ -1,17 +1,19 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createTexture, isCompressedTextureSource } from '../../utils'
-import type { CompressedTextureSource } from '../utils'
+import type { CompressedTextureSource } from '../../utils'
 import { createMockWebGLContext } from '../../test-utils'
 
 /** A 4x4 ASTC-4x4 block: one 16-byte block covers the whole 4x4 image. */
-function oneBlockSource(): CompressedTextureSource {
+function oneBlockSource(
+  levels: ReadonlyArray<{ data: Uint8Array }> = [{ data: new Uint8Array(16) }]
+): CompressedTextureSource {
   return {
     compressed: true,
     width: 4,
     height: 4,
     glFormat: 0x93b0, // COMPRESSED_RGBA_ASTC_4x4_KHR
     gpuFormat: 'astc-4x4-unorm',
-    levels: [{ data: new Uint8Array(16) }],
+    levels,
   }
 }
 
@@ -30,9 +32,11 @@ describe('CompressedTextureSource (capability seam)', () => {
   it('createTexture uploads every mip level via compressedTexImage2D (no texImage2D)', () => {
     const gl = createMockWebGLContext() as unknown as Record<string, any>
     gl.compressedTexImage2D = vi.fn()
-    const src = oneBlockSource()
-    src.levels.push({ data: new Uint8Array(4) }) // 2x2 mip
-    src.levels.push({ data: new Uint8Array(1) }) // placeholder 1x1 mip (16B block but fine for the mock)
+    const src = oneBlockSource([
+      { data: new Uint8Array(16) }, // 4x4
+      { data: new Uint8Array(4) }, // 2x2 mip
+      { data: new Uint8Array(1) }, // 1x1 mip (placeholder, fine for the mock)
+    ])
     const tex = createTexture(gl as never, src)
     expect(tex).toBeTruthy()
     expect(gl.compressedTexImage2D.mock.calls.length).toBe(3)
