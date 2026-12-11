@@ -31,10 +31,11 @@ function markDirty(node: CanvasNode): void {
  * 前序遍历会对每个子节点调 `draw()`。`kind`（'w' / 'e' / 'i'）只对把标记内容
  * 编码进节点本身的宿主（DOM 注释）有意义，场景节点以引用区分，故忽略。
  */
-function createMarker(parent: CanvasNode, kind: string): CanvasNode {
-  // `kind` is unused: a scene node is identified by reference, not by a marker
-  // payload. Referenced so the parameter stays part of the contract.
-  kind.length
+function createMarker(parent: CanvasNode, _kind: string): CanvasNode {
+  // `_kind` is unused: a scene node is identified by reference, not by a marker
+  // payload. It used to be read (`kind.length`) purely to keep the parameter
+  // "used" for the linter — which turned a wrong argument into a fault inside
+  // `len()` instead of a harmless no-op.
   // Draws nothing, but stays transparent to the traversal: a marker is a
   // position, not a boundary — whatever ended up under it must still render.
   return createNode(parent, { draw: (_ctx, drawChildren) => drawChildren() })
