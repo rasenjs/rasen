@@ -86,6 +86,9 @@ void rasen_canvas_schedule(void *cb);
  */
 int32_t rasen_canvas_now_ms(void);
 
+/** Number of `fill` calls since the previous call. Resets on read. */
+int32_t rasen_canvas_fill_calls(void);
+
 /** The display's width and height in pixels, as LVGL sees it. */
 int32_t rasen_canvas_screen_width(void);
 int32_t rasen_canvas_screen_height(void);

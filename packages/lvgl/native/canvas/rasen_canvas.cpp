@@ -855,6 +855,17 @@ int32_t rasen_canvas_screen_height(void) {
     return d ? (int32_t)lv_display_get_vertical_resolution(d) : 0;
 }
 
+// Number of `fill` calls since the last read. A frame's fill count is the
+// cheapest proof of how many shapes the scene actually emitted, which is what
+// `each` has to get right.
+static int32_t g_fill_calls = 0;
+
+int32_t rasen_canvas_fill_calls(void) {
+    const int32_t n = g_fill_calls;
+    g_fill_calls = 0;
+    return n;
+}
+
 int32_t rasen_canvas_now_ms(void) {
     return (int32_t)(esp_timer_get_time() / 1000);
 }
@@ -1184,6 +1195,7 @@ void rasen_canvas_arc_to(rasen_canvas_t *c, int32_t x1, int32_t y1, int32_t x2, 
 }
 
 void rasen_canvas_fill(rasen_canvas_t *c) {
+    g_fill_calls++;
     if (!c || c->path_len < 3) return;
     const int n = flatten_path(c, g_scratch);
     fill_polygon(c, g_scratch, n, c->state.fill565, (uint8_t)(c->state.alpha * 255));
@@ -1217,6 +1229,7 @@ void rasen_canvas_clear(rasen_canvas_t *c) {
 }
 
 void rasen_canvas_fill_rect(rasen_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h) {
+    g_fill_calls++;
     if (!c) return;
     // Axis-aligned and fully opaque is by far the common case — a background,
     // a pipe, the ground — and it needs none of the polygon machinery. The

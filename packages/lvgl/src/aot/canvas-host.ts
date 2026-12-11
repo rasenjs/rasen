@@ -32,6 +32,7 @@ import { DeviceContext2D } from './canvas'
 
 declare function rasen_canvas_reparent(widget: number, parent: number): void
 declare function rasen_canvas_now_ms(): number
+declare function rasen_canvas_fill_calls(): number
 declare function rasen_canvas_screen_width(): number
 declare function rasen_canvas_screen_height(): number
 
@@ -184,6 +185,11 @@ export function requestFrame(cb: (now: number) => void): void {
  * driving, and an app that restates it is an app that breaks on the next
  * board. Read them when the scene is built — they do not change.
  */
+/** Number of `fill` calls since the previous call. Resets on read. */
+export function fillCalls(): number {
+  return rasen_canvas_fill_calls()
+}
+
 export function screenWidth(): number {
   return rasen_canvas_screen_width()
 }
