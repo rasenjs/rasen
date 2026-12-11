@@ -149,7 +149,7 @@ Status legend: ✅ published on npm (alpha) · 🚧 in this repo, not yet publis
 | [`@rasenjs/rn-html`](./packages/rn-html) | HTML tag set for the RN targets | 🚧 |
 | [`@rasenjs/gfx`](./packages/gfx) | WebGL/WebGPU renderer sharing canvas-2d's shape API | 🏗️ |
 | [`@rasenjs/gpui`](./packages/gpui) | Native desktop through Zed's GPUI | 🏗️ |
-| [`@rasenjs/lvgl`](./packages/lvgl) | Embedded displays (LVGL + QuickJS) | 🏗️ |
+| [`@rasenjs/lvgl`](./packages/lvgl) | Embedded displays (LVGL widgets + Canvas 2D, ahead-of-time) | 🏗️ |
 | [`@rasenjs/lynx`](./packages/lynx) | Lynx main-thread rendering | 🏗️ |
 | [`@rasenjs/winui3`](./packages/winui3) | WinUI 3 (research stage) | 🏗️ |
 
@@ -261,15 +261,36 @@ own class parsing; [`@rasenjs/tw`](./packages/tw) provides the shared
 interpreter (`tw('flex gap-2')` → a camelCase style record) when you want to
 resolve them yourself or pre-generate them with the AOT CLI.
 
-### 🔌 Embedded (LVGL + QuickJS)
+### 🔌 Embedded (LVGL, ahead of time)
 
-<p align="center">
-  <img src="./packages/lvgl/screenshot.png" alt="LVGL simulator demo" width="400" />
-</p>
+```tsx
+import { com } from '@rasenjs/core'
+import { run } from '@rasenjs/lvgl'
+import { ref } from '@rasenjs/reactive-signals'
 
-`packages/lvgl` ships a desktop simulator for the embedded target (LVGL +
-QuickJS-ng + SDL2); see its [README](./packages/lvgl/README.md) for the native
-build steps.
+const App = com(() => {
+  const count = ref(0)
+  return (
+    <div class="flex flex-col gap-4 size-full justify-center items-center bg-gray-900">
+      <label class="text-2xl text-white">{() => `Count: ${count.value}`}</label>
+      <button class="px-4 py-2 bg-blue-500 rounded-lg" onClick={() => count.value++}>
+        <label class="text-white">+</label>
+      </button>
+    </div>
+  )
+})
+
+run(App)
+```
+
+There is no JavaScript engine on the device. `rasen-lower` turns the `.tsx`
+into plain TypeScript, FireflyTS compiles that to machine code, and the widget
+tree becomes a sequence of `lv_obj_create` calls — a hello-world firmware is
+~1 KB of user code. The same source draws a Canvas 2D scene through
+LovyanGFX, banded so it fits a chip with no PSRAM.
+
+See [`packages/lvgl`](./packages/lvgl) and
+[`docs/LVGL-SINGLE-ARTIFACT.md`](./docs/LVGL-SINGLE-ARTIFACT.md).
 
 ### 📄 HTML (SSR)
 
@@ -326,7 +347,7 @@ yarn examples:ssr:dev          # server rendering + hydration
 | WebGL / WebGPU (`gfx`) | 🏗️ | shares the canvas-2d shape API |
 | React Native (`rn-dom`) | ✅ alpha | Fabric without React; components still landing |
 | Native desktop (GPUI) | 🏗️ | Tailwind-style classes, signals |
-| Embedded (LVGL) | 🏗️ | QuickJS + LVGL, desktop simulator included |
+| Embedded (LVGL) | 🏗️ | ahead-of-time to bare metal; no JS engine on device |
 | Lynx, WinUI 3 | 🏗️ | research / early |
 | Single-file components | 📋 planned | |
 

@@ -1,7 +1,7 @@
 {
   "name": "@rasenjs/lvgl",
   "version": "0.1.0-alpha",
-  "description": "Rasen LVGL binding - Embedded UI framework adapter for Rasen using LVGL + QuickJS",
+  "description": "Rasen embedded target - LVGL widgets and a Canvas 2D surface, compiled ahead of time to bare metal",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -48,14 +48,10 @@
     "native"
   ],
   "bin": {
-    "rasen-aot": "./bin/rasen-aot.cjs",
-    "rasen-lower": "./bin/rasen-lower.cjs",
-    "rasen-lvgl": "./bin/rasen-lvgl.cjs"
+    "rasen-lower": "./bin/rasen-lower.cjs"
   },
   "scripts": {
     "build": "yarn clean && tsup && cp src/jsx-runtime.d.ts dist/jsx-runtime.d.ts",
-    "setup": "npx tsx native/scripts/setup-deps.ts",
-    "build:simulator": "cd native/simulator/build && cmake --build . --config Release --target rasen_simulator",
     "dev": "tsup --watch",
     "test": "vitest --run",
     "typecheck": "tsc --noEmit",
@@ -96,7 +92,8 @@
     "rasen",
     "lvgl",
     "embedded",
-    "quickjs",
+    "aot",
+    "bare-metal",
     "ui",
     "tailwind",
     "reactive"

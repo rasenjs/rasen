@@ -42,7 +42,7 @@ required to get started.
 | [@rasenjs/react-native](/packages/react-native) | in repo | React Native components on top of `rn-dom` (no React) |
 | `@rasenjs/gfx` | in repo | WebGL/WebGPU renderer sharing canvas-2d's shape API |
 | `@rasenjs/gpui` | in repo | Native desktop through Zed's GPUI |
-| `@rasenjs/lvgl` | in repo | Embedded displays (LVGL + QuickJS) |
+| `@rasenjs/lvgl` | in repo | Embedded displays (LVGL widgets + Canvas 2D, ahead-of-time) |
 | `@rasenjs/lynx` | in repo | Lynx main-thread rendering |
 
 ## Utilities

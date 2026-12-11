@@ -22,7 +22,7 @@ yarn build          # the examples import the workspace packages
 | [react-native](https://github.com/rasenjs/rasen/tree/main/examples/react-native) | see its README | an RN app with no React |
 | [rn-dom-test](https://github.com/rasenjs/rasen/tree/main/examples/rn-dom-test) | see its README | the Fabric document layer directly |
 | [gpui](https://github.com/rasenjs/rasen/tree/main/examples/gpui) | see its README | native desktop window, Tailwind-style classes |
-| [lvgl](https://github.com/rasenjs/rasen/tree/main/examples/lvgl) | native simulator | embedded target (LVGL + QuickJS) |
+| [lvgl-single-artifact](https://github.com/rasenjs/rasen/tree/main/examples/lvgl-single-artifact) | `./build-idf.sh` | embedded target: `.tsx` → machine code on an ESP32-C3 |
 | [mario](https://github.com/rasenjs/rasen/tree/main/examples/mario) | `yarn examples:mario:dev` | a platformer: sprites, input, frame scheduling |
 | [racing](https://github.com/rasenjs/rasen/tree/main/examples/racing) | `yarn examples:racing:dev` | a top-down racer, Kenney starter kit |
 | [fps](https://github.com/rasenjs/rasen/tree/main/examples/fps) | `yarn examples:fps:dev` | a first-person view with sprites and assets |

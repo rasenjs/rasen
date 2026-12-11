@@ -4133,11 +4133,11 @@ __metadata:
 
 "@rasenjs/assets@file:../../packages/assets::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.0-alpha
-  resolution: "@rasenjs/assets@file:../../packages/assets#../../packages/assets::hash=dbda8b&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/assets@file:../../packages/assets#../../packages/assets::hash=018506&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   dependencies:
     "@rasenjs/core": "workspace:^"
     "@rasenjs/math": "workspace:^"
-  checksum: 10c0/7ffe46c71f9bac4a0044a3e93591f683ce1baed91adb9933dd272d59f387969960000f01125d52e962f4821f4d1e0b577b6e7cf853d04f3a6718d154b476039a
+  checksum: 10c0/ea55bc96ff969351fc87674679d86c373c0c3a9419b2e75b08fbb43b028c3b424c0c2b97c6183e6e74a38938ef19babbfc430f16bd37ee6e601ca8c38034eca1
   languageName: node
   linkType: hard
 
@@ -4155,11 +4155,11 @@ __metadata:
 
 "@rasenjs/canvas-2d@file:../../packages/canvas-2d::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.1
-  resolution: "@rasenjs/canvas-2d@file:../../packages/canvas-2d#../../packages/canvas-2d::hash=6cc627&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/canvas-2d@file:../../packages/canvas-2d#../../packages/canvas-2d::hash=3690ee&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   dependencies:
     "@rasenjs/assets": "workspace:*"
     "@rasenjs/core": "workspace:^"
-  checksum: 10c0/410a5908b4b51415870de8aa42d8eda68a829bf68aa9030ced43d23622e7e9e0c78f3db5ba56f00665c03978c7d268bfa3acc473fe246c1fcfa6da8e89bd55df
+  checksum: 10c0/36bdb2973022df463e539420a06f129e3c317359ccb178f45ea247382ad664f820de3ea0fbb50256eda6486f13882230f340989947d4db732eae1062e24b3b89
   languageName: node
   linkType: hard
 
@@ -4193,25 +4193,25 @@ __metadata:
 
 "@rasenjs/core@file:../../packages/core::locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx":
   version: 0.1.8
-  resolution: "@rasenjs/core@file:../../packages/core#../../packages/core::hash=edf9bc&locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx"
+  resolution: "@rasenjs/core@file:../../packages/core#../../packages/core::hash=e73b96&locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx"
   peerDependencies:
     zod: ^3.0.0
   peerDependenciesMeta:
     zod:
       optional: true
-  checksum: 10c0/433e1c94e09814a96605de6ce4c444a2d96dcfc9824e78243690ef973cdd0d448c657bda548b0e16257a9510da9c6bc64a85b4379b0b21f8077b9193c6ae8940
+  checksum: 10c0/e7eb685ee23d1491da4d9791e28e1509b48503ff0d733c11d504c321235469ea1b5ccc7be12b9f73cc10b25fe960147967995945f205d13c5bf4f420a981c1cc
   languageName: node
   linkType: hard
 
 "@rasenjs/core@file:../../packages/core::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.8
-  resolution: "@rasenjs/core@file:../../packages/core#../../packages/core::hash=edf9bc&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/core@file:../../packages/core#../../packages/core::hash=e73b96&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   peerDependencies:
     zod: ^3.0.0
   peerDependenciesMeta:
     zod:
       optional: true
-  checksum: 10c0/433e1c94e09814a96605de6ce4c444a2d96dcfc9824e78243690ef973cdd0d448c657bda548b0e16257a9510da9c6bc64a85b4379b0b21f8077b9193c6ae8940
+  checksum: 10c0/e7eb685ee23d1491da4d9791e28e1509b48503ff0d733c11d504c321235469ea1b5ccc7be12b9f73cc10b25fe960147967995945f205d13c5bf4f420a981c1cc
   languageName: node
   linkType: hard
 
@@ -4228,12 +4228,12 @@ __metadata:
 
 "@rasenjs/dom@file:../../packages/dom::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.8
-  resolution: "@rasenjs/dom@file:../../packages/dom#../../packages/dom::hash=a1c25c&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/dom@file:../../packages/dom#../../packages/dom::hash=2e28b9&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   dependencies:
     "@rasenjs/canvas-2d": "workspace:*"
     "@rasenjs/core": "workspace:^"
     "@rasenjs/gfx": "workspace:*"
-  checksum: 10c0/b1e58d95d0e57f2ad4b99aac7f664584c5082267d4a21f8a9ad4618d8b03dce1690f0a8bd0ba7f71a6c9f6e24efda77d49a4bbb4b823188b14a809560b65157c
+  checksum: 10c0/9ec26a2131ce239b597f330f3b7184372c0a985b425ececfb65698823fc00c208f0b17e5635422cc16d643cd592d48e996564110dff0744388276e9cb8dc1683
   languageName: node
   linkType: hard
 
@@ -4484,23 +4484,23 @@ __metadata:
 
 "@rasenjs/gfx@file:../../packages/gfx::locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx":
   version: 0.1.0-alpha
-  resolution: "@rasenjs/gfx@file:../../packages/gfx#../../packages/gfx::hash=18b69d&locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx"
+  resolution: "@rasenjs/gfx@file:../../packages/gfx#../../packages/gfx::hash=19727b&locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx"
   dependencies:
     "@rasenjs/assets": "workspace:*"
     "@rasenjs/core": "workspace:^"
     "@rasenjs/math": "workspace:^"
-  checksum: 10c0/751634b3ae06ca52e7cc0baacbe11f3e13f9e7da58e20f8d9d55236349889592997bc1b42b45fc35925f3e07ab4364a557464380f40de1dd58d6ad169c44b09b
+  checksum: 10c0/76f209f7481753176584df9b97f2bcd7843753e6c5b27d159a2283e1281289d000b6b1d2da836766c823f136258864c041a5311721f429bc3f3f0dee532d28e0
   languageName: node
   linkType: hard
 
 "@rasenjs/gfx@file:../../packages/gfx::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.0-alpha
-  resolution: "@rasenjs/gfx@file:../../packages/gfx#../../packages/gfx::hash=18b69d&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/gfx@file:../../packages/gfx#../../packages/gfx::hash=19727b&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   dependencies:
     "@rasenjs/assets": "workspace:*"
     "@rasenjs/core": "workspace:^"
     "@rasenjs/math": "workspace:^"
-  checksum: 10c0/751634b3ae06ca52e7cc0baacbe11f3e13f9e7da58e20f8d9d55236349889592997bc1b42b45fc35925f3e07ab4364a557464380f40de1dd58d6ad169c44b09b
+  checksum: 10c0/76f209f7481753176584df9b97f2bcd7843753e6c5b27d159a2283e1281289d000b6b1d2da836766c823f136258864c041a5311721f429bc3f3f0dee532d28e0
   languageName: node
   linkType: hard
 
@@ -4547,7 +4547,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/lvgl@workspace:*, @rasenjs/lvgl@workspace:^, @rasenjs/lvgl@workspace:packages/lvgl":
+"@rasenjs/lvgl@workspace:^, @rasenjs/lvgl@workspace:packages/lvgl":
   version: 0.0.0-use.local
   resolution: "@rasenjs/lvgl@workspace:packages/lvgl"
   dependencies:
@@ -4568,9 +4568,7 @@ __metadata:
     "@rasenjs/reactive-vue":
       optional: true
   bin:
-    rasen-aot: ./bin/rasen-aot.cjs
     rasen-lower: ./bin/rasen-lower.cjs
-    rasen-lvgl: ./bin/rasen-lvgl.cjs
   languageName: unknown
   linkType: soft
 
@@ -10038,15 +10036,6 @@ __metadata:
   checksum: 10c0/a1d9a5e9f95843650f8ec240dd1221454c110189a9813f32cdf7185759b43f1f964367ac7dca4ebc69150b59043f2d77c7e122b0d03abf7c25477ea5494785a5
   languageName: node
   linkType: hard
-
-"example-lvgl-app@workspace:examples/lvgl":
-  version: 0.0.0-use.local
-  resolution: "example-lvgl-app@workspace:examples/lvgl"
-  dependencies:
-    "@rasenjs/lvgl": "workspace:*"
-    "@rasenjs/reactive-signals": "workspace:*"
-  languageName: unknown
-  linkType: soft
 
 "execa@npm:^5.0.0":
   version: 5.1.1

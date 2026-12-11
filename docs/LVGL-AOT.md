@@ -8,8 +8,8 @@
 
 ## 1. The question this answers
 
-Rasen's LVGL target currently ships a JavaScript engine (QuickJS) to the device
-and interprets the component tree at runtime. That works, but it costs:
+Rasen's LVGL target used to ship a JavaScript engine (QuickJS) to the device and
+interpret the component tree at runtime. That worked, but it cost:
 
 | Cost | QuickJS path | AOT path (measured) |
 | --- | --- | --- |
@@ -19,8 +19,8 @@ and interprets the component tree at runtime. That works, but it costs:
 | Startup | parse + evaluate the bundle | straight-line C |
 | Failure mode | runtime exception, blank screen | build error |
 
-Measured on the real example app (`examples/lvgl/src/main.ts`, 26 widgets,
-3 signals) built for ESP32-C3 with ESP-IDF 5.5.3:
+Measured on the real example app (`examples/lvgl-single-artifact/app.tsx`,
+26 widgets, 3 signals) built for ESP32-C3 with ESP-IDF 5.5.3:
 
 | Artifact | text | data | bss |
 | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ Measured on the real example app (`examples/lvgl/src/main.ts`, 26 widgets,
 
 The entire UI layer is **7.3 KB of code and 7.5 KB of RAM**. The 604 KB firmware
 image is almost entirely LVGL itself plus the ESP-IDF Wi-Fi/BLE stacks, which
-the QuickJS path needs too.
+the QuickJS path needed too.
 
 The AOT path removes the engine entirely. What it cannot remove is the part of
 a program that genuinely depends on runtime values, and the whole design is
@@ -337,15 +337,21 @@ around:
 
 - **TypeScript that compiles to the supported subset** → Tier 2, no engine.
 - **JavaScript that does not** (dynamic property access, `eval`, prototype
-  mutation, most of npm) → **QuickJS stays available as an opt-in**.
+  mutation, most of npm) → not supported. The engine was removed rather than
+  kept as an opt-in.
 
-The two paths are not exclusive. A firmware can link QuickJS for a scripting
-feature and still build its UI through the AOT path — the UI is the part where
-the engine's cost is least defensible, because the UI is also the part that is
-most static.
+Keeping QuickJS as a second runtime was considered and rejected. It is not a
+cost question — the engine is ~250-400 KB of flash and 256 KB of heap, which
+this chip can technically spare for a UI-only firmware. The problem is that two
+runtimes means two execution models for the same source: a `children` getter is
+re-evaluated by the interpreter on every render and is a binding under AOT, an
+`onClick` is a table entry in one and a static function in the other. Every one
+of those differences is a bug that only appears when you switch, which is the
+opposite of what a development runtime is for.
 
-What must *not* happen is the current situation, where the engine is mandatory
-because the UI needs it. The AOT path makes the engine optional.
+The development loop is instead the same compiler targeting the host: build for
+`linux-x86_64`, link LVGL against SDL2, and run natively. Same compiler, same
+semantics, no subset gap — the thing an interpreter cannot give you.
 
 ## 5. The supported subset, and why it is narrow
 

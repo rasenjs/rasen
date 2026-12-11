@@ -1,120 +1,51 @@
-# Rasen LVGL Native
+# Rasen LVGL native
 
-这个目录包含 LVGL 运行时的 C 代码，用于模拟器和 ESP32。
-
-## 目录结构
+The C and C++ the generated code links against. Two pieces:
 
 ```
 native/
-├── common/           # 共享 C 代码
-│   ├── qjs_rasen.h   # 头文件
-│   ├── qjs_rasen.c   # QuickJS + LVGL 绑定
-│   └── tw_parser.c   # Tailwind 解析器
-├── simulator/        # SDL2 桌面模拟器
-│   ├── main.c
-│   ├── CMakeLists.txt
-│   └── lv_conf.h
-├── esp32/            # ESP32 固件
-│   ├── main/
-│   └── CMakeLists.txt
-└── examples/         # 示例 JS 文件
-    ├── counter.js
-    └── hello.js
+├── aot/       the runtime the compiled module calls
+│   ├── rasen_aot.c/.h   signals, observers, the focus ring
+│   └── lvgl.d.ts        the same functions, declared for hand-written TS
+└── canvas/    the Canvas 2D surface
+    ├── rasen_canvas.cpp/.h   LovyanGFX rasteriser, banded, pushed straight to the panel
 ```
 
-## 构建模拟器
+## `aot/`
 
-### 依赖
+The lowering emits direct `lv_*` calls, so most of what a component does needs
+no runtime at all. What is left is the part that cannot be a static call:
 
-- CMake 3.16+
-- SDL2 开发库
-- C 编译器 (GCC, Clang, MSVC)
+- **Signals.** `ref()` becomes a handle into a C-side cell, and a prop that
+  reads one becomes a binding. `rasen_signal_new` / `_get` / `_set` own the
+  cell and the observer list.
+- **The focus ring.** Three buttons and no touchscreen means something has to
+  decide which widget a key press belongs to. `rasen_focus_*` is that.
+- **GC roots.** A signal handle points at a GC-managed object, and the C side
+  holds it in a static slot the collector cannot scan, so the runtime keeps its
+  own root table.
 
-### Windows (MSVC)
+`lvgl.d.ts` declares the same functions for a `.tsx` that calls them by hand.
+The lowering does not need it — it emits the declarations it uses — but a
+hand-written module does.
 
-```powershell
-# 安装 vcpkg 并安装 SDL2
-vcpkg install sdl2:x64-windows
+## `canvas/`
 
-# 构建
-cd simulator
-mkdir build && cd build
-cmake .. -DCMAKE_TOOLCHAIN_FILE=[vcpkg root]/scripts/buildsystems/vcpkg.cmake
-cmake --build . --config Release
-```
+`@rasenjs/canvas-2d` draws through a `Context2D` and never touches the DOM, so
+the only thing a host supplies is an object with those methods. On this target
+that object is `src/aot/canvas.ts`, and every method is a `declare function`
+into `rasen_canvas.cpp`.
 
-### Linux/macOS
+The surface is **banded**: a full 240x320 RGB565 frame is 153,600 B and no heap
+region on an ESP32-C3 can serve a block that large, so the scene is drawn once
+per band into one of two buffers and each band is pushed to the panel directly.
+`docs/LVGL-SINGLE-ARTIFACT.md` in the repository root records why the bands
+bypass LVGL, why the buffer alternates on a counter rather than the band index,
+and what the frame budget actually is.
 
-```bash
-# 安装 SDL2
-# Ubuntu: sudo apt install libsdl2-dev
-# macOS: brew install sdl2
+## Building
 
-# 克隆依赖
-cd simulator/deps
-git clone https://github.com/nicbarker/quickjs quickjs
-git clone https://github.com/lvgl/lvgl lvgl
-
-# 构建
-cd ..
-mkdir build && cd build
-cmake ..
-make -j4
-```
-
-### 运行示例
-
-```bash
-./rasen_simulator ../examples/counter.js
-```
-
-## 构建 ESP32 固件
-
-### 依赖
-
-- ESP-IDF 5.x
-- ESP32 开发板
-
-### 步骤
-
-```bash
-# 设置 ESP-IDF 环境
-. $IDF_PATH/export.sh
-
-# 构建
-cd esp32
-idf.py build
-
-# 烧录
-idf.py -p /dev/ttyUSB0 flash
-
-# 监控
-idf.py -p /dev/ttyUSB0 monitor
-```
-
-## 代码复用
-
-`common/` 目录的代码在模拟器和 ESP32 之间共享：
-
-| 文件          | 功能                            |
-| ------------- | ------------------------------- |
-| `qjs_rasen.h` | 公共 API 头文件                 |
-| `qjs_rasen.c` | QuickJS 运行时 + 元素创建       |
-| `tw_parser.c` | Tailwind class 解析 → LVGL 样式 |
-
-只有显示驱动不同：
-
-- 模拟器：SDL2
-- ESP32：SPI/I2C LCD 驱动
-
-## 屏幕配置
-
-修改以下定义来适配你的屏幕：
-
-```c
-// simulator/main.c 或 esp32/main/main.c
-#define DISPLAY_WIDTH  320
-#define DISPLAY_HEIGHT 240
-```
-
-对于 ESP32，还需要配置 GPIO 引脚和 LCD 驱动（ST7789, ILI9341 等）。
+There is nothing to build here. These files are staged into the firmware tree
+by the example's build script — see
+`examples/lvgl-single-artifact/build-idf.sh`, which copies them next to the
+generated assembly and lets ESP-IDF compile them.
