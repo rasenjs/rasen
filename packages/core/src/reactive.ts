@@ -335,9 +335,14 @@ export function ref<T>(initial: T): CallableRef<T> {
 
 /**
  * Unwrap a ref: callable ref → invoke, .value object → read .value, plain value → pass through.
+ *
+ * `Ref<T>` / `ReadonlyRef<T>` are accepted so a value typed through the
+ * framework's opaque `Ref` (what adapters augment) unwraps without a cast.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function unref<T>(value: T | CallableRef<T> | { value: T }): T {
+export function unref<T>(
+  value: T | Ref<T> | ReadonlyRef<T> | CallableRef<T> | { value: T }
+): T {
   if (typeof value === 'function' && REF_MARKER in (value as object)) {
     return (value as CallableRef<T>)()
   }
@@ -406,10 +411,35 @@ export function computed<T>(getter: () => T): ReadonlyRef<T> & (() => T) {
 let globalRuntime: ReactiveRuntime | null = null
 
 /**
+ * Whether a host installed a runtime explicitly.
+ *
+ * Distinct from `globalRuntime !== null`: `getReactiveRuntime()` creates the
+ * builtin implementation on first use, so merely *asking* for a runtime makes
+ * the field non-null. A reactive adapter installs one at module load; the AOT
+ * port never does, and that difference is what lets shared code skip the ref
+ * probe on the device.
+ */
+let runtimeWasInstalled = false
+
+/**
  * 设置响应式运行时
  */
 export function setReactiveRuntime(runtime: ReactiveRuntime) {
   globalRuntime = runtime
+  runtimeWasInstalled = true
+}
+
+/**
+ * Whether a runtime is available without creating one.
+ *
+ * `getReactiveRuntime()` builds the builtin implementation on first use, so
+ * asking it can never answer this. A host that installs a runtime does so once
+ * at startup; a host that does not — the AOT port — has no refs to unwrap and
+ * no effects to track, and the check lets the shared canvas code skip the
+ * question entirely instead of paying for a dictionary probe per prop read.
+ */
+export function hasReactiveRuntime(): boolean {
+  return runtimeWasInstalled
 }
 
 /**

@@ -116,6 +116,16 @@ export interface HostHooks<Node = unknown> {
    * 的常数因子占主导。
    */
   extractRange?: (parent: Node, start: Node, end: Node) => void
+  /**
+   * 进入 "结构丢弃" 窗口：返回退出函数。
+   *
+   * 宿主在整段摘除后仍要逐实例跑 teardown（组件自清理）。此时区域内节点已
+   * 不在树上，没有派发路径——DOM 宿主的 `removeEventListener` 因此是纯浪费
+   * （千行 clear 实测 2000 次原生调用，占该 phase 的全部 DOM 操作）。
+   * 引擎在整段摘除 + 逐实例 teardown 期间包住 `enterDiscard()`，宿主可让
+   * 期间的事件移除变为 no-op。缺省（不提供）时行为不变。
+   */
+  enterDiscard?: () => () => void
 }
 
 // HostContext 概念已移除：hooks 即上下文，由父级显式传递给

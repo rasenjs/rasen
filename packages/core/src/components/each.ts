@@ -372,9 +372,17 @@ export function each<T extends object, N = unknown>(
               hooks!.detach!(startNode)
             }
             // 逐实例卸载（事件监听等清理必须执行；DOM 已不在树上，
-            // 组件的 el.remove() 成为安全的 no-op）
-            for (let i = 0; i < currentItems.length; i++) {
-              instanceMap.get(currentItems[i])?.unmount?.()
+            // 组件的 el.remove() 成为安全的 no-op）。
+            //
+            // 整段摘除已经让区域内节点失去派发路径，宿主据此把期间的事件移除
+            // 折叠成 no-op（enterDiscard）。行组件的其他自清理逻辑照常执行。
+            const exitDiscard = hooks!.enterDiscard?.()
+            try {
+              for (let i = 0; i < currentItems.length; i++) {
+                instanceMap.get(currentItems[i])?.unmount?.()
+              }
+            } finally {
+              exitDiscard?.()
             }
             // 批量簿记：markers 只存存活项标记（endAnchor 独立跟踪），
             // 一次 clear 替代 N 次 delete；WeakMap 条目随 currentItems 一起

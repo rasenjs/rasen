@@ -28,12 +28,6 @@ function createMockReactiveRuntime(): ReactiveRuntime & {
       return r as unknown as Ref<T>
     },
 
-    computed: <T>(getter: () => T) => ({
-      get value() {
-        return getter()
-      }
-    } as unknown as ReadonlyRef<T>),
-
     subscribe: <T>(
       source: () => T,
       callback: (value: T, oldValue: T) => void
@@ -175,9 +169,8 @@ describe('when', () => {
       expect(thenMounted).toHaveBeenCalled()
     })
 
-    it('应该支持 computed 类型的条件', () => {
-      const value = runtime.ref(10)
-      const condition = runtime.computed(() => unref(value) > 5)
+    it('应该支持 Ref 类型的条件（如用户库的 computed）', () => {
+      const condition = runtime.ref(true)
       const thenMounted = vi.fn()
 
       const result = when({
@@ -199,7 +192,7 @@ describe('when', () => {
       const elseMounted = vi.fn()
 
       const result = when({
-        condition: () => unref(count) > 5,
+        condition: () => unref<number>(count) > 5,
         then: () => (() => {
           thenMounted()
           return () => {}
@@ -229,7 +222,7 @@ describe('when', () => {
       const elseMounted = vi.fn()
 
       const result = when({
-        condition: () => unref(a) + unref(b) > 2,
+        condition: () => unref<number>(a) + unref<number>(b) > 2,
         then: () => (() => {
           thenMounted()
           return () => {}

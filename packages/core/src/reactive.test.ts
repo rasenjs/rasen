@@ -10,6 +10,7 @@ import {
   unref,
   setValue,
   ref,
+  computed,
   type ReactiveRuntime,
   type Ref,
   type ReadonlyRef
@@ -25,16 +26,6 @@ describe('reactive', () => {
         const r = { value }
         refs.add(r)
         return r as unknown as Ref<T>
-      },
-
-      computed: <T>(getter: () => T) => {
-        const c = {
-          get value() {
-            return getter()
-          }
-        }
-        refs.add(c)
-        return c as unknown as ReadonlyRef<T>
       },
 
       subscribe: <T>(
@@ -119,10 +110,10 @@ describe('reactive', () => {
       expect(toValue(undefined)).toBe(undefined)
     })
 
-    it('应该解包 computed 值', () => {
+    it('应该解包 Getter 函数', () => {
+      expect(toValue(() => 42)).toBe(42)
       const r = mockRuntime.ref(10)
-      const c = mockRuntime.computed(() => unref(r) * 2)
-      expect(toValue(c)).toBe(20)
+      expect(toValue(() => unref(r) * 2)).toBe(20)
     })
 
     it('应该处理复杂对象', () => {
@@ -198,8 +189,8 @@ describe('reactive', () => {
     })
 
     it('computed 应该正确计算值', () => {
-      const r = mockRuntime.ref(5)
-      const c = mockRuntime.computed(() => unref(r) + 10)
+      const r = ref(5)
+      const c = computed(() => unref(r) + 10)
       expect(unref(c)).toBe(15)
 
       setValue(r, 10)

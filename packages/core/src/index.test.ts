@@ -41,16 +41,6 @@ function createMockReactiveRuntime(): ReactiveRuntime {
       return r as unknown as Ref<T>
     },
 
-    computed: <T>(getter: () => T) => {
-      const c = {
-        get value() {
-          return getter()
-        }
-      }
-      refs.add(c)
-      return c as unknown as ReadonlyRef<T>
-    },
-
     subscribe: <T>(
       source: () => T,
       callback: (value: T, oldValue: T) => void
@@ -148,10 +138,9 @@ describe('@rasenjs/core', () => {
       expect(toValue('hello')).toBe('hello')
     })
 
-    it('应该返回 computed 的值', () => {
+    it('应该返回 Getter 的值', () => {
       const ref = mockRuntime.ref(10)
-      const computed = mockRuntime.computed(() => unref(ref) * 2)
-      expect(toValue(computed)).toBe(20)
+      expect(toValue(() => unref(ref) * 2)).toBe(20)
     })
   })
 
