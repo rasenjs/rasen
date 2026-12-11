@@ -144,7 +144,7 @@ describe('lowerToTs — signals', () => {
     // The closure is a module-level binding, not a function-local: FireflyTS
     // boxes a local into a cell and passes the cell where the handle is
     // expected, so the C side would call a data address.
-    expect(code).toMatch(/export let render_\d+: any = 0/)
+    expect(code).toMatch(/let render_\d+: any = 0/)
   })
 
   it('registers one observer per signal in a multi-signal expression', () => {
@@ -486,7 +486,7 @@ describe('lowerToTs — local declarations', () => {
       })
       run(App)
     `)
-    expect(code).toContain('export let n: number = 0')
+    expect(code).toContain('let n: number = 0')
     expect(code).not.toContain('const n = ref(0)')
   })
 
@@ -614,7 +614,7 @@ describe('lowerToTs — the canvas surface API', () => {
       const App = com(() => <div><label>hi</label></div>)
       run(App)
     `)
-    expect(code).toContain('export let n: number = 0')
+    expect(code).toContain('let n: number = 0')
     expect(code).toContain('n = signal(0)')
     expect(code).toContain('set(n, get(n) + 1)')
   })

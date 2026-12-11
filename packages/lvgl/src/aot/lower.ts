@@ -263,7 +263,7 @@ interface Ctx {
    * Closure handles that must stay reachable from a GC root.
    *
    * The C side stores a closure handle in a static slot, which the collector
-   * cannot see. Each handle is therefore also assigned to an `export let` in
+   * cannot see. Each handle is therefore also assigned to a module-level `let` in
    * the generated module, and FireflyTS emits `ff$gcRoots` to mark those.
    */
   gcRoots: string[]
@@ -597,7 +597,7 @@ function emitStyleFor(ctx: Ctx, element: BabelTypes.Node): void {
  * Keep a closure handle reachable from a GC root.
  *
  * The C side stores the handle in a static slot, which the collector cannot
- * scan. Assigning it to a module-level `export let` puts it in `ff$gcRoots`,
+ * scan. Assigning it to a module-level `let` puts it in `ff$gcRoots`,
  * which FireflyTS emits for exactly this purpose. Returns the slot name so the
  * caller can assign to it.
  */
@@ -1089,8 +1089,15 @@ function identifierUsed(ast: BabelTypes.File, name: string): boolean {
       used = true
       return
     }
+    // A property name is not a reference to a binding: `sc.run(...)` must not
+    // keep `import { run }` alive, or the device build resolves a package that
+    // has no business there. Computed access (`sc[name]`) is a real reference.
+    const isMember = node.type === 'MemberExpression'
+    const isProp = node.type === 'ObjectProperty' || node.type === 'ClassProperty'
     for (const key of Object.keys(node)) {
       if (key === 'loc' || key === 'start' || key === 'end') continue
+      if (key === 'property' && isMember && node.computed !== true) continue
+      if (key === 'key' && isProp && node.computed !== true) continue
       walk(node[key])
     }
   }
@@ -1381,8 +1388,14 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     ctx.lines.push(...ctx.visibility)
 
     // Closure handles live in C static slots, which the collector cannot scan.
-    // A module-level `export let` per handle puts them in `ff$gcRoots`, which
+    // A module-level binding per handle puts them in `ff$gcRoots`, which
     // FireflyTS emits for exactly this purpose.
+    //
+    // Deliberately not `export`: an exported global keeps its source name as a
+    // C symbol, so a signal called `len` collides with `len` in the runtime's
+    // `str.c` and the firmware fails to link. `ff$gcRoots` covers every global
+    // of a reference type whether it is exported or not, so the export bought
+    // nothing and cost the whole namespace.
     // Signals are `number`: an `any` binding goes through FireflyTS's dynamic
     // boxing, which spins in `ff$dynBoxI32` on this target.
     //
@@ -1392,15 +1405,15 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     // only emits `number` globals into `ff$gcRoots` when they are `ref`-typed,
     // which `number` is not, so the runtime keeps its own root table and
     // `rasen_signal_new` registers each handle there.
-    const signalDecls = ownSignals.map((s) => `export let ${s.name}: number = 0`).join('\n')
+    const signalDecls = ownSignals.map((s) => `let ${s.name}: number = 0`).join('\n')
     const widgetDecls = ctx.widgets
-      .map((w) => `export let ${w}: ${ctx.anyWidgets.has(w) ? 'any' : 'number'} = 0`)
+      .map((w) => `let ${w}: ${ctx.anyWidgets.has(w) ? 'any' : 'number'} = 0`)
       .join('\n')
     // `any`: a closure is a `ref`, and a `number` binding rejects the
     // assignment. The handle is only ever assigned and passed to C, never used
     // in arithmetic, so the dynamic boxing path is not reached.
-    const closureDecls = ctx.closures.map((c) => `export let ${c}: any = 0`).join('\n')
-    const roots = ctx.gcRoots.map((slot) => `export let ${slot}: any = 0`).join('\n')
+    const closureDecls = ctx.closures.map((c) => `let ${c}: any = 0`).join('\n')
+    const roots = ctx.gcRoots.map((slot) => `let ${slot}: any = 0`).join('\n')
     // Local declarations are hoisted to module level.
     //
     // The component body is replaced by the emitted builder, so anything
@@ -1435,7 +1448,7 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
   // are read by entry points that exist before the first frame, so they are
   // hoisted to the top of the module instead.
   if (moduleSignals.length > 0) {
-    const decls = moduleSignals.map((s) => `export let ${s.name}: number = 0`).join('\n')
+    const decls = moduleSignals.map((s) => `let ${s.name}: number = 0`).join('\n')
     const nodes = parse(decls, { sourceType: 'module', plugins: ['typescript'] })
       .program.body as BabelTypes.Statement[]
     const at = ast.program.body.reduce(
