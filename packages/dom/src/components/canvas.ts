@@ -5,7 +5,7 @@ import type {
   RenderContextOptions as Canvas2DRenderOptions
 } from '@rasenjs/canvas-2d'
 import type { GfxNode, GlContext, GpuCanvasContext, CameraConfig } from '@rasenjs/gfx'
-import { createRoot as createCanvas2DRoot, canvasHostHooks } from '@rasenjs/canvas-2d'
+import { createRoot as createCanvas2DRoot, canvasHostHooks, requestRedraw as requestCanvas2DRedraw } from '@rasenjs/canvas-2d'
 import { createRoot as createGlRoot, createRootNode, getRenderContext, gfxHostHooks, WebGPURenderer, type WebGPURendererOptions, type WebGLRenderer as RenderContextType } from '@rasenjs/gfx'
 import { domImageAdapter } from '../image-adapter'
 
@@ -232,8 +232,13 @@ export function canvas<T extends keyof HostTypes = '2d'>(
             ...toValue(props.renderOptions ?? {}),
           })
         : createGlRoot(ctx as GlContext, glOptions)
-    // 两个渲染包的 createRoot 都返回带 requestRedraw 的根节点
-    const requestRedraw = root.requestRedraw.bind(root)
+    // A 2D root is a plain scene node: the redraw request goes through the
+    // RenderContext that owns the surface, not through a method copied onto the
+    // node. gfx roots carry `requestRedraw` themselves.
+    const requestRedraw =
+      contextType === '2d'
+        ? () => requestCanvas2DRedraw(ctx as Parameters<typeof requestCanvas2DRedraw>[0])
+        : (root as GfxNode & { requestRedraw(): void }).requestRedraw.bind(root)
 
     // WebGL: capture the RenderContext once for reactive camera updates.
     // WebGPU: the root itself takes the BatchTarget/camera/resize role, so it is
