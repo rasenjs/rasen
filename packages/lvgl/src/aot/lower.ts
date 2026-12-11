@@ -1317,20 +1317,6 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
     }
   }
 
-  // An `on*` function is an entry point, not a helper: the platform's C driver
-  // resolves it by symbol, which fails silently if it never reaches the linker.
-  // Exporting it is also the only way a reader can tell it is called from
-  // outside the module.
-  for (const stmt of ast.program.body) {
-    if (stmt.type !== 'FunctionDeclaration' || !stmt.id) continue
-    if (!stmt.id.name.startsWith('on') || stmt.id.name === 'on') continue
-    error(
-      ctx,
-      stmt,
-      `\`${stmt.id.name}\` is a platform entry point and has to be exported: the driver resolves it by symbol`
-    )
-  }
-
   // ── Pass 2: rewrite each component into a builder function ───────────
   for (const [name, fn] of componentFns) {
     const body = componentBody(fn)

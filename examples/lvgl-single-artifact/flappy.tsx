@@ -40,11 +40,12 @@
  * emits the weak symbol the board's driver probes — and it carries the board's
  * own `(code, event)` pair.
  *
- * Because the driver resolves that symbol by name, `onInput` and the state it
- * writes are module-level: a function declared inside `com` never reaches the
- * linker under its own name.
+ * The registration is a module-level statement, and so is the state it writes:
+ * the platform resolves the entry point by symbol, and a function declared
+ * inside `com` never reaches the linker under its own name.
  */
 import { com } from '@rasenjs/core'
+import { onInput } from 'fireflyts'
 import { run } from '@rasenjs/lvgl'
 import { requestFrame, screenWidth, screenHeight } from '@rasenjs/lvgl/host'
 import { ref } from '@rasenjs/reactive-signals'
@@ -248,14 +249,14 @@ function flap(): void {
   birdV.value = FLAP
 }
 
-// Input is the board's, not the canvas's, and not the framework's either:
-// `onInput` is a platform callback (FireflyTS's `CALLBACKS` registry), so
-// defining it here is the whole subscription. The codes below are this
-// board's own — the FoloToy AI Passport's three-button ADC ladder.
-export function onInput(code: number, event: number): void {
+// Input is the board's, not the canvas's, and not the framework's either.
+// `onInput` comes from the platform: the import says where the name comes from,
+// and the call says the platform is what calls it. The codes are this board's
+// own — the FoloToy AI Passport's three-button ADC ladder.
+onInput(function (code: number, event: number): void {
   if (event !== EVENT_PRESS) return
   if (code === BUTTON_UP || code === BUTTON_OK) flap()
-}
+})
 
 // ─── The scene ─────────────────────────────────────────────────────────────
 

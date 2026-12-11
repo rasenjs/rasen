@@ -640,17 +640,22 @@ describe('lowerToTs — the canvas surface API', () => {
     expect(code).not.toContain('n.value')
   })
 
-  it('rejects an unexported entry point', () => {
-    // `onInput` is resolved by the C driver through a weak symbol; a reader has
-    // to be able to see that it is called from outside the module.
-    lowerFails(
-      `
-      function onInput(c: number, e: number): void {}
+  it('leaves a platform entry registration for the device compiler', () => {
+    // `onInput(handler)` is FireflyTS's: it turns the call into the symbol the
+    // board's driver resolves. The lowering must not touch it, and must not
+    // drop the import that names it.
+    const code = lowerOk(`
+      import { onInput } from 'fireflyts'
+      const n = ref(0)
+      onInput(function (c: number, e: number): void { n.value = n.value + 1 })
       const App = com(() => <div><label>hi</label></div>)
       run(App)
-    `,
-      'has to be exported'
-    )
+    `)
+    expect(code).toContain("import { onInput } from 'fireflyts'")
+    expect(code).toContain('onInput(function (c: number, e: number): void {')
+    // The handler is module-level, so its signal reads are rewritten like any
+    // other module-level code.
+    expect(code).toContain('set(n, get(n) + 1)')
   })
 
   it('emits a component body statement into the builder', () => {

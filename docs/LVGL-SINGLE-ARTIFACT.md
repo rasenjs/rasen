@@ -745,28 +745,41 @@ the board's business.
 So the channel carries the platform's own `(code, event)` pair and the app
 decides what it means. The subscription is not a Rasen API at all: FireflyTS's
 `CALLBACKS` registry already owns the weak-symbol contract a C driver uses to
-reach a TypeScript function, so `onInput` is declared there and the app simply
-defines it — **exported, at module scope**, because that is the symbol the
-driver resolves:
+reach a TypeScript function, so `onInput` is declared there and the app
+registers a handler:
 
 ```ts
+import { onInput } from 'fireflyts'
+
 // This board's vocabulary, matching `bsp_btn_t` in its BSP.
 const BUTTON_UP = 0
 const BUTTON_OK = 2
 const EVENT_PRESS = 0
 
-export function onInput(code: number, event: number): void {
+onInput(function (code: number, event: number): void {
   if (event !== EVENT_PRESS) return
   if (code === BUTTON_UP || code === BUTTON_OK) flap()
-}
+})
 ```
 
-Defining it is the whole subscription. The driver probes
-`extern void onInput(int32_t, int32_t) __attribute__((weak))` and forwards the
-event only when the symbol resolved, so an app that does not define it costs
-nothing and the focus ring keeps the buttons — which is what makes a paged UI
-usable with three buttons and no touchscreen. A game wants UP to flap, not to
-tab to the next widget.
+The import is what makes the name non-magic: it says where `onInput` comes
+from, and the call says the platform is what calls it. A bare
+`function onInput(...)` works too, but reads as an ordinary module-local
+function; exporting it is worse, because `export` means "for another module to
+import", which is a different thing.
+
+The call is not a runtime registration. The handler *is* the entry point, so
+FireflyTS rewrites the call into the function declaration the driver resolves —
+no closure, no slot, no GC root. A function literal becomes the entry point
+directly; a named function is forwarded to, which costs one call per event and
+keeps the handler reusable. Registering anywhere but at module scope is an
+error, because a call inside a function body would never become a symbol.
+
+The driver probes `extern void onInput(int32_t, int32_t) __attribute__((weak))`
+and forwards the event only when the symbol resolved, so an app that does not
+register costs nothing and the focus ring keeps the buttons — which is what
+makes a paged UI usable with three buttons and no touchscreen. A game wants UP
+to flap, not to tab to the next widget.
 
 The codes are the board's, declared by the app, because a three-button ADC
 ladder, a touchscreen and a rotary encoder are all "input", and which one a
@@ -780,10 +793,6 @@ driver calls `onInput` by name, from outside any component. So `ref()` means at
 module level exactly what it means inside `com` — `export let x: number` in the
 output, one `signal()` created in `main`, and every `.value` rewritten to
 `get`/`set`. The component is left with nothing but the tree.
-
-The lowering rejects an `on*` function that is not exported: it still links,
-because the symbol is emitted either way, but nothing in the source then says
-the platform calls it.
 
 ### A press is one event, and it is the press
 
