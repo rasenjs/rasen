@@ -29,8 +29,9 @@
 One paradigm, two decouplings:
 
 - **Reactive decoupling** — bring your own reactivity (Vue refs, TC39 Signals,
-  nanostores, alien-signals) or use the zero-dependency runtime built into core.
-  Rasen calls into it through a six-member `ReactiveRuntime` interface.
+  nanostores, alien-signals, Effect atoms) or use the zero-dependency runtime
+  built into core. Rasen calls into it through a six-member `ReactiveRuntime`
+  interface.
 - **Render-target decoupling** — the same component renders to DOM, Canvas 2D,
   React Native, an HTML string, or any host you write. A host only needs to
   implement `Mountable` + `HostHooks`.
@@ -50,7 +51,7 @@ function. No virtual DOM, no component instances, no re-render pass.
 ```mermaid
 flowchart TD
   App["Your components (JSX or factories)"] --> Core["@rasenjs/core<br/>Mountable · com · each/when/match"]
-  Core --> RT["Reactive adapters<br/>vue · signals · nanostores"]
+  Core --> RT["Reactive adapters<br/>vue · signals · nanostores · effect"]
   Core --> Targets["Render targets<br/>DOM · Canvas 2D · RN · HTML(SSR)"]
   Compiler["@rasenjs/compiler<br/>hoisting · structural rewrites · HMR"] -.-> App
 ```
@@ -136,6 +137,7 @@ Status legend: ✅ published on npm (alpha) · 🚧 in this repo, not yet publis
 | [`@rasenjs/reactive-signals`](./packages/reactive-signals) | TC39 Signals (`signal-polyfill`) adapter | ✅ alpha |
 | [`@rasenjs/reactive-nanostores`](./packages/reactive-nanostores) | nanostores adapter | ✅ alpha |
 | [`@rasenjs/reactive-alien-signals`](./packages/reactive-alien-signals) | alien-signals adapter | 🚧 |
+| [`@rasenjs/reactive-effect`](./packages/reactive-effect) | Effect (`effect-ts`) atoms adapter | 🚧 |
 
 ### Render targets
 
