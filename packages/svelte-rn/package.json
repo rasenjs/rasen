@@ -57,8 +57,6 @@
     }
   },
   "scripts": {
-    "build": "../../node_modules/.bin/tsup && ../../node_modules/.bin/tsc -p tsconfig.transformer.json",
-    "build:transformer": "../../node_modules/.bin/tsc -p tsconfig.transformer.json",
     "clean": "rm -rf dist",
     "test": "echo 'No tests yet'"
   },
