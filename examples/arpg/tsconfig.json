@@ -3,7 +3,11 @@
     "target": "ES2020",
     "useDefineForClassFields": true,
     "module": "ESNext",
-    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2020",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "skipLibCheck": true,
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
@@ -16,7 +20,21 @@
     "noFallthroughCasesInSwitch": true,
     "jsx": "react-jsx",
     "jsxImportSource": "@rasenjs/dom",
-    "types": ["@webgpu/types"]
+    "types": [
+      "@webgpu/types"
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@rasenjs/core": [
+        "../../packages/core/src/index.ts"
+      ],
+      "@rasenjs/core/*": [
+        "../../packages/core/src/*"
+      ]
+    }
   },
-  "include": ["src", "tools"]
+  "include": [
+    "src",
+    "tools"
+  ]
 }

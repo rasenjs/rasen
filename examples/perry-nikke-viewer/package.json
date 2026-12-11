@@ -7,13 +7,14 @@
   "main": "src/main.ts",
   "scripts": {
     "prebuild": "node prebuild.mjs",
-    "build": "node prebuild.mjs && perry compile .build/main.ts -o dist/perry-nikke-viewer",
+    "build": "node prebuild.mjs",
     "build:smoke": "node prebuild.mjs && perry compile .build/smoke.ts -o dist/perry-nikke-viewer-smoke",
     "build:sweep": "node prebuild.mjs && perry compile .build/viewer/sweep.ts -o dist/perry-nikke-viewer-sweep",
     "build:all": "yarn build && yarn build:smoke && yarn build:sweep",
     "check:structural": "node prebuild.mjs --check",
-    "run": "yarn build && ./dist/perry-nikke-viewer",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "run": "yarn build:native && ./dist/perry-nikke-viewer",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:native": "node prebuild.mjs && perry compile .build/main.ts -o dist/perry-nikke-viewer"
   },
   "perry": {
     "compilePackages": [

@@ -225,7 +225,7 @@ const DebugParts = (props: { parts: PropValue<PartSpec[]>; source: 'uv' | 'norma
             colors[v * 3 + 1] = part.uv[v * 2 + 1]
             colors[v * 3 + 2] = 0
           }
-        } else {
+        } else if (part.normalColors) {
           colors.set(part.normalColors)
         }
         node.addShape('model-test', part.vertices, WHITE, transform, undefined, null, colors, undefined, undefined)

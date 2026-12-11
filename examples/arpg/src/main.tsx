@@ -1069,7 +1069,7 @@ async function main(): Promise<void> {
       // The expression form: a component called inside JSX.
       const { when } = await import('@rasenjs/core')
       const { mount } = await import('@rasenjs/dom')
-      const Panel = (props: { flag: { value: boolean } }): unknown =>
+      const Panel = (props: { flag: { value: boolean } }) =>
         when({
           condition: () => props.flag.value,
           then: () => <span>PANEL</span>,

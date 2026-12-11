@@ -20,7 +20,7 @@
 
 import { mount } from '@rasenjs/dom'
 import { useReactiveRuntime } from '@rasenjs/reactive-signals'
-import { RenderContext } from '@rasenjs/canvas-2d'
+import { renderContextFor } from '@rasenjs/canvas-2d'
 
 import { FIXED_DT, LIGHT_SCALE, MAX_STEPS } from './core/constants'
 import {
@@ -140,7 +140,7 @@ function boot(): void {
     // Reaching the render context to report node count is read-only diagnostics —
     // exactly the kind of thing the renderer is happy to expose and nothing else
     // in the app should do.
-    const rc = RenderContext.for(ctx as never)
+    const rc = renderContextFor(ctx as never)
     world.onSampleNodes = () => rc.nodeCount
   }
 

@@ -1931,7 +1931,7 @@ export interface HudProps {
 
 export function Hud(props: HudProps) {
   if (import.meta.env.DEV) {
-    ;(globalThis as { hudProbe?: unknown }).hudProbe = async (open: { value: boolean }) => {
+    ;(globalThis as { hudProbe?: unknown }).hudProbe = async (open: SignalRef<boolean>) => {
       const { mount } = await import('@rasenjs/dom')
       const host = document.createElement('div')
       document.body.appendChild(host)
