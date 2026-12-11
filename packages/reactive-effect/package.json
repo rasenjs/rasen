@@ -1,0 +1,47 @@
+{
+  "name": "@rasenjs/reactive-effect",
+  "version": "0.1.0-alpha",
+  "description": "Effect (effect-ts) adapter for Rasen",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "yarn clean && ../../node_modules/.bin/tsup",
+    "dev": "../../node_modules/.bin/tsup --watch",
+    "clean": "rm -rf dist",
+    "test": "../../node_modules/.bin/vitest run",
+    "typecheck": "../../node_modules/.bin/tsc --noEmit"
+  },
+  "keywords": [
+    "rasen",
+    "effect",
+    "effect-ts",
+    "reactive",
+    "adapter"
+  ],
+  "author": "Rasen Team",
+  "license": "MIT",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "dependencies": {
+    "@rasenjs/core": "workspace:^",
+    "effect": "^4.2.0"
+  },
+  "devDependencies": {
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.2"
+  }
+}

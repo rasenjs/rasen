@@ -98,6 +98,20 @@ useReactiveRuntime()
 const count = ref(0)   // alien-signals signal, callable: count() / count(5)
 ```
 
+```typescript [Effect]
+import { useReactiveRuntime, ref, computed } from '@rasenjs/reactive-effect'
+import { Atom } from 'effect/reactivity'
+
+useReactiveRuntime()
+
+// either the adapter's helpers…
+const count = ref(0)
+
+// …or Effect atoms directly: every Atom is a ref
+const total = Atom.make(0)
+const doubled = computed(() => count.value * 2)
+```
+
 :::
 
 `useReactiveRuntime()` is a thin wrapper over `createReactiveRuntime()` +

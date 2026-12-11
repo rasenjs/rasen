@@ -4122,7 +4122,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/animation@workspace:*, @rasenjs/animation@workspace:packages/animation":
+"@rasenjs/animation@workspace:*, @rasenjs/animation@workspace:^, @rasenjs/animation@workspace:packages/animation":
   version: 0.0.0-use.local
   resolution: "@rasenjs/animation@workspace:packages/animation"
   dependencies:
@@ -4133,15 +4133,15 @@ __metadata:
 
 "@rasenjs/assets@file:../../packages/assets::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.0-alpha
-  resolution: "@rasenjs/assets@file:../../packages/assets#../../packages/assets::hash=8a7d67&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/assets@file:../../packages/assets#../../packages/assets::hash=dbda8b&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   dependencies:
     "@rasenjs/core": "workspace:^"
     "@rasenjs/math": "workspace:^"
-  checksum: 10c0/666392fa844b26f5ffd730adcc4bb777a085b146f16381968833e24c0cbe3d14f1a571079aa8582f83c887c28228eb9bd314d5ebe96231c364e3d1e1d542904c
+  checksum: 10c0/7ffe46c71f9bac4a0044a3e93591f683ce1baed91adb9933dd272d59f387969960000f01125d52e962f4821f4d1e0b577b6e7cf853d04f3a6718d154b476039a
   languageName: node
   linkType: hard
 
-"@rasenjs/assets@workspace:*, @rasenjs/assets@workspace:packages/assets":
+"@rasenjs/assets@workspace:*, @rasenjs/assets@workspace:^, @rasenjs/assets@workspace:packages/assets":
   version: 0.0.0-use.local
   resolution: "@rasenjs/assets@workspace:packages/assets"
   dependencies:
@@ -4155,15 +4155,15 @@ __metadata:
 
 "@rasenjs/canvas-2d@file:../../packages/canvas-2d::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.1
-  resolution: "@rasenjs/canvas-2d@file:../../packages/canvas-2d#../../packages/canvas-2d::hash=f56b7d&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/canvas-2d@file:../../packages/canvas-2d#../../packages/canvas-2d::hash=6cc627&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   dependencies:
     "@rasenjs/assets": "workspace:*"
     "@rasenjs/core": "workspace:^"
-  checksum: 10c0/13d4102a8d5ede27d18a1a70a02fb4db005f84a1619384d329045e10f4fc9bd5fda52037e46f9b8ef15f55d4d8fcf284d0943cbb20187fa6ad60368579ff9a94
+  checksum: 10c0/410a5908b4b51415870de8aa42d8eda68a829bf68aa9030ced43d23622e7e9e0c78f3db5ba56f00665c03978c7d268bfa3acc473fe246c1fcfa6da8e89bd55df
   languageName: node
   linkType: hard
 
-"@rasenjs/canvas-2d@workspace:*, @rasenjs/canvas-2d@workspace:packages/canvas-2d":
+"@rasenjs/canvas-2d@workspace:*, @rasenjs/canvas-2d@workspace:^, @rasenjs/canvas-2d@workspace:packages/canvas-2d":
   version: 0.0.0-use.local
   resolution: "@rasenjs/canvas-2d@workspace:packages/canvas-2d"
   dependencies:
@@ -4179,7 +4179,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/compiler@workspace:*, @rasenjs/compiler@workspace:packages/compiler":
+"@rasenjs/compiler@workspace:*, @rasenjs/compiler@workspace:^, @rasenjs/compiler@workspace:packages/compiler":
   version: 0.0.0-use.local
   resolution: "@rasenjs/compiler@workspace:packages/compiler"
   dependencies:
@@ -4193,25 +4193,25 @@ __metadata:
 
 "@rasenjs/core@file:../../packages/core::locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx":
   version: 0.1.8
-  resolution: "@rasenjs/core@file:../../packages/core#../../packages/core::hash=f3e93e&locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx"
+  resolution: "@rasenjs/core@file:../../packages/core#../../packages/core::hash=edf9bc&locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx"
   peerDependencies:
     zod: ^3.0.0
   peerDependenciesMeta:
     zod:
       optional: true
-  checksum: 10c0/7fc0998ce427cd16d035eb96856da2141bfede3cd077603296e3ef0fdecdb9a2fb6b4cbe3d5c95060738d4674c3726b1ed0adf866cdcf368230b1975aa1b2e87
+  checksum: 10c0/433e1c94e09814a96605de6ce4c444a2d96dcfc9824e78243690ef973cdd0d448c657bda548b0e16257a9510da9c6bc64a85b4379b0b21f8077b9193c6ae8940
   languageName: node
   linkType: hard
 
 "@rasenjs/core@file:../../packages/core::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.8
-  resolution: "@rasenjs/core@file:../../packages/core#../../packages/core::hash=f3e93e&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/core@file:../../packages/core#../../packages/core::hash=edf9bc&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   peerDependencies:
     zod: ^3.0.0
   peerDependenciesMeta:
     zod:
       optional: true
-  checksum: 10c0/7fc0998ce427cd16d035eb96856da2141bfede3cd077603296e3ef0fdecdb9a2fb6b4cbe3d5c95060738d4674c3726b1ed0adf866cdcf368230b1975aa1b2e87
+  checksum: 10c0/433e1c94e09814a96605de6ce4c444a2d96dcfc9824e78243690ef973cdd0d448c657bda548b0e16257a9510da9c6bc64a85b4379b0b21f8077b9193c6ae8940
   languageName: node
   linkType: hard
 
@@ -4228,16 +4228,16 @@ __metadata:
 
 "@rasenjs/dom@file:../../packages/dom::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.8
-  resolution: "@rasenjs/dom@file:../../packages/dom#../../packages/dom::hash=fe7121&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/dom@file:../../packages/dom#../../packages/dom::hash=a1c25c&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   dependencies:
     "@rasenjs/canvas-2d": "workspace:*"
     "@rasenjs/core": "workspace:^"
     "@rasenjs/gfx": "workspace:*"
-  checksum: 10c0/717b81a02f2bb4adc01eb4c2711dd7636e720e5dfa1322520c6a92e57ef7f2b541e7db6ef8f2c86cc153ae9aea964567eb7c9a27a9e1ee5528f9386ad5615593
+  checksum: 10c0/b1e58d95d0e57f2ad4b99aac7f664584c5082267d4a21f8a9ad4618d8b03dce1690f0a8bd0ba7f71a6c9f6e24efda77d49a4bbb4b823188b14a809560b65157c
   languageName: node
   linkType: hard
 
-"@rasenjs/dom@workspace:*, @rasenjs/dom@workspace:packages/dom":
+"@rasenjs/dom@workspace:*, @rasenjs/dom@workspace:^, @rasenjs/dom@workspace:packages/dom":
   version: 0.0.0-use.local
   resolution: "@rasenjs/dom@workspace:packages/dom"
   dependencies:
@@ -4484,27 +4484,27 @@ __metadata:
 
 "@rasenjs/gfx@file:../../packages/gfx::locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx":
   version: 0.1.0-alpha
-  resolution: "@rasenjs/gfx@file:../../packages/gfx#../../packages/gfx::hash=edcc89&locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx"
+  resolution: "@rasenjs/gfx@file:../../packages/gfx#../../packages/gfx::hash=18b69d&locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx"
   dependencies:
     "@rasenjs/assets": "workspace:*"
     "@rasenjs/core": "workspace:^"
     "@rasenjs/math": "workspace:^"
-  checksum: 10c0/54f3d11349fb41f5c64e641c05a599214e5bfbd8c3accc5c93315ed68754f1e35268b53000b7fb2944ae3b61a9962873ced20566774ccc7ad377e2fbea73d449
+  checksum: 10c0/751634b3ae06ca52e7cc0baacbe11f3e13f9e7da58e20f8d9d55236349889592997bc1b42b45fc35925f3e07ab4364a557464380f40de1dd58d6ad169c44b09b
   languageName: node
   linkType: hard
 
 "@rasenjs/gfx@file:../../packages/gfx::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.0-alpha
-  resolution: "@rasenjs/gfx@file:../../packages/gfx#../../packages/gfx::hash=edcc89&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/gfx@file:../../packages/gfx#../../packages/gfx::hash=18b69d&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   dependencies:
     "@rasenjs/assets": "workspace:*"
     "@rasenjs/core": "workspace:^"
     "@rasenjs/math": "workspace:^"
-  checksum: 10c0/54f3d11349fb41f5c64e641c05a599214e5bfbd8c3accc5c93315ed68754f1e35268b53000b7fb2944ae3b61a9962873ced20566774ccc7ad377e2fbea73d449
+  checksum: 10c0/751634b3ae06ca52e7cc0baacbe11f3e13f9e7da58e20f8d9d55236349889592997bc1b42b45fc35925f3e07ab4364a557464380f40de1dd58d6ad169c44b09b
   languageName: node
   linkType: hard
 
-"@rasenjs/gfx@workspace:*, @rasenjs/gfx@workspace:packages/gfx":
+"@rasenjs/gfx@workspace:*, @rasenjs/gfx@workspace:^, @rasenjs/gfx@workspace:packages/gfx":
   version: 0.0.0-use.local
   resolution: "@rasenjs/gfx@workspace:packages/gfx"
   dependencies:
@@ -4518,7 +4518,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/gpui@workspace:*, @rasenjs/gpui@workspace:packages/gpui":
+"@rasenjs/gpui@workspace:*, @rasenjs/gpui@workspace:^, @rasenjs/gpui@workspace:packages/gpui":
   version: 0.0.0-use.local
   resolution: "@rasenjs/gpui@workspace:packages/gpui"
   dependencies:
@@ -4547,10 +4547,14 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/lvgl@workspace:*, @rasenjs/lvgl@workspace:packages/lvgl":
+"@rasenjs/lvgl@workspace:*, @rasenjs/lvgl@workspace:^, @rasenjs/lvgl@workspace:packages/lvgl":
   version: 0.0.0-use.local
   resolution: "@rasenjs/lvgl@workspace:packages/lvgl"
   dependencies:
+    "@babel/parser": "npm:^7.29.0"
+    "@babel/traverse": "npm:^7.29.0"
+    "@babel/types": "npm:^7.29.0"
+    "@rasenjs/canvas-2d": "workspace:^"
     "@rasenjs/core": "workspace:^"
     "@types/node": "npm:^22.10.1"
     tsup: "npm:^8.3.5"
@@ -4564,6 +4568,8 @@ __metadata:
     "@rasenjs/reactive-vue":
       optional: true
   bin:
+    rasen-aot: ./bin/rasen-aot.cjs
+    rasen-lower: ./bin/rasen-lower.cjs
     rasen-lvgl: ./bin/rasen-lvgl.cjs
   languageName: unknown
   linkType: soft
@@ -4609,7 +4615,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/react-native@workspace:*, @rasenjs/react-native@workspace:packages/react-native":
+"@rasenjs/react-native@workspace:*, @rasenjs/react-native@workspace:^, @rasenjs/react-native@workspace:packages/react-native":
   version: 0.0.0-use.local
   resolution: "@rasenjs/react-native@workspace:packages/react-native"
   dependencies:
@@ -4643,7 +4649,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/reactive-alien-signals@workspace:*, @rasenjs/reactive-alien-signals@workspace:packages/reactive-alien-signals":
+"@rasenjs/reactive-alien-signals@workspace:*, @rasenjs/reactive-alien-signals@workspace:^, @rasenjs/reactive-alien-signals@workspace:packages/reactive-alien-signals":
   version: 0.0.0-use.local
   resolution: "@rasenjs/reactive-alien-signals@workspace:packages/reactive-alien-signals"
   dependencies:
@@ -4654,7 +4660,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/reactive-nanostores@workspace:packages/reactive-nanostores":
+"@rasenjs/reactive-effect@workspace:^, @rasenjs/reactive-effect@workspace:packages/reactive-effect":
+  version: 0.0.0-use.local
+  resolution: "@rasenjs/reactive-effect@workspace:packages/reactive-effect"
+  dependencies:
+    "@rasenjs/core": "workspace:^"
+    effect: "npm:^4.2.0"
+    tsup: "npm:^8.3.5"
+    typescript: "npm:^5.7.2"
+  languageName: unknown
+  linkType: soft
+
+"@rasenjs/reactive-nanostores@workspace:^, @rasenjs/reactive-nanostores@workspace:packages/reactive-nanostores":
   version: 0.0.0-use.local
   resolution: "@rasenjs/reactive-nanostores@workspace:packages/reactive-nanostores"
   dependencies:
@@ -4665,7 +4682,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/reactive-signals@workspace:*, @rasenjs/reactive-signals@workspace:packages/reactive-signals":
+"@rasenjs/reactive-signals@workspace:*, @rasenjs/reactive-signals@workspace:^, @rasenjs/reactive-signals@workspace:packages/reactive-signals":
   version: 0.0.0-use.local
   resolution: "@rasenjs/reactive-signals@workspace:packages/reactive-signals"
   dependencies:
@@ -4680,21 +4697,21 @@ __metadata:
 
 "@rasenjs/reactive-vue@file:../../packages/reactive-vue::locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx":
   version: 0.1.4-alpha
-  resolution: "@rasenjs/reactive-vue@file:../../packages/reactive-vue#../../packages/reactive-vue::hash=09e951&locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx"
+  resolution: "@rasenjs/reactive-vue@file:../../packages/reactive-vue#../../packages/reactive-vue::hash=13f8f9&locator=benchmark-gfx%40workspace%3Abenchmark%2Fgfx"
   dependencies:
     "@rasenjs/core": "workspace:^"
     "@vue/reactivity": "npm:^3.5.25"
-  checksum: 10c0/be6c775ef3ef7628a665c473bd524693c471e4202c4368db013bf100bff91ce1d862f11a205cff57b7a08ba4f93bbaf0eb0fbc2c06baadcaffdff3e877ccd40d
+  checksum: 10c0/a47fd90f945c08b365e2b82ef20d09c533fec5239eece55cc820fcee2eb568cc3f5d5ab83d8145f812979a003f0a81c906b1961d7eac8d98bf50b45467c43793
   languageName: node
   linkType: hard
 
 "@rasenjs/reactive-vue@file:../../packages/reactive-vue::locator=benchmark-spine%40workspace%3Abenchmark%2Fspine":
   version: 0.1.4-alpha
-  resolution: "@rasenjs/reactive-vue@file:../../packages/reactive-vue#../../packages/reactive-vue::hash=09e951&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
+  resolution: "@rasenjs/reactive-vue@file:../../packages/reactive-vue#../../packages/reactive-vue::hash=13f8f9&locator=benchmark-spine%40workspace%3Abenchmark%2Fspine"
   dependencies:
     "@rasenjs/core": "workspace:^"
     "@vue/reactivity": "npm:^3.5.25"
-  checksum: 10c0/be6c775ef3ef7628a665c473bd524693c471e4202c4368db013bf100bff91ce1d862f11a205cff57b7a08ba4f93bbaf0eb0fbc2c06baadcaffdff3e877ccd40d
+  checksum: 10c0/a47fd90f945c08b365e2b82ef20d09c533fec5239eece55cc820fcee2eb568cc3f5d5ab83d8145f812979a003f0a81c906b1961d7eac8d98bf50b45467c43793
   languageName: node
   linkType: hard
 
@@ -4739,7 +4756,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/rn-html@workspace:*, @rasenjs/rn-html@workspace:packages/rn-html":
+"@rasenjs/rn-html@workspace:*, @rasenjs/rn-html@workspace:^, @rasenjs/rn-html@workspace:packages/rn-html":
   version: 0.0.0-use.local
   resolution: "@rasenjs/rn-html@workspace:packages/rn-html"
   dependencies:
@@ -4753,18 +4770,26 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@rasenjs/rota-www@workspace:packages/rota/www"
   dependencies:
+    "@rasenjs/core": "workspace:^"
+    "@rasenjs/dom": "workspace:^"
+    "@rasenjs/reactive-vue": "workspace:^"
+    "@rasenjs/rota": "workspace:^"
+    "@rasenjs/tw": "workspace:^"
+    "@rasenjs/web": "workspace:^"
     vitepress: "npm:^1.5.0"
     vue: "npm:^3.5.13"
   languageName: unknown
   linkType: soft
 
-"@rasenjs/rota@workspace:packages/rota":
+"@rasenjs/rota@workspace:^, @rasenjs/rota@workspace:packages/rota":
   version: 0.0.0-use.local
   resolution: "@rasenjs/rota@workspace:packages/rota"
   dependencies:
     "@playwright/test": "npm:^1.40.0"
+    "@rasenjs/core": "workspace:^"
     "@rasenjs/html": "workspace:^"
     "@rasenjs/reactive-vue": "workspace:^"
+    "@rasenjs/web": "workspace:^"
     "@testing-library/dom": "npm:^10.0.0"
     "@testing-library/jest-dom": "npm:^6.4.0"
     "@testing-library/user-event": "npm:^14.5.0"
@@ -4776,7 +4801,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/router-dom@workspace:*, @rasenjs/router-dom@workspace:packages/router-dom":
+"@rasenjs/router-dom@workspace:*, @rasenjs/router-dom@workspace:^, @rasenjs/router-dom@workspace:packages/router-dom":
   version: 0.0.0-use.local
   resolution: "@rasenjs/router-dom@workspace:packages/router-dom"
   dependencies:
@@ -4790,7 +4815,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/router-html@workspace:*, @rasenjs/router-html@workspace:packages/router-html":
+"@rasenjs/router-html@workspace:*, @rasenjs/router-html@workspace:^, @rasenjs/router-html@workspace:packages/router-html":
   version: 0.0.0-use.local
   resolution: "@rasenjs/router-html@workspace:packages/router-html"
   dependencies:
@@ -4804,7 +4829,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/router@workspace:*, @rasenjs/router@workspace:packages/router":
+"@rasenjs/router@workspace:*, @rasenjs/router@workspace:^, @rasenjs/router@workspace:packages/router":
   version: 0.0.0-use.local
   resolution: "@rasenjs/router@workspace:packages/router"
   dependencies:
@@ -4825,7 +4850,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/tw@workspace:packages/tw":
+"@rasenjs/tw@workspace:^, @rasenjs/tw@workspace:packages/tw":
   version: 0.0.0-use.local
   resolution: "@rasenjs/tw@workspace:packages/tw"
   bin:
@@ -4845,7 +4870,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@rasenjs/web@workspace:*, @rasenjs/web@workspace:packages/web":
+"@rasenjs/web@workspace:*, @rasenjs/web@workspace:^, @rasenjs/web@workspace:packages/web":
   version: 0.0.0-use.local
   resolution: "@rasenjs/web@workspace:packages/web"
   dependencies:
@@ -4862,6 +4887,31 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@rasenjs/www@workspace:www"
   dependencies:
+    "@rasenjs/animation": "workspace:^"
+    "@rasenjs/assets": "workspace:^"
+    "@rasenjs/canvas-2d": "workspace:^"
+    "@rasenjs/compiler": "workspace:^"
+    "@rasenjs/core": "workspace:^"
+    "@rasenjs/dom": "workspace:^"
+    "@rasenjs/gfx": "workspace:^"
+    "@rasenjs/gpui": "workspace:^"
+    "@rasenjs/html": "workspace:^"
+    "@rasenjs/lvgl": "workspace:^"
+    "@rasenjs/math": "workspace:^"
+    "@rasenjs/react-native": "workspace:^"
+    "@rasenjs/reactive-alien-signals": "workspace:^"
+    "@rasenjs/reactive-effect": "workspace:^"
+    "@rasenjs/reactive-nanostores": "workspace:^"
+    "@rasenjs/reactive-signals": "workspace:^"
+    "@rasenjs/reactive-vue": "workspace:^"
+    "@rasenjs/rn-dom": "workspace:^"
+    "@rasenjs/rn-html": "workspace:^"
+    "@rasenjs/rota": "workspace:^"
+    "@rasenjs/router": "workspace:^"
+    "@rasenjs/router-dom": "workspace:^"
+    "@rasenjs/router-html": "workspace:^"
+    "@rasenjs/tw": "workspace:^"
+    "@rasenjs/web": "workspace:^"
     typescript: "npm:^5.6.0"
     vitepress: "npm:^1.5.0"
     vue: "npm:^3.5.13"
@@ -9093,6 +9143,13 @@ __metadata:
   version: 1.1.1
   resolution: "ee-first@npm:1.1.1"
   checksum: 10c0/b5bb125ee93161bc16bfe6e56c6b04de5ad2aa44234d8f644813cc95d861a6910903132b05093706de2b706599367c4130eb6d170f6b46895686b95f87d017b7
+  languageName: node
+  linkType: hard
+
+"effect@npm:^4.2.0":
+  version: 4.2.0
+  resolution: "effect@npm:4.2.0"
+  checksum: 10c0/8ddcded53df641abf5cc6f6c00af654be47b864f2491e5b6ece02591a04769d5de9f8c394c9630f592ad4178f294f646a705cb121d5474d1fe561dbe2862ad5d
   languageName: node
   linkType: hard
 

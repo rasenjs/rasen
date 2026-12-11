@@ -153,6 +153,10 @@ export default defineConfig({
             {
               text: '@rasenjs/reactive-nanostores',
               link: '/packages/reactive-nanostores'
+            },
+            {
+              text: '@rasenjs/reactive-effect',
+              link: '/packages/reactive-effect'
             }
           ]
         },

@@ -26,6 +26,10 @@ export default defineConfig({
         __dirname,
         'packages/reactive-signals/src/index.ts'
       ),
+      '@rasenjs/reactive-effect': path.resolve(
+        __dirname,
+        'packages/reactive-effect/src/index.ts'
+      ),
       '@rasenjs/gfx': path.resolve(__dirname, 'packages/gfx/src/index.ts'),
       '@rasenjs/rota/components': path.resolve(
         __dirname,

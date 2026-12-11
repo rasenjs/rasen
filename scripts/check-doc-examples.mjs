@@ -115,11 +115,13 @@ function adaptersOf(src) {
   if (/@rasenjs\/reactive-signals|signal-polyfill/.test(src)) found.add('signals')
   if (/@rasenjs\/reactive-alien-signals|alien-signals/.test(src)) found.add('alien')
   if (/@rasenjs\/reactive-nanostores|nanostores/.test(src)) found.add('nano')
+  if (/@rasenjs\/reactive-effect|effect\/reactivity/.test(src)) found.add('effect')
   if (/@rasenjs\/core/.test(src) && found.size === 0) found.add('core')
   return found.size ? [...found].sort().join('+') : 'none'
 }
 
 function jsxSourceOf(src) {
+  if (/@rasenjs\/lvgl/.test(src)) return '@rasenjs/lvgl'
   if (/@rasenjs\/react-native/.test(src)) return '@rasenjs/react-native'
   if (/@rasenjs\/web/.test(src)) return '@rasenjs/web'
   if (/@rasenjs\/html/.test(src) && !/@rasenjs\/dom/.test(src)) return '@rasenjs/html'
