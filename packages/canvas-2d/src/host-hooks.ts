@@ -52,12 +52,27 @@ function insert(
   node: CanvasNode,
   ref: CanvasNode | null
 ): void {
-  const from = parent.children.indexOf(node)
-  if (from >= 0) parent.children.splice(from, 1)
+  // `CanvasNode.children` is declared `readonly`, and the bare-metal backend
+  // resolves an array method through the declared element type — a `readonly`
+  // receiver falls off that track and every call becomes a dynamic lookup. A
+  // cast to the mutable array keeps the calls statically typed; the field is a
+  // plain `CanvasNode[]` at runtime, `readonly` is the API's promise, not the
+  // storage's type.
+  const kids = parent.children as CanvasNode[]
+  const from = kids.indexOf(node)
+  if (from >= 0) kids.splice(from, 1)
   // 目标下标必须在摘除**之后**再算，否则同父移动会偏一位。
-  const at = ref ? parent.children.indexOf(ref) : -1
-  if (at >= 0) parent.children.splice(at, 0, node)
-  else parent.children.push(node)
+  const at = ref ? kids.indexOf(ref) : -1
+  if (at < 0) {
+    kids.push(node)
+  } else {
+    // 中间插入。裸机后端只接受 `splice` 的**删除**形态（插入形态只在动态轨
+    // 有），所以把尾巴整段摘出来再补回，而不是就地 splice(at, 0, node)。
+    const tail = kids.slice(at)
+    kids.splice(at)
+    kids.push(node)
+    for (let i = 0; i < tail.length; i++) kids.push(tail[i])
+  }
   markDirty(parent)
 }
 
@@ -69,43 +84,9 @@ function detach(node: CanvasNode): void {
 function nextSibling(node: CanvasNode): CanvasNode | null {
   const parent = node.parent
   if (!parent) return null
-  const i = parent.children.indexOf(node)
-  return i < 0 ? null : (parent.children[i + 1] ?? null)
-}
-
-/**
- * 有界宿主：返回 `parent` 的视图，使子树的**追加都落在 `ref` 之前**。
- *
- * 组件挂载时只做一件事——`createNode` 里的 `parent.children.push(node)`，
- * 所以重定向 `push` 就够了。其余数组操作（`indexOf` / `splice`）必须继续作用
- * 在**真实**数组上：行节点的 `remove()` 正是用它们把自己摘下来的。
- *
- * 用 Proxy 是安全的：这里的宿主是普通对象，不存在 DOM 那些方法的
- * `Illegal invocation` 问题；每个列表行创建时只建一次，不在热循环里。
- */
-function boundedHost(parent: CanvasNode, ref: CanvasNode): CanvasNode {
-  const real = parent.children
-  const childrenView = new Proxy(real, {
-    get(target, prop, receiver) {
-      if (prop === 'push') {
-        return (node: CanvasNode) => {
-          const at = target.indexOf(ref)
-          target.splice(at < 0 ? target.length : at, 0, node)
-          return target.length
-        }
-      }
-      const value = Reflect.get(target, prop, receiver)
-      return typeof value === 'function' ? value.bind(target) : value
-    }
-  }) as readonly CanvasNode[] as CanvasNode[]
-
-  return new Proxy(parent, {
-    get(target, prop, receiver) {
-      if (prop === 'children') return childrenView
-      const value = Reflect.get(target, prop, receiver)
-      return typeof value === 'function' ? value.bind(target) : value
-    }
-  })
+  const kids = parent.children as CanvasNode[]
+  const i = kids.indexOf(node)
+  return i < 0 ? null : (kids[i + 1] ?? null)
 }
 
 /**
@@ -126,15 +107,24 @@ function createText(
 /**
  * canvas-2d 场景树的宿主能力集。
  *
- * `batch` 与 `extractRange` 刻意缺席（见文件头注释）：前者会跨宿主移动节点，
- * 后者是 DOM 逐节点 removeChild 常数因子的优化——场景树摘节点只是
- * `splice`，引擎的 nextSibling + detach 回退路径已经够用。
+ * `batch`、`extractRange` 与 `boundedHost` 刻意缺席（见文件头注释）：
+ * `batch` 会跨宿主移动节点，`extractRange` 是 DOM 逐节点 removeChild 常数因子
+ * 的优化，`boundedHost` 用 `Proxy`——那在裸机编译器上是永久不支持的语法。
+ * 三者都不影响正确性：缺 `boundedHost` 时引擎走 direct-append，只有**重排**
+ * 的落位会退化（增删仍在正确位置），而设备上的场景本来就是整帧重绘。
+ * 需要 `boundedHost` 的宿主（浏览器）用 `host-hooks-bounded.ts` 的
+ * `canvasBoundedHostHooks`。
  */
 export const canvasHostHooks: HostHooks<CanvasNode> = {
-  createMarker,
-  createText,
-  insert,
-  detach,
-  nextSibling,
-  boundedHost
+  // Inline wrappers, not the shorthand `{ createMarker, … }`. A bare function
+  // name in a value position becomes a top-level-function thunk, and on the
+  // bare-metal backend that thunk is reached through the closure ABI — which
+  // supplies an `env` slot the callee's arity does not account for, so the
+  // arguments land one place off. A wrapper is an ordinary closure and takes
+  // the well-trodden path on every backend.
+  createMarker: (parent, kind) => createMarker(parent, kind),
+  createText: (parent, content) => createText(parent, content),
+  insert: (parent, node, ref) => insert(parent, node, ref),
+  detach: (node) => detach(node),
+  nextSibling: (node) => nextSibling(node)
 }

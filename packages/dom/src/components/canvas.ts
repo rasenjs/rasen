@@ -5,7 +5,7 @@ import type {
   RenderContextOptions as Canvas2DRenderOptions
 } from '@rasenjs/canvas-2d'
 import type { GfxNode, GlContext, GpuCanvasContext, CameraConfig } from '@rasenjs/gfx'
-import { createRoot as createCanvas2DRoot, canvasHostHooks, requestRedraw as requestCanvas2DRedraw } from '@rasenjs/canvas-2d'
+import { createRoot as createCanvas2DRoot, canvasBoundedHostHooks, requestRedraw as requestCanvas2DRedraw } from '@rasenjs/canvas-2d'
 import { createRoot as createGlRoot, createRootNode, getRenderContext, gfxHostHooks, WebGPURenderer, type WebGPURendererOptions, type WebGLRenderer as RenderContextType } from '@rasenjs/gfx'
 import { domImageAdapter } from '../image-adapter'
 
@@ -295,7 +295,7 @@ export function canvas<T extends keyof HostTypes = '2d'>(
     const childUnmounts =
       contextType === '2d'
         ? (props.children as Array<Mountable<CanvasNode>>).map((child) =>
-            child(root as unknown as CanvasNode, canvasHostHooks)
+            child(root as unknown as CanvasNode, canvasBoundedHostHooks)
           )
         : (props.children as Array<Mountable<GfxNode>>).map((child) =>
             child(root as unknown as GfxNode, gfxHostHooks)

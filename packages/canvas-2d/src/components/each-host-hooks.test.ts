@@ -24,7 +24,7 @@ import { setReactiveRuntime, each } from '@rasenjs/core'
 import { createReactiveRuntime, ref } from '@rasenjs/reactive-vue'
 import { createMockContext } from '../test-utils'
 import { createRoot, type CanvasNode, type Context2D } from '../node'
-import { canvasHostHooks } from '../host-hooks'
+import { canvasBoundedHostHooks as canvasHostHooks } from '../host-hooks-bounded'
 import { rect } from './rect'
 
 interface Item {
