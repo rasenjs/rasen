@@ -1003,6 +1003,30 @@ Three is the measured optimum: 22.2 fps at four bands, 27.7 at three. The
 allocation loop starts at `h / 3` and halves if that does not fit, so the count
 is discovered rather than assumed.
 
+### The buffer alternates on a counter, not on the band index
+
+With an odd band count, `band_index & 1` agrees with a running counter inside a
+frame and disagrees across one: the last band of frame N and the first band of
+frame N+1 both land on buffer 0. Only the 1 ms timer period separated them, and
+the transfer of the last band takes ~5.1 ms (51,360 B at 80 MHz), so the next
+frame drew the sky into that buffer and byte-swapped it in place while the SPI
+DMA was still reading it. The bottom strip showed torn rows in whatever colour
+the half-written bytes happened to be — a blue and black band flickering at the
+foot of the screen.
+
+A running counter keeps every reuse two bands apart, which is ~14 ms of drawing
+against a ~5 ms transfer. Measured with a probe that flags a buffer being
+redrawn within 6 ms of its flush:
+
+| Rule | Races per 60 frames | Shortest reuse gap |
+|---|---|---|
+| `band_index & 1` | 60 | 632 µs |
+| running counter | 0 | never under 6 ms |
+
+The margin is the drawing time, so it shrinks if the scene gets cheaper. If a
+band ever draws in under ~5 ms, the reuse distance stops covering the transfer
+and the flush has to wait for the panel instead.
+
 ### Arc segment count
 
 `arc` used a fixed 48 segments per turn. At the bird's 11 px radius that is a

@@ -261,13 +261,27 @@ struct rasen_canvas_t {
      *
      * One buffer forces the flush to wait out the whole SPI transfer before the
      * next band can draw, which measured 9.4 ms of idle CPU per band. With two,
-     * band `i` draws into `buffers[i & 1]` while band `i - 1` is still on the
-     * wire, so the transfer overlaps the drawing.
+     * band `i` draws into one buffer while band `i - 1` is still on the wire, so
+     * the transfer overlaps the drawing.
+     *
+     * The alternation is a running counter, not `band_index & 1`. With an odd
+     * band count the two agree inside a frame but not across one: the last band
+     * of frame N and the first band of frame N+1 both landed on buffer 0, and
+     * only the 1 ms timer period separated them. The transfer of the last band
+     * was still reading that buffer while the next frame drew the sky into it
+     * and byte-swapped it in place, so the bottom strip showed torn rows in
+     * whatever colour the half-written bytes happened to be — a blue and black
+     * band flickering at the foot of the screen. A counter keeps every reuse two
+     * bands apart, which is ~14 ms of drawing against a ~5 ms transfer.
      *
      * Two full bands would be 153,600 B and the largest block is 114,688 B, so
      * the band height is halved to 80 rows: four bands, two buffers of 38,400 B.
      */
     uint8_t *buffers[2] = {};
+    /** Bands drawn since creation; selects the buffer. See `buffers`. */
+    int32_t band_seq = 0;
+    /** The buffer the band being drawn writes into. */
+    int32_t cur_buf = 0;
     /** The buffer `rasen_canvas_buffer` reports: the first one. */
     uint8_t *buffer = nullptr;
 
@@ -306,12 +320,9 @@ struct rasen_canvas_t {
      * The buffer the band being drawn writes into.
      *
      * Alternating per band is what lets the previous band's transfer overlap
-     * this one's drawing.
+     * this one's drawing; `cur_buf` is set by `rasen_canvas_band`.
      */
-    uint8_t *cur() const {
-        const int32_t i = band_h ? band_y / band_h : 0;
-        return buffers[i & 1] ? buffers[i & 1] : buffer;
-    }
+    uint8_t *cur() const { return buffers[cur_buf] ? buffers[cur_buf] : buffer; }
 };
 
 namespace {
@@ -702,10 +713,16 @@ void *rasen_canvas_widget(rasen_canvas_t *c) {
 void rasen_canvas_band(rasen_canvas_t *c, int32_t i) {
     if (!c || i < 0 || i >= c->band_count()) return;
     c->band_y = c->band_top(i);
+    // A running counter, not `i & 1`: with an odd band count the last band of
+    // one frame and the first of the next would share a buffer, and the next
+    // frame would draw into it while the previous transfer was still reading
+    // it. See `buffers`.
+    c->cur_buf = c->band_seq & 1;
+    c->band_seq++;
     // Retarget the sprite at this band's buffer. The stride is the allocation
     // height, which never changes.
-    if (c->gfx && c->buffers[i & 1]) {
-        c->gfx->setBuffer(c->buffers[i & 1], c->w, c->band_h, (uint8_t)lgfx::rgb565_2Byte);
+    if (c->gfx && c->buffers[c->cur_buf]) {
+        c->gfx->setBuffer(c->buffers[c->cur_buf], c->w, c->band_h, (uint8_t)lgfx::rgb565_2Byte);
     }
 }
 
@@ -879,6 +896,7 @@ const uint8_t *rasen_canvas_buffer(rasen_canvas_t *c) {
 }
 
 static volatile uint32_t s_tx_done_count;
+
 
 static bool panel_tx_done_cb(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *edata,
                              void *user_ctx) {
