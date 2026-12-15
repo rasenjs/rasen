@@ -114,8 +114,14 @@ export function canvas<T extends keyof HostTypes = '2d'>(
     canvasEl.style.height = `${height}px`
 
     // 设置样式
-    if (props.className) {
-      const className = toValue(props.className)
+    //
+    // The compiler normalises `className` to `class` on every JSX element, so
+    // a `<canvas className="x">` arrives as `props.class`. Reading only
+    // `className` silently dropped the class — which is how the scene canvas
+    // ended up with no class at all. Accept both.
+    const classProp = (props as { class?: PropValue<string> }).class ?? props.className
+    if (classProp) {
+      const className = toValue(classProp)
       if (className) canvasEl.className = className
     }
 
@@ -150,9 +156,15 @@ export function canvas<T extends keyof HostTypes = '2d'>(
     const contextType = props.contextType ?? ('2d' as T)
     // WebGPU: the device must be provided by the caller (requestDevice is async,
     // mounting is sync). The webgpu canvas context itself is acquired inline.
+    // `toValue`, not a raw read: the compiler hands JSX attribute values over as
+    // getters, so `webgpuDevice={props.device}` arrives as a function. Reading
+    // it directly passed a thunk to `context.configure`, which rejected it as
+    // "not a GPUDevice".
     const webgpuDevice =
       contextType === 'webgpu'
-        ? (props as { webgpuDevice?: GPUDevice }).webgpuDevice
+        ? (toValue((props as { webgpuDevice?: GPUDevice | (() => GPUDevice) }).webgpuDevice) as
+            | GPUDevice
+            | undefined)
         : undefined
     let ctx: unknown
     if (contextType === 'webgpu') {
@@ -209,9 +221,11 @@ export function canvas<T extends keyof HostTypes = '2d'>(
       contextType === 'webgpu'
         ? createRootNode(
             new WebGPURenderer(ctx as GpuCanvasContext, webgpuDevice as GPUDevice, {
+              // Every scene option the GL path honours is forwarded — fog,
+              // lighting and colorSpace are renderer-independent, and a host
+              // that sets them expects them to apply on whichever backend runs.
+              ...(toValue(props.renderOptions) as WebGPURendererOptions | undefined),
               schedule,
-              clearColor: (props.renderOptions as WebGPURendererOptions | undefined)?.clearColor,
-              continuousRender: (props.renderOptions as WebGPURendererOptions | undefined)?.continuousRender,
               // Logical size for camera math — the drawing buffer is dpr× larger.
               logicalWidth: width,
               logicalHeight: height,

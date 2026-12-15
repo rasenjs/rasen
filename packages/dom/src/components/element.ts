@@ -222,8 +222,15 @@ export function element(props: AnyElementProps): Mountable<HTMLElement> {
           type ChildFn = (host: HTMLElement, hooks?: DomHostHooks) => unknown
           const result = (child as ChildFn)(el, hooks as unknown as DomHostHooks)
           if (typeof result === 'string' || typeof result === 'number') {
-            const textNode = (host.ownerDocument || document).createTextNode(String(result))
+            // A GETTER child, not a component: it produced text. Bind it
+            // reactively instead of writing the first value and freezing —
+            // `{() => String(score.value)}` used to render once and never
+            // update, which is indistinguishable from a broken counter.
+            const textNode = (host.ownerDocument || document).createTextNode('')
             el.appendChild(textNode)
+            ;(stops ??= []).push(
+              bindText(textNode, () => (child as () => unknown)() as PropValue<unknown>)
+            )
             ;(childUnmounts ??= []).push(() => textNode.remove())
           } else {
             ;(childUnmounts ??= []).push(result as (() => void) | undefined)
