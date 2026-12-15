@@ -15,7 +15,7 @@
 import { each, com } from '@rasenjs/core'
 import { ref, useReactiveRuntime } from '@rasenjs/reactive-vue'
 import { shallowRef } from '@vue/reactivity'
-import { canvas, mount } from '@rasenjs/dom'
+import { canvas, mount, when } from '@rasenjs/dom'
 import {
   parseSpineBinary,
   parseSpineAtlas,
@@ -32,6 +32,20 @@ useReactiveRuntime()
 
 const ASSET = '/c233/c233_00'
 const VIEW = 1600
+
+// `?gpu=1` renders the same skeleton through the WebGPU backend, so the
+// multi-page + blend-mode regression gate covers both backends.
+const useGpu = typeof location !== 'undefined' && /[?&]gpu=1/.test(location.search)
+const webgpuDevice = shallowRef<unknown>(null)
+if (useGpu) {
+  const nav = navigator as unknown as Record<string, { requestAdapter(): Promise<unknown> }>
+  const gpu = nav.gpu
+  if (!gpu) throw new Error('WebGPU unavailable: navigator.gpu missing')
+  gpu.requestAdapter().then(async (a) => {
+    if (!a) throw new Error('WebGPU: requestAdapter returned null')
+    webgpuDevice.value = await (a as { requestDevice(): Promise<unknown> }).requestDevice()
+  })
+}
 
 interface Instance {
   sk: Skeleton
@@ -76,29 +90,35 @@ function tickInstances(delta: number): void {
 }
 
 const Stage = com(() => (
-  <canvas
-    width={CANVAS_W}
-    height={CANVAS_H}
-    contextType="webgl"
-    contextOptions={{ alpha: true, preserveDrawingBuffer: true }}
-    renderOptions={{ clearColor: 'rgba(0,0,0,0)', continuousRender: false }}
-    camera={camera}
-  >
-    {each(instances, (inst: Instance) => (
-      <SpineWebgl
-        skeleton={inst.sk as never}
-        atlas={atlas}
-        atlasImg={atlasImg}
-        atlasImgs={atlasImgs}
-        state={inst.st as never}
-        animation={animName}
-        frame={frame}
-        width={VIEW}
-        height={VIEW}
-        skipTonemap={true}
-      />
-    ))}
-  </canvas>
+  when({
+    condition: () => !useGpu || !!webgpuDevice.value,
+    then: () => (
+      <canvas
+        width={CANVAS_W}
+        height={CANVAS_H}
+        contextType={useGpu ? 'webgpu' : 'webgl'}
+        webgpuDevice={webgpuDevice.value ?? undefined}
+        contextOptions={{ alpha: true, preserveDrawingBuffer: true }}
+        renderOptions={{ clearColor: 'rgba(0,0,0,0)', continuousRender: false }}
+        camera={camera}
+      >
+        {each(instances, (inst: Instance) => (
+          <SpineWebgl
+            skeleton={inst.sk as never}
+            atlas={atlas}
+            atlasImg={atlasImg}
+            atlasImgs={atlasImgs}
+            state={inst.st as never}
+            animation={animName}
+            frame={frame}
+            width={VIEW}
+            height={VIEW}
+            skipTonemap={true}
+          />
+        ))}
+      </canvas>
+    )
+  })
 ))
 
 const App = com(() => (

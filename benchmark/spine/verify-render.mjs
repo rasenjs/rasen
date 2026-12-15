@@ -52,6 +52,14 @@ const GROUPS = [
       { name: 'official-canvas', page: 'official-canvas.html' },
       { name: 'rasen-canvas', page: 'rasen-canvas.html' }
     ]
+  },
+  {
+    name: 'WebGPU',
+    baseline: 'official-webgl',
+    targets: [
+      { name: 'official-webgl', page: 'official-webgl.html' },
+      { name: 'rasen-webgpu', page: 'rasen-webgpu.html' }
+    ]
   }
 ]
 const ANIM_STEPS = 90
@@ -84,7 +92,7 @@ function startServer(port, signal) {
   })
 }
 
-async function launchBrowser() {
+async function launchBrowser(webgpu = false) {
   const options = {
     headless: false,
     defaultViewport: { width: 1360, height: 1360 },
@@ -92,8 +100,14 @@ async function launchBrowser() {
       '--headless=new',
       '--window-size=1360,1360',
       '--no-first-run',
-      '--use-gl=swiftshader',
-      '--enable-unsafe-swiftshader'
+      ...(webgpu
+        ? [
+            '--enable-unsafe-webgpu',
+            '--enable-features=Vulkan,Metal',
+            '--enable-dawn-features=allow_unsafe_apis',
+            '--use-angle=metal'
+          ]
+        : ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'])
     ]
   }
   const chromePath =
@@ -170,29 +184,42 @@ async function main() {
   const port = await findFreePort()
   const serverUrl = `http://localhost:${port}`
   const server = await startServer(port, '__BENCH_READY__')
-  const browser = await launchBrowser()
 
-  const shots = {} // name -> { t0, anim, loadMs, errors }
+  const shots = {} // `${group}/${name}` -> { t0, anim, loadMs, errors }
 
   try {
     for (const group of GROUPS) {
-      for (const target of group.targets) {
-        console.log(`▶ ${target.name}`)
-        const t0 = Date.now()
-        try {
-          shots[target.name] = await capture(browser, serverUrl, target.page, outDir, target.name)
-          console.log(`  done in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
-        } catch (e) {
-          // Print name + first line of stack so failures are diagnosable
-          // (the outer "FAILED: <message>" used to swallow the trace).
-          const head = (e.stack || e.message || String(e)).split('\n').slice(0, 3).join('\n    ')
-          console.log(`  FAILED after ${((Date.now() - t0) / 1000).toFixed(1)}s: ${head}`)
-          shots[target.name] = null
+      // WebGPU needs its own browser flags (Metal backend); the GL/Canvas
+      // groups keep the deterministic swiftshader setup.
+      const browser = await launchBrowser(group.name === 'WebGPU')
+      try {
+        for (const target of group.targets) {
+          console.log(`▶ ${target.name}`)
+          const t0 = Date.now()
+          try {
+            shots[`${group.name}/${target.name}`] = await capture(
+              browser,
+              serverUrl,
+              target.page,
+              outDir,
+              target.name
+            )
+            console.log(`  done in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
+          } catch (e) {
+            // Print name + first line of stack so failures are diagnosable
+            // (the outer "FAILED: <message>" used to swallow the trace).
+            const head = (e.stack || e.message || String(e)).split('\n').slice(0, 3).join('\n    ')
+            console.log(`  FAILED after ${((Date.now() - t0) / 1000).toFixed(1)}s: ${head}`)
+            shots[`${group.name}/${target.name}`] = null
+          }
         }
+      } finally {
+        // A WebGPU browser can hang on close(); never let that stall the run.
+        await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))])
+        try { browser.process()?.kill('SIGKILL') } catch {}
       }
     }
   } finally {
-    await browser.close()
     try {
       server.kill('SIGKILL')
     } catch {}
@@ -205,7 +232,7 @@ async function main() {
 
     // motion sanity + load errors
     for (const t of group.targets) {
-      const s = shots[t.name]
+      const s = shots[`${group.name}/${t.name}`]
       if (!s) { console.log(`  ${t.name.padEnd(16)} SKIPPED (failed to load)`); pass = false; continue }
       const r = diffPngs(s.t0, s.anim, '/tmp/motion-diff.png')
       const verdict = r.error ? `ERROR ${r.error}` : r.pct > 0.5 ? `moved (${r.pct.toFixed(1)}% px)` : `⚠️ NO MOVEMENT? (${r.pct.toFixed(2)}%)`
@@ -213,13 +240,14 @@ async function main() {
     }
 
     // equivalence vs group baseline
-    const base = shots[group.baseline]
+    const base = shots[`${group.name}/${group.baseline}`]
     if (!base) { console.log('  baseline failed — cannot verify'); pass = false; continue }
     for (const t of group.targets) {
-      if (t.name === group.baseline || !shots[t.name]) continue
+      const shot = shots[`${group.name}/${t.name}`]
+      if (t.name === group.baseline || !shot) continue
       for (const state of ['t0', 'anim']) {
         const diffFile = path.join(outDir, `diff-${t.name}-${state}.png`)
-        const r = diffPngs(base[state], shots[t.name][state], diffFile)
+        const r = diffPngs(base[state], shot[state], diffFile)
         const label = `${t.name} / ${state}`
         if (r.error) { console.log(`  ${label.padEnd(26)} ERROR ${r.error}`); pass = false; continue }
         // t0 is the strict contract check (identical pose). anim additionally
@@ -236,7 +264,9 @@ async function main() {
 
   console.log(`\nscreenshots + diff images in ${path.relative(process.cwd(), outDir)}/`)
   console.log(pass ? '\n✅ visual variance acceptable — perf comparison is valid' : '\n❌ visual variance too large — fix rendering before benchmarking')
-  process.exitCode = pass ? 0 : 1
+  // Explicit exit: a lingering browser/server child keeps the event loop alive
+  // after the report is printed.
+  process.exit(pass ? 0 : 1)
 }
 
 main().catch((err) => {

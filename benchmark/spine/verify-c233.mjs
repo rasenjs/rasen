@@ -34,7 +34,11 @@ import pixelmatch from 'pixelmatch'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(__dirname, 'dist')
 const GOLDEN = path.join(__dirname, 'golden', 'c233-t30.png')
-const SHOT = path.join(__dirname, 'reports', 'render', 'c233-t30.png')
+// `--gpu` runs the same page through the WebGPU backend (c233.html?gpu=1) and
+// compares against the same golden — the multi-page + blend-mode gate for the
+// WebGPU path.
+const GPU = process.argv.includes('--gpu')
+const SHOT = path.join(__dirname, 'reports', 'render', GPU ? 'c233-t30-gpu.png' : 'c233-t30.png')
 const STEPS = 30
 const LIMIT_PCT = 1.0
 const UPDATE = process.argv.includes('--update-golden')
@@ -83,7 +87,14 @@ async function main() {
   const browser = await puppeteer.launch({
     headless: false,
     defaultViewport: { width: 1360, height: 1360 },
-    args: ['--headless=new', '--window-size=1360,1360', '--no-first-run', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'],
+    args: [
+      '--headless=new',
+      '--window-size=1360,1360',
+      '--no-first-run',
+      ...(GPU
+        ? ['--enable-unsafe-webgpu', '--enable-features=Vulkan,Metal', '--enable-dawn-features=allow_unsafe_apis', '--use-angle=metal']
+        : ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'])
+    ],
     ...(chromePath ? { executablePath: chromePath } : {})
   })
   try {
@@ -93,7 +104,7 @@ async function main() {
     page.on('pageerror', (e) => errors.push(String(e)))
     page.setDefaultTimeout(30000)
     page.setDefaultNavigationTimeout(60000)
-    await page.goto(`http://127.0.0.1:${port}/c233.html`, { waitUntil: 'networkidle0', timeout: 60000 })
+    await page.goto(`http://127.0.0.1:${port}/c233.html${GPU ? '?gpu=1' : ''}`, { waitUntil: 'networkidle0', timeout: 60000 })
     await page.evaluate(() => window.__bench.load())
     await page.evaluate((s) => window.__bench.debugStep(s), STEPS)
     fs.mkdirSync(path.dirname(SHOT), { recursive: true })
