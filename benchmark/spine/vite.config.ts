@@ -1,5 +1,8 @@
 import { defineConfig } from 'vite'
 import { resolve } from 'path'
+import { rasenCompile } from '@rasenjs/compiler'
+import { DOM_TAGS } from '@rasenjs/dom'
+import AutoImport from 'unplugin-auto-import/vite'
 
 // Multi-page build: one entry per comparison target. Every page loads the SAME
 // skeleton asset (shared/spec.ts) and runs the SAME bench protocol — the only
@@ -11,6 +14,13 @@ import { resolve } from 'path'
 // used by tooling; vite resolves source imports through the alias below.
 export default defineConfig({
   base: './',
+  plugins: [
+    rasenCompile.vite(),
+    AutoImport({
+      include: [/\.tsx$/],
+      imports: [{ '@rasenjs/dom': [...DOM_TAGS] }]
+    })
+  ],
   build: {
     outDir: 'dist',
     minify: false, // DEBUG: was 'terser'

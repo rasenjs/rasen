@@ -86,11 +86,11 @@ const Stage = com(() => (
   >
     {each(instances, (inst: Instance) => (
       <SpineWebgl
-        skeleton={shallowRef(inst.sk) as never}
+        skeleton={inst.sk as never}
         atlas={atlas}
         atlasImg={atlasImg}
         atlasImgs={atlasImgs}
-        state={shallowRef(inst.st) as never}
+        state={inst.st as never}
         animation={animName}
         frame={frame}
         width={VIEW}
