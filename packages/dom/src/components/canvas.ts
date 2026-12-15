@@ -139,7 +139,8 @@ export function canvas<T extends keyof HostTypes = '2d'>(
     // rest of the session -- the scene simply stops drawing (models freeze, which
     // reads as "the animations broke") after the GPU drops the context, which a
     // large map bake can provoke.
-    if (props.contextType === 'webgl' || props.contextType === 'webgl2') {
+    const contextType = (toValue(props.contextType) ?? '2d') as T
+    if (contextType === 'webgl' || contextType === 'webgl2') {
       canvasEl.addEventListener('webglcontextlost', (event) => {
         event.preventDefault()
         console.warn('rasen: WebGL context lost; waiting for the browser to restore it')
@@ -153,7 +154,6 @@ export function canvas<T extends keyof HostTypes = '2d'>(
     domHost.appendChild(canvasEl)
 
     // 获取渲染上下文（原生获取内联；不对外暴露 getter）
-    const contextType = props.contextType ?? ('2d' as T)
     // WebGPU: the device must be provided by the caller (requestDevice is async,
     // mounting is sync). The webgpu canvas context itself is acquired inline.
     // `toValue`, not a raw read: the compiler hands JSX attribute values over as
