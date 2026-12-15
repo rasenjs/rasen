@@ -20,6 +20,9 @@ interface GLTFAccessor {
   componentType: number
   count: number
   type: string
+  /** Byte offset of the accessor within its bufferView. Defaults to 0. */
+  byteOffset?: number
+  normalized?: boolean
   min?: number[]
   max?: number[]
 }
@@ -38,6 +41,7 @@ function getTypeSize(type: string): number {
     case 'VEC2': return 2
     case 'VEC3': return 3
     case 'VEC4': return 4
+    case 'MAT4': return 16
     default: return 1
   }
 }
@@ -56,9 +60,9 @@ function readAccessor(
   accessor: GLTFAccessor,
   bufferViews: GLTFBufferView[],
   binData: Uint8Array,
-): Float32Array | Uint16Array | Uint32Array | Uint8Array {
+): Float32Array | Uint16Array | Int16Array | Uint32Array | Uint8Array {
   const bv = bufferViews[accessor.bufferView]
-  const baseOffset = bv.byteOffset ?? 0
+  const baseOffset = (bv.byteOffset ?? 0) + (accessor.byteOffset ?? 0)
   const components = getTypeSize(accessor.type)
   const count = accessor.count
   const bytesPerComponent = getComponentSize(accessor.componentType)
@@ -70,21 +74,33 @@ function readAccessor(
   // Strided layout: elements are interleaved with padding — must read each separately
   if (stride && stride > components * bytesPerComponent) {
     const result = new Float32Array(count * components)
+    const view = new DataView(binData.buffer, abOffset)
     for (let i = 0; i < count; i++) {
       const offset = baseOffset + i * stride
       for (let c = 0; c < components; c++) {
-        result[i * components + c] = new DataView(binData.buffer, abOffset + offset + c * bytesPerComponent, bytesPerComponent).getFloat32(0, true)
+        const off = offset + c * bytesPerComponent
+        let v = 0
+        switch (accessor.componentType) {
+          case 5126: v = view.getFloat32(off, true); break
+          case 5123: v = view.getUint16(off, true); break
+          case 5122: v = view.getInt16(off, true); break
+          case 5125: v = view.getUint32(off, true); break
+          case 5121: v = view.getUint8(off); break
+          default: v = view.getFloat32(off, true)
+        }
+        result[i * components + c] = v
       }
     }
     return result
   }
 
   // Tight layout: contiguous block
-  const byteLength = bv.byteLength
+  const byteLength = bv.byteLength - (accessor.byteOffset ?? 0)
   const tightStart = abOffset + baseOffset
   switch (accessor.componentType) {
     case 5126: return new Float32Array(binData.buffer, tightStart, Math.min(byteLength / 4, count * components))
     case 5123: return new Uint16Array(binData.buffer, tightStart, Math.min(byteLength / 2, count * components))
+    case 5122: return new Int16Array(binData.buffer, tightStart, Math.min(byteLength / 2, count * components))
     case 5125: return new Uint32Array(binData.buffer, tightStart, Math.min(byteLength / 4, count * components))
     case 5121: return new Uint8Array(binData.buffer, tightStart, Math.min(byteLength, count * components))
     default:   return new Float32Array(binData.buffer, tightStart, Math.min(byteLength / 4, count * components))

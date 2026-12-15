@@ -20,6 +20,14 @@ export * from './d2/index'
 
 // --- GLTF ---
 export { loadGLTF, parseGLB, type GLTFMesh, type GLTFLoadResult } from './gltf/parser'
+export {
+  loadGLBModel,
+  type GLBModel,
+  type GLBPrimitive,
+  type GLBNode,
+  type GLBSkin,
+  type GLBMaterial,
+} from './gltf/model'
 
 // --- Common image utilities (adapter slot lives in @rasenjs/core; no DOM at runtime) ---
 export { loadImage, loadImageBitmap, loadImages, type ImageAdapter, type ImageLike } from './common/image'

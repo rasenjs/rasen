@@ -26,6 +26,8 @@ interface HostTypes {
 export interface CanvasProps<T extends keyof HostTypes = '2d'> {
   width: PropValue<number>
   height: PropValue<number>
+  /** Element id — lets a stylesheet or host script address the canvas. */
+  id?: PropValue<string>
   /** 渲染上下文类型；缺省 '2d'。决定 children 与 renderOptions 的类型 */
   contextType?: T
   /** WebGL 上下文属性（preserveDrawingBuffer 等）；'2d' 不接受 */
@@ -95,6 +97,10 @@ export function canvas<T extends keyof HostTypes = '2d'>(
   return (domHost: HTMLElement) => {
     // 创建 canvas 元素
     const canvasEl = document.createElement('canvas')
+    if (props.id !== undefined) {
+      const id = toValue(props.id)
+      if (id) canvasEl.id = id
+    }
 
     // 设置尺寸（逻辑像素）
     const width = toValue(props.width)

@@ -116,7 +116,7 @@ castShadow?: boolean
 staticContent?: boolean
 premultiplied?: boolean
 blendMode?: BlendMode
-indices?: Uint16Array | number[]
+indices?: Uint16Array | Uint32Array | number[]
 translationOnly?: boolean
 packedColor?: Uint8Array | { r: number; g: number; b: number; a: number }
 /** Alpha below this is discarded instead of blended; 0 disables the test. */
@@ -168,7 +168,7 @@ export interface GfxNode {
     skipTonemap?: boolean,
     premultiplied?: boolean,
     blendMode?: BlendMode,
-    indices?: Uint16Array | number[],
+    indices?: Uint16Array | Uint32Array | number[],
     translationOnly?: boolean,
     packedColor?: Uint8Array | { r: number; g: number; b: number; a: number },
   ): void

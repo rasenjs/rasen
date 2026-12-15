@@ -90,6 +90,7 @@ function typeSize(type: string): number {
     case 'VEC2': return 2
     case 'VEC3': return 3
     case 'VEC4': return 4
+    case 'MAT4': return 16
     default: return 1
   }
 }

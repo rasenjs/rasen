@@ -309,6 +309,13 @@ export interface TextureOptions {
   minFilter?: number
   /** Magnification filter. Defaults to NEAREST. */
   magFilter?: number
+  /**
+   * Decode the bitmap from sRGB to linear when sampling (WebGL2 uploads it as
+   * `SRGB8_ALPHA8`). Use for colour textures in a `colorSpace: 'srgb'` scene —
+   * the renderer then writes the sRGB curve back out, so the texture round-trips
+   * instead of being brightened twice.
+   */
+  srgb?: boolean
 }
 
 /**
@@ -331,7 +338,7 @@ export function createTexture(
   // Cache key = source (by reference) + sampling options, so a source can be
   // sampled differently (sprite vs skybox) without collisions.
   const optionKey = options
-    ? `${options.wrapS ?? 'c'}|${options.wrapT ?? 'c'}|${options.minFilter ?? 'n'}|${options.magFilter ?? 'n'}`
+    ? `${options.wrapS ?? 'c'}|${options.wrapT ?? 'c'}|${options.minFilter ?? 'n'}|${options.magFilter ?? 'n'}|${options.srgb ? 's' : 'l'}`
     : 'default'
   let byOptions = perContext.get(source)
   if (!byOptions) {
@@ -346,9 +353,12 @@ export function createTexture(
 
   gl.bindTexture(gl.TEXTURE_2D, texture)
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+  // WebGL2 can decode sRGB in hardware; WebGL1 (frozen) keeps the linear upload.
+  const srgbFormat = (gl as Partial<WebGL2RenderingContext>).SRGB8_ALPHA8
+  const internalFormat = options?.srgb && srgbFormat ? srgbFormat : gl.RGBA
   if (isRawPixelSource(source)) {
     // Straight RGBA8 pixels, no premultiply round-trip (see RawPixelSource).
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, source.width, source.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, source.bytes)
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, source.width, source.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, source.bytes)
   } else if (isCompressedTextureSource(source)) {
     // Compressed blocks go straight to the GPU — no CPU decode, VRAM is the
     // compressed size. Each mip level uploads at its own (halved) extent.
@@ -362,7 +372,7 @@ export function createTexture(
   } else {
     // The single DOM-lib touchpoint: BitmapSource is structurally a
     // texImage2D-acceptable bitmap; the GL call validates at runtime.
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source as TexImageSource)
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, gl.RGBA, gl.UNSIGNED_BYTE, source as TexImageSource)
   }
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, options?.wrapS ?? gl.CLAMP_TO_EDGE)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, options?.wrapT ?? gl.CLAMP_TO_EDGE)

@@ -16,7 +16,7 @@ export interface ShadowItem {
   transform: Mat4x4f
   /** Optional triangle index list — indexed BatchItems expand through it so
    * the depth pass draws the same triangles the color pass draws. */
-  indices?: Uint16Array | number[]
+  indices?: Uint16Array | Uint32Array | number[]
   /**
    * World-space positions never change (static content). The depth pass keeps
    * the transformed buffer resident on the GPU and only re-uploads it when the
@@ -66,7 +66,7 @@ export class ShadowRenderer {
   private staticValid = false
   private staticRecords: Array<{
     vertices: Float32Array
-    indices?: Uint16Array | number[]
+    indices?: Uint16Array | Uint32Array | number[]
     transform: Float32Array
   }> = []
 

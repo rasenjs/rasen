@@ -27,6 +27,8 @@ export interface MeshGeometry {
   uv?: Float32Array
   /** Per-vertex normals (nx, ny, nz per vertex). Optional. Used for lighting. */
   normals?: Float32Array
+  /** Optional triangle index list into `vertices` (3 entries per triangle). */
+  indices?: Uint16Array | Uint32Array | number[]
 }
 
 export interface MeshProps extends CommonDrawProps, TransformProps {
@@ -165,6 +167,7 @@ export const mesh: Component3D<MeshProps> = (props: MeshProps) => {
         depthWrite: unref(props.depthWrite),
         fog: unref(props.fog),
         castShadow: unref(props.castShadow),
+        indices: geo.indices,
         // Derived, never declared: a node whose transform and draw props are
         // all plain values, sitting under a branch that is also static, is
         // cached by the batch layer.

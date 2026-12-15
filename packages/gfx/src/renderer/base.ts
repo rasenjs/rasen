@@ -136,7 +136,7 @@ export interface MaterialDraw {
   material: MaterialHandle
   /** Interleaved vertices matching the material's declared attributes. */
   vertices: Float32Array
-  indices?: Uint32Array | Uint16Array | number[]
+  indices?: Uint32Array | Uint16Array | Uint32Array | number[]
   transform?: Mat4x4f | number[]
   uniforms?: Record<string, number | readonly number[] | Mat4x4f>
   textures?: readonly (TextureHandle | null)[]
@@ -450,7 +450,7 @@ export interface BatchItem {
    * triangle (~3× less CPU transform work and upload on shared-vertex
    * meshes). Backends that cannot draw indexed (and mixed groups) expand
    * indexed items through the index list inside the transform loop. */
-  indices?: Uint16Array | number[]
+  indices?: Uint16Array | Uint32Array | number[]
   /** Hint that `transform` is a pure translation matrix (only source[12..14]
    * non-zero, all other diagonal=1 off-diagonal=0). The transform pass then
    * skips 9 multiplies per vertex and adds source[12..14] directly. */
@@ -1079,8 +1079,8 @@ export abstract class Renderer {
     skipTonemapOrLayer?: boolean | number,
     premultipliedOrSkipTonemap?: boolean,
     blendModeOrPremultiplied?: BlendMode,
-    indicesOrBlendMode?: Uint16Array | number[] | BlendMode,
-    translationOnlyOrIndices?: boolean | Uint16Array | number[],
+    indicesOrBlendMode?: Uint16Array | Uint32Array | number[] | BlendMode,
+    translationOnlyOrIndices?: boolean | Uint16Array | Uint32Array | number[],
     packedColorOrTranslationOnly?: Uint8Array | Color | boolean,
     staticContent?: boolean,
   ): void {
@@ -1099,7 +1099,7 @@ export abstract class Renderer {
         premultipliedOrSkipTonemap as boolean | undefined,         // skipTonemap
         blendModeOrPremultiplied as boolean | undefined,           // premultiplied
         indicesOrBlendMode as BlendMode | undefined,               // blendMode
-        translationOnlyOrIndices as Uint16Array | number[] | undefined, // indices
+        translationOnlyOrIndices as Uint16Array | Uint32Array | number[] | undefined, // indices
         packedColorOrTranslationOnly as boolean | undefined,       // translationOnly
         arguments[15] as Uint8Array | Color | undefined,           // packedColor
         arguments[16] as boolean | undefined,                      // staticContent
@@ -1119,7 +1119,7 @@ export abstract class Renderer {
       skipTonemapOrLayer as boolean | undefined,
       premultipliedOrSkipTonemap as boolean | undefined,
       blendModeOrPremultiplied as BlendMode | undefined,
-      indicesOrBlendMode as Uint16Array | number[] | undefined,
+      indicesOrBlendMode as Uint16Array | Uint32Array | number[] | undefined,
       translationOnlyOrIndices as boolean | undefined,
       packedColorOrTranslationOnly as Uint8Array | Color | undefined,
       staticContent,
@@ -1139,7 +1139,7 @@ export abstract class Renderer {
     skipTonemap?: boolean,
     premultiplied?: boolean,
     blendMode?: BlendMode,
-    indices?: Uint16Array | number[],
+    indices?: Uint16Array | Uint32Array | number[],
     translationOnly?: boolean,
     packedColor?: Uint8Array | Color,
     staticContent?: boolean,
@@ -1319,7 +1319,7 @@ export abstract class Renderer {
       castShadow?: boolean
       premultiplied?: boolean
       blendMode?: BlendMode
-      indices?: Uint16Array | number[]
+      indices?: Uint16Array | Uint32Array | number[]
       translationOnly?: boolean
       packedColor?: Uint8Array | Color
       /** Alpha below this is discarded instead of blended; 0 disables it. */
@@ -1493,7 +1493,7 @@ export abstract class Renderer {
    *  scale; exact for translation). Reuses `out` when given. */
   private computeItemBounds(
     vertices: Float32Array,
-    indices: Uint16Array | number[] | undefined,
+    indices: Uint16Array | Uint32Array | number[] | undefined,
     transform: Mat4x4f,
     out: Float32Array | undefined,
   ): Float32Array {

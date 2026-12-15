@@ -963,6 +963,10 @@ export class WebGLRenderer extends Renderer {
   /** Clear the active color buffer (and depth buffer when depth is on). */
   private clearBuffers() {
     const gl = this.gl
+    // The shadow pass leaves the clear colour at white; restore the scene clear
+    // colour before clearing so the background is the configured one.
+    const clear = parseColor(this.glOptions.clearColor)
+    gl.clearColor(clear[0], clear[1], clear[2], clear[3])
     if (this.depthCount > 0 || this.materialDepthCount > 0) {
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     } else {

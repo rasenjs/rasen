@@ -365,6 +365,7 @@ const App = com((): Mountable<HTMLElement> => {
   const camera = (): CameraConfig => {
     const aspect = viewW.value / viewH.value
     return {
+      type: 'perspective',
       x: camX.value,
       y: camY.value,
       z: camZ.value,

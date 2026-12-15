@@ -9,6 +9,10 @@ export * from './components'
 // `<canvas>` code references this binding by name — the app's auto-import
 // config supplies `canvas` from this root (docs/COMPILE-DESIGN.md).
 export { canvas, type CanvasProps } from './components/canvas'
+// The browser image decoder for the `@rasenjs/core` image-adapter slot.
+// `<canvas>` registers it lazily on first render; apps that load assets
+// (GLB textures, Spine atlases) before mounting can register it up front.
+export { domImageAdapter } from './image-adapter'
 // The host's tag names as pure data — the binding half of JSX (the compiler
 // emits bare calls; an app's auto-import `imports` map binds them, see
 // www/guide/advanced/jsx).
