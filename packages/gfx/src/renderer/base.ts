@@ -107,6 +107,27 @@ export interface MaterialOptions {
   cull?: 'none' | 'back'
 }
 
+/**
+ * Uniforms the renderer fills for EVERY material, so a shader can read the
+ * camera, the lighting and the fog without the host wiring them up. A material
+ * only declares the ones it uses; the rest resolve to null and are skipped.
+ */
+export const MATERIAL_BUILTIN_UNIFORMS = [
+  'u_viewProj',
+  'u_view',
+  'u_model',
+  'u_lightDir',
+  'u_ambient',
+  'u_ground',
+  'u_sun',
+  'u_fogColor',
+  'u_fogDensity',
+  'u_useFog',
+  'u_fogPost',
+  'u_srgbOut',
+  'u_cameraPos',
+] as const
+
 export interface MaterialHandle {
   readonly id: number
 }
@@ -400,6 +421,14 @@ export interface BatchItem {
   layer?: number
   /** Skip tonemapping (e.g. skybox keeps its original vivid colours). */
   skipTonemap?: boolean
+  /** Apply scene fog. Defaults to true; false opts a distant silhouette out. */
+  fog?: boolean
+  /**
+   * Cast into the directional shadow map. Defaults to true; false keeps
+   * particles and other non-solid geometry out of the depth pass, which is
+   * where most of its vertex cost comes from.
+   */
+  castShadow?: boolean
   /** Use premultiplied-alpha blending (ONE, ONE_MINUS_SRC_ALPHA). Required
    *  for atlases exported with premultiplied alpha (pma:true). Default false
    *  uses straight-alpha blending (SRC_ALPHA, ONE_MINUS_SRC_ALPHA). */
@@ -473,6 +502,9 @@ export function mergedGroupKey(it: BatchItem): number {
     | (it.depthWrite === false ? 32 : 0)
     | (it.normals && it.normals.length > 0 ? 64 : 0)
     | (it.sealed ? 128 : 0)
+    // Fog is a shader uniform, so a fogged and an unfogged item cannot share
+    // a draw. Bit 16: bits 8..15 are the alpha cutoff byte.
+    | (it.fog === false ? 65536 : 0)
     // The cutoff is a shader UNIFORM, so items that disagree cannot share a
     // draw. Eight bits above the flags: two different cutoffs must not merge.
     | (cutoffByteOf(it) << 8)
@@ -530,6 +562,16 @@ export interface GroupStreams {
   packedColorCount: number
   uvCount: number
   normalCount: number
+  /**
+   * Set when this stream set came from the static cache — its content only
+   * changes when the cache entry changes, so a backend may keep the uploaded
+   * bytes on the GPU instead of re-sending them every frame.
+   *
+   * This is the difference between a baked world that costs nothing per frame
+   * and one that re-uploads several megabytes of unchanged vertices: the whole
+   * point of the static path.
+   */
+  staticKey?: string
 }
 
 export abstract class Renderer {
@@ -853,7 +895,8 @@ export abstract class Renderer {
   }
 
   /** Backend hook: release the program. Default: nothing to release. */
-  protected releaseMaterial(_handle: MaterialHandle): void {}
+  /** Free the program behind a handle. */
+  releaseMaterial(_handle: MaterialHandle): void {}
 
   /** Backend hook: draw the queued material pass. Default: nothing to draw. */
   protected drawMaterialPass(_draws: readonly MaterialDraw[]): void {}
@@ -1101,6 +1144,8 @@ export abstract class Renderer {
     packedColor?: Uint8Array | Color,
     staticContent?: boolean,
     alphaCutoff?: number,
+    fog?: boolean,
+    castShadow?: boolean,
   ) {
     const transformMatrix = transform instanceof Mat4x4f
       ? transform
@@ -1133,6 +1178,8 @@ export abstract class Renderer {
     item.translationOnly = effectiveTranslationOnly
     item.packedColor = packedColor
     item.alphaCutoff = alphaCutoff
+    item.fog = fog
+    item.castShadow = castShadow
     // Culling bounds: computed per submission from the source arrays + the
     // item's transform (the same data drawGroup will read). Only when the
     // option is on — otherwise the O(V) min/max pass is skipped entirely.
@@ -1165,6 +1212,8 @@ export abstract class Renderer {
       it.normals = undefined
       it.indices = undefined
       it.packedColor = undefined
+      it.fog = undefined
+      it.castShadow = undefined
       // Recycle the sealed payload instead of dropping it: it is re-created
       // for every sealed mesh otherwise (see endMesh). `sealed = undefined`
       // is the "this item is not a sealed marker" signal that mergedGroupKey
@@ -1264,6 +1313,10 @@ export abstract class Renderer {
       normals?: Float32Array
       layer?: number
       skipTonemap?: boolean
+      /** Apply scene fog (default true). */
+      fog?: boolean
+      /** Cast into the shadow map (default true). */
+      castShadow?: boolean
       premultiplied?: boolean
       blendMode?: BlendMode
       indices?: Uint16Array | number[]
@@ -1271,6 +1324,11 @@ export abstract class Renderer {
       packedColor?: Uint8Array | Color
       /** Alpha below this is discarded instead of blended; 0 disables it. */
       alphaCutoff?: number
+      /**
+       * The geometry and transform never change — the backend may cache the
+       * transformed vertex stream instead of rebuilding it every frame.
+       */
+      staticContent?: boolean
     } = {},
   ): void {
     this.addShapeInternal(
@@ -1291,8 +1349,10 @@ export abstract class Renderer {
       options.indices,
       options.translationOnly,
       options.packedColor,
-      false,
+      options.staticContent,
       options.alphaCutoff,
+      options.fog,
+      options.castShadow,
     )
   }
 
@@ -1736,8 +1796,12 @@ export abstract class Renderer {
     // persistent-range version of that idea).
     if (items.length > 0 && items.every((it) => it.staticContent === true)) {
       const cached = this.lookupStaticStreams(items, textures, indexedCapable)
-      if (cached) return cached
+      if (cached) {
+        this.lastGroupWasStatic = true
+        return cached
+      }
     }
+    this.lastGroupWasStatic = false
     const streams = this.buildGroupStreams(items, textures, indexedCapable)
     if (items.length > 0 && items.every((it) => it.staticContent === true)) {
       this.storeStaticStreams(items, textures, indexedCapable, streams)
@@ -1797,6 +1861,9 @@ export abstract class Renderer {
     return hit ? hit.streams : null
   }
 
+  /** Did the last `transformGroup` return a cached (unchanging) stream set? */
+  protected lastGroupWasStatic = false
+
   /** Copy the built streams into dedicated arrays and cache them. The cache
    *  is bounded: overflowing just drops everything (rebuilds cost one
    *  transform pass, correctness is unaffected). */
@@ -1826,7 +1893,8 @@ export abstract class Renderer {
       uvCount: streams.uvCount,
       normalCount: streams.normalCount,
     }
-    this.staticCache.set(this.staticSignature(items, textures, indexedCapable), { streams: cached })
+    cached.staticKey = this.staticSignature(items, textures, indexedCapable)
+    this.staticCache.set(cached.staticKey, { streams: cached })
   }
 
   /**

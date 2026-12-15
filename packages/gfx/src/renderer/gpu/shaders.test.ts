@@ -43,7 +43,16 @@ describe('uniform block layout (engine pipeline)', () => {
     expect(FRAME_LAYOUT.skipTonemap).toBe(168)
     // mat4 needs 16-alignment, hence 176 rather than 172.
     expect(FRAME_LAYOUT.shadowMatrix).toBe(176)
-    expect(FRAME_LAYOUT.shadowMatrix + 64).toBe(FRAME_LAYOUT.byteLength)
+    // Fog follows the shadow matrix: vec3 aligns to 16, then two scalars.
+    expect(FRAME_LAYOUT.fogColor).toBe(240)
+    expect(FRAME_LAYOUT.fogDensity).toBe(252)
+    expect(FRAME_LAYOUT.useFog).toBe(256)
+    expect(FRAME_LAYOUT.fogPost).toBe(260)
+    expect(FRAME_LAYOUT.srgbOut).toBe(264)
+    // vec3 aligns to 16, so ground starts at 272 rather than 268.
+    expect(FRAME_LAYOUT.ground).toBe(272)
+    expect(FRAME_LAYOUT.sun).toBe(284)
+    expect(FRAME_LAYOUT.byteLength).toBe(288)
     expect(FRAME_LAYOUT.byteLength % 16).toBe(0)
   })
 
@@ -61,6 +70,13 @@ describe('uniform block layout (engine pipeline)', () => {
       'skipTonemap',
       'alphaCutoff',
       'shadowMatrix',
+      'fogColor',
+      'fogDensity',
+      'useFog',
+      'fogPost',
+      'srgbOut',
+      'ground',
+      'sun',
     ])
   })
 
@@ -95,6 +111,13 @@ describe('WGSL / GLSL parity', () => {
       'u_useShadow': 'useShadow',
       'u_skipTonemap': 'skipTonemap',
       'u_alphaCutoff': 'alphaCutoff',
+      'u_fogColor': 'fogColor',
+      'u_fogDensity': 'fogDensity',
+      'u_useFog': 'useFog',
+      'u_fogPost': 'fogPost',
+      'u_srgbOut': 'srgbOut',
+      'u_ground': 'ground',
+      'u_sun': 'sun',
     }
     for (const u of glslUniforms) {
       const counterpart = expected[u]

@@ -223,6 +223,15 @@ export class MockQueue {
     this.submits.push(cmds)
   }
   copyExternalImageToTexture(): void {}
+  /** `r32float` writes (the shadow-map fallback) go through the same record. */
+  writeTexture(destination: { texture: MockGPUTexture }, data: ArrayBuffer): void {
+    this.writes.push({
+      buffer: { desc: { usage: 0 } } as unknown as MockGPUBuffer,
+      offset: 0,
+      size: data.byteLength,
+      label: `texture=${String(destination.texture.desc?.format ?? '')}`,
+    } as RecordedWrite)
+  }
 }
 
 export class MockCommandEncoder {

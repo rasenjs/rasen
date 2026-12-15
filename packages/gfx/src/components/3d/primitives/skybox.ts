@@ -113,19 +113,19 @@ export const skybox: Component3D<SkyboxProps> = (props: SkyboxProps) => {
 
       // Skybox is positioned at the camera eye — always surrounds the viewer.
       // depthWrite=false so it renders as background and scene geometry
-      // (drawn after) still passes depth test and covers it.
-      node.addShape(
-        `skybox-${radius}`,
+      // (drawn after) still passes depth test and covers it. Fog is off: a
+      // sky is the fog's *destination* colour, not something fog eats.
+      node.addShapeWith!(
         sphere.vertices,
         { r: 1, g: 1, b: 1, a: 1 },
         { tx: pos.x, ty: pos.y, tz: pos.z, scaleX: 1, scaleY: 1, scaleZ: 1 },
-        sphere.uv,
-        texture,
-        undefined,
-        false,
-        undefined,
-        undefined,
-        true,
+        {
+          uv: sphere.uv,
+          texture,
+          depthWrite: false,
+          skipTonemap: true,
+          fog: false,
+        },
       )
     },
 

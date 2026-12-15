@@ -17,6 +17,12 @@ export interface ShadowItem {
   /** Optional triangle index list — indexed BatchItems expand through it so
    * the depth pass draws the same triangles the color pass draws. */
   indices?: Uint16Array | number[]
+  /**
+   * World-space positions never change (static content). The depth pass keeps
+   * the transformed buffer resident on the GPU and only re-uploads it when the
+   * static set itself changes — a baked world costs nothing per frame.
+   */
+  staticContent?: boolean
 }
 
 const SHADOW_VERTEX_SHADER = `
@@ -43,6 +49,26 @@ export class ShadowRenderer {
   private depthTexture: WebGLTexture
   private size = 2048
   private isWebGL2: boolean
+  /**
+   * Scratch buffers, reused across frames.
+   *
+   * The pass used to allocate a Float32Array and a GL buffer every frame and
+   * delete the buffer again — a per-frame allocation plus a driver round trip
+   * for data that is the same size every time. They grow on demand and are
+   * released in `destroy`.
+   */
+  private scratch = new Float32Array(0)
+  private vbo: WebGLBuffer | null = null
+  /** Resident world-space buffer for static casters (see `ShadowItem.static`). */
+  private staticScratch = new Float32Array(0)
+  private staticVbo: WebGLBuffer | null = null
+  private staticCount = 0
+  private staticValid = false
+  private staticRecords: Array<{
+    vertices: Float32Array
+    indices?: Uint16Array | number[]
+    transform: Float32Array
+  }> = []
 
   constructor(gl: GlContext) {
     this.gl = gl
@@ -97,24 +123,68 @@ export class ShadowRenderer {
     const gl = this.gl
     if (items.length === 0) return
 
-    // Compute total vertices to size scratch buffers (indexed items expand
-    // through their index list — same triangle count the color pass draws)
-    const totalVerts = items.reduce((s, it) => s + (it.indices && it.indices.length > 0 ? it.indices.length : it.vertices.length / 3), 0)
-    const positions = new Float32Array(totalVerts * 3)
-    let offset = 0
+    const staticItems: ShadowItem[] = []
+    const dynamicItems: ShadowItem[] = []
+    for (const it of items) (it.staticContent === true ? staticItems : dynamicItems).push(it)
 
-    for (const item of items) {
-      const m = item.transform.source
-      const v = item.vertices
-      const idx = item.indices && item.indices.length > 0 ? item.indices : null
-      const count = idx ? idx.length : v.length / 3
-      for (let i = 0; i < count; i++) {
-        const s = idx ? idx[i] * 3 : i * 3
-        const x = v[s], y = v[s + 1], z = v[s + 2]
-        positions[offset++] = m[0] * x + m[4] * y + m[8] * z + m[12]
-        positions[offset++] = m[1] * x + m[5] * y + m[9] * z + m[13]
-        positions[offset++] = m[2] * x + m[6] * y + m[10] * z + m[14]
+    // Static casters: their world-space positions never change, so the
+    // transformed buffer is uploaded once and reused until the set changes.
+    if (staticItems.length > 0) {
+      let changed = !this.staticValid || this.staticRecords.length !== staticItems.length
+      if (!changed) {
+        for (let i = 0; i < staticItems.length; i++) {
+          const it = staticItems[i]
+          const rec = this.staticRecords[i]
+          if (rec.vertices !== it.vertices || rec.indices !== it.indices) {
+            changed = true
+            break
+          }
+          const m = it.transform.source
+          for (let k = 0; k < 16; k++) {
+            if (rec.transform[k] !== m[k]) {
+              changed = true
+              break
+            }
+          }
+          if (changed) break
+        }
       }
+      if (changed) {
+        const total = staticItems.reduce(
+          (s, it) => s + (it.indices && it.indices.length > 0 ? it.indices.length : it.vertices.length / 3),
+          0,
+        )
+        if (this.staticScratch.length < total * 3) this.staticScratch = new Float32Array(total * 3)
+        this.staticCount = this.transformItems(staticItems, this.staticScratch)
+        if (!this.staticVbo) this.staticVbo = gl.createBuffer()
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.staticVbo)
+        gl.bufferData(gl.ARRAY_BUFFER, this.staticScratch.subarray(0, this.staticCount * 3), gl.STATIC_DRAW)
+        this.staticRecords = staticItems.map((it) => ({
+          vertices: it.vertices,
+          indices: it.indices,
+          transform: new Float32Array(it.transform.source),
+        }))
+        this.staticValid = true
+      }
+    } else {
+      this.staticValid = false
+      this.staticRecords = []
+      this.staticCount = 0
+    }
+
+    // Dynamic casters: transform + upload every frame.
+    let dynamicCount = 0
+    if (dynamicItems.length > 0) {
+      const total = dynamicItems.reduce(
+        (s, it) => s + (it.indices && it.indices.length > 0 ? it.indices.length : it.vertices.length / 3),
+        0,
+      )
+      if (this.scratch.length < total * 3) this.scratch = new Float32Array(total * 3)
+      dynamicCount = this.transformItems(dynamicItems, this.scratch)
+      if (!this.vbo) this.vbo = gl.createBuffer()
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo)
+      // `subarray` so a grown scratch buffer only uploads the live range.
+      gl.bufferData(gl.ARRAY_BUFFER, this.scratch.subarray(0, dynamicCount * 3), gl.DYNAMIC_DRAW)
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer)
@@ -127,24 +197,51 @@ export class ShadowRenderer {
     this.shader.use()
     this.shader.setUniform('u_lightMatrix', lightMatrix.source)
 
-    const buffer = gl.createBuffer()
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-    gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW)
     const loc = this.shader.getAttribLocation('a_position')
     gl.enableVertexAttribArray(loc)
-    gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0)
 
-    gl.drawArrays(gl.TRIANGLES, 0, totalVerts)
+    if (this.staticCount > 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.staticVbo)
+      gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0)
+      gl.drawArrays(gl.TRIANGLES, 0, this.staticCount)
+    }
+    if (dynamicCount > 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo)
+      gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0)
+      gl.drawArrays(gl.TRIANGLES, 0, dynamicCount)
+    }
 
-    gl.deleteBuffer(buffer)
     gl.colorMask(true, true, true, true)
 
     // Restore default framebuffer + viewport (caller re-sets viewport)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   }
 
+  /** Transform items' local vertices into world space, returning the vertex count. */
+  private transformItems(items: ShadowItem[], out: Float32Array): number {
+    let offset = 0
+    for (const item of items) {
+      const m = item.transform.source
+      const v = item.vertices
+      const idx = item.indices && item.indices.length > 0 ? item.indices : null
+      const count = idx ? idx.length : v.length / 3
+      for (let i = 0; i < count; i++) {
+        const s = idx ? idx[i] * 3 : i * 3
+        const x = v[s], y = v[s + 1], z = v[s + 2]
+        out[offset++] = m[0] * x + m[4] * y + m[8] * z + m[12]
+        out[offset++] = m[1] * x + m[5] * y + m[9] * z + m[13]
+        out[offset++] = m[2] * x + m[6] * y + m[10] * z + m[14]
+      }
+    }
+    return offset / 3
+  }
+
   destroy() {
     const gl = this.gl
+    if (this.vbo) gl.deleteBuffer(this.vbo)
+    this.vbo = null
+    if (this.staticVbo) gl.deleteBuffer(this.staticVbo)
+    this.staticVbo = null
     gl.deleteTexture(this.depthTexture)
     gl.deleteFramebuffer(this.framebuffer)
     this.shader.destroy()

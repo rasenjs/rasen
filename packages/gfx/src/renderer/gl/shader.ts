@@ -162,6 +162,7 @@ varying vec4 v_color;
 varying vec2 v_texCoord;
 varying vec3 v_normal;
 varying vec3 v_worldPos;
+varying float v_fogDepth;
 
 void main() {
   vec4 viewPos = u_view * vec4(a_position, 1.0);
@@ -171,6 +172,8 @@ void main() {
   v_normal = a_normal;
   // a_position is in WORLD space (batch pre-transforms on CPU)
   v_worldPos = a_position;
+  // FogExp2 uses view-space depth, exactly like three.js.
+  v_fogDepth = -viewPos.z;
 }
 `
 
@@ -185,17 +188,38 @@ varying vec4 v_color;
 varying vec2 v_texCoord;
 varying vec3 v_normal;
 varying vec3 v_worldPos;
+varying float v_fogDepth;
 
 uniform sampler2D u_texture;
 uniform bool u_useTexture;
 uniform bool u_useLighting;
 uniform vec3 u_lightDir;
 uniform vec3 u_ambient;
+/** Hemisphere ground colour — the ambient term fades to it on downward faces. */
+uniform vec3 u_ground;
+/** Directional (sun) intensity. */
+uniform float u_sun;
+
+uniform vec3 u_fogColor;
+uniform float u_fogDensity;
+uniform bool u_useFog;
+/**
+ * Mix the fog AFTER the tonemap + output transfer, which is where three.js
+ * applies it. The fog colour is then an output-space value, so a scene tuned
+ * against a three.js reference reproduces its haze exactly.
+ */
+uniform bool u_fogPost;
 
 uniform sampler2D u_shadowMap;
 uniform mat4 u_shadowMatrix;
 uniform bool u_useShadow;
 uniform bool u_skipTonemap;
+/**
+ * Write the standard sRGB transfer curve instead of the historical 1/1.15
+ * gamma lift. Set by the colorSpace: 'srgb' render option; the host is then
+ * responsible for handing the renderer LINEAR colours (see srgbToLinear).
+ */
+uniform bool u_srgbOut;
 /**
  * Alpha below this is thrown away instead of blended. 0 disables the test.
  *
@@ -216,9 +240,11 @@ void main() {
     vec3 n = normalize(v_normal);
     vec3 l = normalize(u_lightDir);
     float diff = max(dot(n, l), 0.0);
-    // Sun slightly stronger than ambient so lit faces stay vivid but not
-    // oversaturated. Values can exceed 1.0 (HDR) → ACES tonemap below.
-    color *= u_ambient + 0.8 * diff;
+    // Hemisphere ambient: the sky colour on upward faces, the ground bounce on
+    // downward ones. With ground == ambient and sun == 0.8 this is exactly the
+    // old flat ambient + 0.8 * diff, so existing scenes are unchanged.
+    vec3 hemi = mix(u_ground, u_ambient, 0.5 + 0.5 * n.y);
+    color *= hemi + u_sun * diff;
   }
 
   if (u_useShadow) {
@@ -233,17 +259,31 @@ void main() {
       // PCF 5x5 soft shadows (Godot uses PCF shadow filtering by default).
       // Wider tap spacing for softer, less "mosaic" edges.
       float shadow = 0.0;
-      float texel = 5.0 / 2048.0;
-      for (int y = -2; y <= 2; y++) {
-        for (int x = -2; x <= 2; x++) {
+      // 3x3 taps with a wider spacing: the same penumbra as the old 5x5 for
+      // 9 samples instead of 25. The shadow lookup is the single most
+      // expensive thing in the fragment shader, and 25 taps per fragment is
+      // what made MSAA unusable.
+      float texel = 8.0 / 2048.0;
+      for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
           float sd = texture2D(u_shadowMap, uvz.xy + vec2(float(x), float(y)) * texel).r;
           shadow += (sd < cur - bias) ? 0.0 : 1.0;
         }
       }
-      shadow /= 25.0;
+      shadow /= 9.0;
       // Lighter shadow (matches Godot shadow_opacity 0.75 → ~0.72 kept lit).
       color *= 0.72 + 0.28 * shadow;
     }
+  }
+
+  // Exponential-squared fog. u_useFog is a per-group uniform so a distant
+  // silhouette can opt out (see ShapeOptions.fog); u_fogPost decides whether
+  // the mix happens here (linear, physically ordered) or after the output
+  // transfer (three.js order).
+  float fogFactor = 0.0;
+  if (u_useFog) {
+    fogFactor = clamp(1.0 - exp(-u_fogDensity * u_fogDensity * v_fogDepth * v_fogDepth), 0.0, 1.0);
+    if (!u_fogPost) color = mix(color, u_fogColor, fogFactor);
   }
 
   // Godot tonemap_mode = 2 (ACES). Applied to HDR-ish values (up to ~1.4) it
@@ -253,10 +293,20 @@ void main() {
   if (!u_skipTonemap) {
     color = clamp(color, 0.0, 1.0);
     color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
-    color = pow(color, vec3(1.0 / 1.15));
+    if (u_srgbOut) {
+      color = mix(
+        color * 12.92,
+        1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055,
+        step(vec3(0.0031308), color)
+      );
+    } else {
+      color = pow(color, vec3(1.0 / 1.15));
+    }
   } else {
     color = clamp(color, 0.0, 1.0);
   }
+
+  if (u_useFog && u_fogPost) color = mix(color, u_fogColor, fogFactor);
 
   gl_FragColor = vec4(color, alpha);
 }
@@ -285,6 +335,7 @@ out vec4 v_color;
 out vec2 v_texCoord;
 out vec3 v_normal;
 out vec3 v_worldPos;
+out float v_fogDepth;
 flat out int v_texIdx;
 
 void main() {
@@ -295,6 +346,7 @@ void main() {
   v_normal = a_normal;
   // a_position is in WORLD space (batch pre-transforms on CPU)
   v_worldPos = a_position;
+  v_fogDepth = -viewPos.z;
   v_texIdx = int(a_texIndex);
 }
 `
@@ -311,6 +363,7 @@ in vec4 v_color;
 in vec2 v_texCoord;
 in vec3 v_normal;
 in vec3 v_worldPos;
+in float v_fogDepth;
 flat in int v_texIdx;
 
 uniform sampler2D u_tex[4];
@@ -318,11 +371,31 @@ uniform bool u_useTexture;
 uniform bool u_useLighting;
 uniform vec3 u_lightDir;
 uniform vec3 u_ambient;
+/** Hemisphere ground colour — the ambient term fades to it on downward faces. */
+uniform vec3 u_ground;
+/** Directional (sun) intensity. */
+uniform float u_sun;
+
+uniform vec3 u_fogColor;
+uniform float u_fogDensity;
+uniform bool u_useFog;
+/**
+ * Mix the fog AFTER the tonemap + output transfer, which is where three.js
+ * applies it. The fog colour is then an output-space value, so a scene tuned
+ * against a three.js reference reproduces its haze exactly.
+ */
+uniform bool u_fogPost;
 
 uniform sampler2D u_shadowMap;
 uniform mat4 u_shadowMatrix;
 uniform bool u_useShadow;
 uniform bool u_skipTonemap;
+/**
+ * Write the standard sRGB transfer curve instead of the historical 1/1.15
+ * gamma lift. Set by the colorSpace: 'srgb' render option; the host is then
+ * responsible for handing the renderer LINEAR colours (see srgbToLinear).
+ */
+uniform bool u_srgbOut;
 /**
  * Alpha below this is thrown away instead of blended. 0 disables the test.
  *
@@ -355,9 +428,11 @@ void main() {
     vec3 n = normalize(v_normal);
     vec3 l = normalize(u_lightDir);
     float diff = max(dot(n, l), 0.0);
-    // Sun slightly stronger than ambient so lit faces stay vivid but not
-    // oversaturated. Values can exceed 1.0 (HDR) → ACES tonemap below.
-    color *= u_ambient + 0.8 * diff;
+    // Hemisphere ambient: the sky colour on upward faces, the ground bounce on
+    // downward ones. With ground == ambient and sun == 0.8 this is exactly the
+    // old flat ambient + 0.8 * diff, so existing scenes are unchanged.
+    vec3 hemi = mix(u_ground, u_ambient, 0.5 + 0.5 * n.y);
+    color *= hemi + u_sun * diff;
   }
 
   if (u_useShadow) {
@@ -372,17 +447,31 @@ void main() {
       // PCF 5x5 soft shadows (Godot uses PCF shadow filtering by default).
       // Wider tap spacing for softer, less "mosaic" edges.
       float shadow = 0.0;
-      float texel = 5.0 / 2048.0;
-      for (int y = -2; y <= 2; y++) {
-        for (int x = -2; x <= 2; x++) {
+      // 3x3 taps with a wider spacing: the same penumbra as the old 5x5 for
+      // 9 samples instead of 25. The shadow lookup is the single most
+      // expensive thing in the fragment shader, and 25 taps per fragment is
+      // what made MSAA unusable.
+      float texel = 8.0 / 2048.0;
+      for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
           float sd = texture(u_shadowMap, uvz.xy + vec2(float(x), float(y)) * texel).r;
           shadow += (sd < cur - bias) ? 0.0 : 1.0;
         }
       }
-      shadow /= 25.0;
+      shadow /= 9.0;
       // Lighter shadow (matches Godot shadow_opacity 0.75 → ~0.72 kept lit).
       color *= 0.72 + 0.28 * shadow;
     }
+  }
+
+  // Exponential-squared fog. u_useFog is a per-group uniform so a distant
+  // silhouette can opt out (see ShapeOptions.fog); u_fogPost decides whether
+  // the mix happens here (linear, physically ordered) or after the output
+  // transfer (three.js order).
+  float fogFactor = 0.0;
+  if (u_useFog) {
+    fogFactor = clamp(1.0 - exp(-u_fogDensity * u_fogDensity * v_fogDepth * v_fogDepth), 0.0, 1.0);
+    if (!u_fogPost) color = mix(color, u_fogColor, fogFactor);
   }
 
   // Godot tonemap_mode = 2 (ACES). Applied to HDR-ish values (up to ~1.4) it
@@ -392,10 +481,20 @@ void main() {
   if (!u_skipTonemap) {
     color = clamp(color, 0.0, 1.0);
     color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
-    color = pow(color, vec3(1.0 / 1.15));
+    if (u_srgbOut) {
+      color = mix(
+        color * 12.92,
+        1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055,
+        step(vec3(0.0031308), color)
+      );
+    } else {
+      color = pow(color, vec3(1.0 / 1.15));
+    }
   } else {
     color = clamp(color, 0.0, 1.0);
   }
+
+  if (u_useFog && u_fogPost) color = mix(color, u_fogColor, fogFactor);
 
   fragColor = vec4(color, alpha);
 }

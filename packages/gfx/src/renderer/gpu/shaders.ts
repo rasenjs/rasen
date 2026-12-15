@@ -43,7 +43,7 @@
  * 16, and the block is padded to a multiple of 16.
  */
 export const FRAME_LAYOUT = {
-  byteLength: 240,
+  byteLength: 288,
   view: 0, // mat4x4 (align 16, size 64)
   projection: 64, // mat4x4
   lightDir: 128, // vec3 -> occupies 128..139, next member at 144
@@ -54,7 +54,18 @@ export const FRAME_LAYOUT = {
   skipTonemap: 168,
   /** Fills the 4 bytes that alignment already reserves before the mat4x4. */
   alphaCutoff: 172,
-  shadowMatrix: 176, // mat4x4 -> 176..239; 240 is 16-aligned
+  shadowMatrix: 176, // mat4x4 -> 176..239
+  fogColor: 240, // vec3 -> 240..251, next member at 252
+  fogDensity: 252,
+  useFog: 256,
+  /** Mix the fog after the output transfer (three.js order). */
+  fogPost: 260,
+  /** Write the standard sRGB curve instead of the 1/1.15 gamma lift. */
+  srgbOut: 264,
+  /** Hemisphere ground colour (vec3 aligns to 16). */
+  ground: 272,
+  /** Directional (sun) intensity. */
+  sun: 284, // 288 is 16-aligned
 } as const
 
 /** Bindings for the engine's pipeline. One group.
@@ -97,6 +108,13 @@ export const FRAME_FIELDS = [
   { name: 'u_skipTonemap', offset: FRAME_LAYOUT.skipTonemap, type: 'float' as const },
   { name: 'u_alphaCutoff', offset: FRAME_LAYOUT.alphaCutoff, type: 'float' as const },
   { name: 'u_shadowMatrix', offset: FRAME_LAYOUT.shadowMatrix, type: 'mat4' as const },
+  { name: 'u_fogColor', offset: FRAME_LAYOUT.fogColor, type: 'vec3' as const },
+  { name: 'u_fogDensity', offset: FRAME_LAYOUT.fogDensity, type: 'float' as const },
+  { name: 'u_fogPost', offset: FRAME_LAYOUT.fogPost, type: 'float' as const },
+  { name: 'u_srgbOut', offset: FRAME_LAYOUT.srgbOut, type: 'float' as const },
+  { name: 'u_ground', offset: FRAME_LAYOUT.ground, type: 'vec3' as const },
+  { name: 'u_sun', offset: FRAME_LAYOUT.sun, type: 'float' as const },
+  { name: 'u_useFog', offset: FRAME_LAYOUT.useFog, type: 'float' as const },
 ]
 
 /** Byte layout of the quad pair's uniform block (equivalence test only). */
@@ -118,6 +136,13 @@ struct Uniforms {
   // — a caller asking for one there gets blending, not cutout.
   alphaCutoff: f32,
   shadowMatrix: mat4x4<f32>,
+  fogColor: vec3<f32>,
+  fogDensity: f32,
+  useFog: f32,
+  fogPost: f32,
+  srgbOut: f32,
+  ground: vec3<f32>,
+  sun: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -146,9 +171,10 @@ struct VsOut {
   @location(1) texCoord: vec2<f32>,
   @location(2) normal: vec3<f32>,
   @location(3) worldPos: vec3<f32>,
+  @location(4) fogDepth: f32,
   // Interpolate-flat: an interpolated integer would pick a different sampler
   // per fragment.
-  @location(4) @interpolate(flat) texIdx: i32,
+  @location(5) @interpolate(flat) texIdx: i32,
 };
 
 @vertex
@@ -161,6 +187,7 @@ fn vs_main(input: VsIn) -> VsOut {
   out.normal = input.normal;
   // position is in WORLD space: the batch pre-transforms on the CPU.
   out.worldPos = input.position;
+  out.fogDepth = -viewPos.z;
   out.texIdx = i32(input.texIndex);
   return out;
 }
@@ -174,7 +201,8 @@ struct FsIn {
   @location(1) texCoord: vec2<f32>,
   @location(2) normal: vec3<f32>,
   @location(3) worldPos: vec3<f32>,
-  @location(4) @interpolate(flat) texIdx: i32,
+  @location(4) fogDepth: f32,
+  @location(5) @interpolate(flat) texIdx: i32,
 };
 
 @fragment
@@ -209,7 +237,8 @@ fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
     let n = normalize(input.normal);
     let l = normalize(u.lightDir);
     let diff = max(dot(n, l), 0.0);
-    color = color * (u.ambient + 0.8 * diff);
+    let hemi = mix(u.ground, u.ambient, 0.5 + 0.5 * n.y);
+    color = color * (hemi + u.sun * diff);
   }
 
   if (u.useShadow > 0.5) {
@@ -220,23 +249,30 @@ fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
       let cur = uvz.z;
       let bias = 0.001;
       var shadow = 0.0;
-      let texel = 5.0 / 2048.0;
-      // PCF 5x5, matching the GLSL loop.
-      //
-      // textureSampleLevel, NOT textureSample: WGSL only allows textureSample
-      // from uniform control flow, and this whole branch depends on per-fragment
-      // values (uvz comes from the interpolated world position). GLSL has no such
-      // rule, which is why the GLSL version reads as a direct translation. Level
-      // 0 is the same mip the implicit-lod version would pick for this pass.
-      for (var y = -2; y <= 2; y = y + 1) {
-        for (var x = -2; x <= 2; x = x + 1) {
-          let offset = vec2<f32>(f32(x), f32(y)) * texel;
-          let sd = textureSampleLevel(u_shadowMap, u_sampler, uvz.xy + offset, 0.0).r;
+      // The shadow map is r32float, which is UNFILTERABLE — a filtering
+      // sampler cannot sample it and textureSample would not be legal, so the
+      // 3x3 PCF taps are integer textureLoad reads. Same 9 samples as the
+      // GLSL path, same spacing (2 texels apart).
+      let dims = vec2<i32>(textureDimensions(u_shadowMap));
+      let base = vec2<i32>(uvz.xy * vec2<f32>(dims));
+      let maxCoord = dims - vec2<i32>(1, 1);
+      for (var y = -2; y <= 2; y = y + 2) {
+        for (var x = -2; x <= 2; x = x + 2) {
+          let coord = clamp(base + vec2<i32>(x, y), vec2<i32>(0, 0), maxCoord);
+          let sd = textureLoad(u_shadowMap, coord, 0).r;
           shadow = shadow + select(0.0, 1.0, sd >= cur - bias);
         }
       }
-      shadow = shadow / 25.0;
+      shadow = shadow / 9.0;
       color = color * (0.72 + 0.28 * shadow);
+    }
+  }
+
+  var fogFactor = 0.0;
+  if (u.useFog > 0.5) {
+    fogFactor = clamp(1.0 - exp(-u.fogDensity * u.fogDensity * input.fogDepth * input.fogDepth), 0.0, 1.0);
+    if (u.fogPost < 0.5) {
+      color = mix(color, u.fogColor, fogFactor);
     }
   }
 
@@ -244,9 +280,19 @@ fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
     color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
   } else {
     color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
-    // ACES approximation, then the 1/1.15 gamma lift — identical to GLSL.
+    // ACES approximation, then the output transfer — identical to GLSL.
     color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
-    color = pow(color, vec3<f32>(1.0 / 1.15));
+    if (u.srgbOut > 0.5) {
+      let lo = color * 12.92;
+      let hi = 1.055 * pow(color, vec3<f32>(1.0 / 2.4)) - 0.055;
+      color = select(lo, hi, color >= vec3<f32>(0.0031308));
+    } else {
+      color = pow(color, vec3<f32>(1.0 / 1.15));
+    }
+  }
+
+  if (u.useFog > 0.5 && u.fogPost > 0.5) {
+    color = mix(color, u.fogColor, fogFactor);
   }
 
   return vec4<f32>(color, alpha);

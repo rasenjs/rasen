@@ -9,7 +9,15 @@
 
 import type { Component3D, GfxNode } from '../../../node'
 import type { MaybeRef, CommonDrawProps, TransformProps } from '../../../types'
-import { unref, type BitmapSource, type TextureOptions } from '../../../utils'
+import type { BlendMode } from '../../../renderer/base'
+import {
+  isReactiveValue,
+  unref,
+  parseColor,
+  type BitmapSource,
+  type TextureOptions,
+} from '../../../utils'
+import { localMatrix } from '../../../transform-stack'
 import { element } from '../../element'
 
 export interface MeshGeometry {
@@ -28,6 +36,26 @@ export interface MeshProps extends CommonDrawProps, TransformProps {
   texture?: MaybeRef<BitmapSource | undefined> | undefined
   /** Texture sampling options (e.g. LINEAR filtering for smooth meshes). */
   textureOptions?: MaybeRef<TextureOptions | undefined> | undefined
+  /**
+   * Flat tint multiplied into the texture / vertex colours. Defaults to white,
+   * so a geometry that already carries vertex colours needs no tint.
+   */
+  fill?: MaybeRef<string | undefined>
+  /** Per-vertex RGB colours (3 floats per vertex). */
+  vertexColors?: MaybeRef<Float32Array | undefined>
+  /** Write depth (default true). Off for decals / soft shadows. */
+  depthWrite?: MaybeRef<boolean | undefined>
+  /** Apply scene fog (default true). Off for distant silhouettes. */
+  fog?: MaybeRef<boolean | undefined>
+  /** Cast into the shadow map (default true). Off for particles. */
+  castShadow?: MaybeRef<boolean | undefined>
+  /** Blend mode for translucent geometry. */
+  blendMode?: MaybeRef<BlendMode | undefined>
+  /**
+   * Skip lighting. The geometry's normals are dropped, so the fragment shader
+   * keeps the flat colour — use for emissive parts (fire, embers).
+   */
+  unlit?: MaybeRef<boolean | undefined>
 }
 
 /**
@@ -39,6 +67,47 @@ export interface MeshProps extends CommonDrawProps, TransformProps {
  * ```
  */
 export const mesh: Component3D<MeshProps> = (props: MeshProps) => {
+  /*
+   * Static-ness is DERIVED, not declared.
+   *
+   * A prop is reactive when it is a ref or a getter (the compiler hands every
+   * non-literal JSX attribute over as a getter), so scanning the props once at
+   * mount answers "can this node ever change?" without any user annotation.
+   *
+   * Two different questions are answered here, because they have different
+   * costs and different correctness rules:
+   *
+   *  - `transformStatic` — the LOCAL matrix never changes. Safe even under a
+   *    moving parent: the parent's matrix is still applied every frame.
+   *  - `staticContent` — the local matrix AND the ancestor chain never change,
+   *    so the backend may cache the fully-transformed vertex streams.
+   *
+   * `geometry` is deliberately NOT part of the scan: it is data, not a
+   * transform. Swapping it changes the array's identity, which the batch
+   * cache already keys on — so a chunk that recycles once every few seconds
+   * stays on the cached path instead of losing it to a `ref`.
+   */
+  const transformStatic = ![
+    props.x, props.y, props.z,
+    props.rotation, props.rotationX, props.rotationY, props.rotationZ,
+    props.scale, props.scaleX, props.scaleY, props.scaleZ,
+  ].some(isReactiveValue)
+
+  /*
+   * Which draw props disqualify a node from the cached path?
+   *
+   * Exactly the ones that feed data the batch BAKES into the cached streams
+   * but does not include in the cache signature: the flat colour (`fill`),
+   * `opacity` and `visible` all end up in the per-vertex colour array. Every
+   * other prop — texture, vertexColors, normals, fog, blend, depthWrite,
+   * castShadow — is part of the signature or the group key, so changing it
+   * invalidates the entry and rebuilds it once.
+   */
+  const drawStatic = ![props.fill, props.opacity, props.visible].some(isReactiveValue)
+
+  /** The local matrix, computed on the first draw of a static transform. */
+  let cachedLocal: ReturnType<typeof localMatrix> | null = null
+
   return element({
     getBounds: () => null, // 3D — full redraw
 
@@ -65,37 +134,56 @@ export const mesh: Component3D<MeshProps> = (props: MeshProps) => {
       const transform = node.getCurrentTransform()
       const texture = textureSource ? node.createTexture(textureSource, textureOptions) : null
 
+      // Compose the group's world matrix with this mesh's local transform.
+      // The matrix path (not the decomposed fields) is what makes a mesh
+      // follow a parent's Y rotation correctly.
+      // A transform with no reactive prop can never change, so its matrix is
+      // built once. This is safe under a moving parent: the parent's matrix is
+      // still multiplied in every frame, only the LOCAL half is cached.
+      let local = cachedLocal
+      if (!local) {
+        local = localMatrix({
+          tx: x, ty: y, tz: z,
+          rotationX, rotationY, rotationZ,
+          scaleX, scaleY, scaleZ,
+        })
+        if (transformStatic) cachedLocal = local
+      }
+      const world = transform.matrix.multiply(local)
+
+      const fill = unref(props.fill)
+      const color = fill ? parseColor(fill) : { r: 1, g: 1, b: 1, a: 1 }
+      color.a *= opacity * transform.opacity
+
       // Lighting is computed per-pixel in the fragment shader from world-space
       // normals (passed via `normals`). No CPU-side vertex color baking here.
-      const finalTransform = {
-        tx: transform.tx + x * transform.scaleX,
-        ty: transform.ty + y * transform.scaleY,
-        tz: transform.tz + z * transform.scaleZ,
-        rotationX: transform.rotationX + rotationX,
-        rotationY: transform.rotationY + rotationY,
-        rotationZ: transform.rotationZ + rotationZ,
-        scaleX: transform.scaleX * scaleX,
-        scaleY: transform.scaleY * scaleY,
-        scaleZ: transform.scaleZ * scaleZ,
-      }
-
-      node.addShape(
-        `mesh-${geo.vertices.length}`,
-        geo.vertices,
-        { r: 1, g: 1, b: 1, a: opacity * transform.opacity },
-        finalTransform,
-        geo.uv,
+      node.addShapeWith!(geo.vertices, color, world, {
+        uv: geo.uv,
         texture,
-        undefined,
-        undefined,
-        geo.normals,
-      )
+        normals: unref(props.unlit) ? undefined : geo.normals,
+        vertexColors: unref(props.vertexColors),
+        depthWrite: unref(props.depthWrite),
+        fog: unref(props.fog),
+        castShadow: unref(props.castShadow),
+        // Derived, never declared: a node whose transform and draw props are
+        // all plain values, sitting under a branch that is also static, is
+        // cached by the batch layer.
+        staticContent: drawStatic && transformStatic && (node.parent?.staticBranch ?? true),
+        blendMode: unref(props.blendMode),
+      })
     },
 
     deps: () => [
       unref(props.geometry),
       unref(props.texture),
       unref(props.textureOptions),
+      unref(props.fill),
+      unref(props.vertexColors),
+      unref(props.depthWrite),
+      unref(props.fog),
+      unref(props.castShadow),
+      unref(props.blendMode),
+      unref(props.unlit),
       unref(props.x),
       unref(props.y),
       unref(props.z),

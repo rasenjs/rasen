@@ -29,8 +29,11 @@ describe('@rasenjs/gfx utils', () => {
     })
 
     it('should unwrap ref object', () => {
+      // The Vue ref and gfx's own `Ref` differ structurally (gfx's carries a
+      // `get`), and `unref` only needs the runtime's ref marker — which is what
+      // the cast states.
       const r = ref(42)
-      expect(unref(r)).toBe(42)
+      expect(unref(r as unknown as MaybeRef<number>)).toBe(42)
     })
 
     it('should return plain objects as-is (Vue unref semantics)', () => {

@@ -15,8 +15,10 @@ import { ShaderProgram, DEFAULT_VERTEX_SHADER, DEFAULT_FRAGMENT_SHADER, DEFAULT_
 import { Mat4x4f, mat4x4f, multiplyMat4x4 } from '@rasenjs/math'
 import { createTexture as createGLTexture, type TextureOptions } from '../../utils'
 import {
+  MATERIAL_BUILTIN_UNIFORMS,
   Renderer,
   type BatchItem,
+  type GroupStreams,
   type BlendMode,
   type MaterialDraw,
   type MaterialHandle,
@@ -29,7 +31,29 @@ import { ShadowRenderer } from './shadow'
 import { InstancedRenderer } from './instanced'
 
 /** A compiled material and everything needed to draw with it. */
+/** A static group's resident GPU copy (see `staticBatch`). */
+interface StaticBatch {
+  vao: WebGLVertexArrayObject
+  pos: WebGLBuffer
+  col: WebGLBuffer
+  norm: WebGLBuffer | null
+  uv: WebGLBuffer | null
+  texIdx: WebGLBuffer
+  idx: WebGLBuffer | null
+  totalVertices: number
+  totalIndices: number
+  allIndexed: boolean
+}
+
 interface GlMaterialRecord {
+  /**
+   * This material's own vertex buffer. It cannot share one buffer with the
+   * other materials: the cache below skips an upload when the array is
+   * unchanged, and a shared buffer would already hold someone else's vertices.
+   */
+  vbo: WebGLBuffer | null
+  /** The vertex array last uploaded into `vbo`, if any. */
+  lastVertices: Float32Array | null
   program: ShaderProgram
   attributes: { location: number; components: number }[]
   uniforms: Map<string, WebGLUniformLocation | null>
@@ -139,11 +163,29 @@ export class WebGLRenderer extends Renderer {
   private useLightingLoc: WebGLUniformLocation | null = null
   private lightDirLoc: WebGLUniformLocation | null = null
   private ambientLoc: WebGLUniformLocation | null = null
+  private groundLoc: WebGLUniformLocation | null = null
+  private sunLoc: WebGLUniformLocation | null = null
   private shadowMapLoc: WebGLUniformLocation | null = null
   private shadowMatrixLoc: WebGLUniformLocation | null = null
   private useShadowLoc: WebGLUniformLocation | null = null
   private skipTonemapLoc: WebGLUniformLocation | null = null
+  private srgbOutLoc: WebGLUniformLocation | null = null
   private alphaCutoffLoc: WebGLUniformLocation | null = null
+  private fogColorLoc: WebGLUniformLocation | null = null
+  private fogDensityLoc: WebGLUniformLocation | null = null
+  private useFogLoc: WebGLUniformLocation | null = null
+  private fogPostLoc: WebGLUniformLocation | null = null
+  /** Scene fog is on when the host configured it; groups may still opt out. */
+  private fogEnabled = false
+  /** Scene constants a material can read without being handed them. */
+  private lightDirValue: [number, number, number] = [-0.906308, 0.323744, -0.271654]
+  private ambientValue: [number, number, number] = [0.66, 0.7, 0.76]
+  private groundValue: [number, number, number] = [0.66, 0.7, 0.76]
+  private sunValue = 0.8
+  private fogColorValue: [number, number, number] = [0, 0, 0]
+  private fogDensityValue = 0
+  private fogPostValue = false
+  private srgbOutValue = false
 
   private glOptions: {
     batching: boolean
@@ -209,6 +251,31 @@ export class WebGLRenderer extends Renderer {
       projectionMatrix?: Mat4x4f | number[]
       /** View-frustum culling (off by default); consumed by the base renderer. */
       culling?: boolean
+      /**
+       * Exponential-squared scene fog (three.js FogExp2 semantics).
+       * `afterTonemap` mixes the fog into the OUTPUT colour, which is where
+       * three.js applies it — the fog colour is then an output-space value.
+       */
+      fog?: { color: string; density: number; afterTonemap?: boolean }
+      /**
+       * Override the default lighting. `ambient` is the hemisphere SKY colour,
+       * `ground` the bounce colour (defaults to `ambient`), `sun` the
+       * directional intensity (defaults to 0.8).
+       */
+      lighting?: {
+        ambient?: [number, number, number]
+        ground?: [number, number, number]
+        sun?: number
+        direction?: [number, number, number]
+      }
+      /**
+       * Output transfer function. `'linear'` (default) keeps the historical
+       * ACES + 1/1.15 gamma lift and expects sRGB-ish input colours.
+       * `'srgb'` writes the standard sRGB curve, which is what a three.js /
+       * Godot pipeline produces — the host must then pass LINEAR colours
+       * (`srgbToLinear`).
+       */
+      colorSpace?: 'linear' | 'srgb'
     } = {}
   ) {
     super(options)
@@ -259,19 +326,54 @@ export class WebGLRenderer extends Renderer {
     this.useLightingLoc = this.shader.getUniformLocation('u_useLighting')
     this.lightDirLoc = this.shader.getUniformLocation('u_lightDir')
     this.ambientLoc = this.shader.getUniformLocation('u_ambient')
+    this.groundLoc = this.shader.getUniformLocation('u_ground')
+    this.sunLoc = this.shader.getUniformLocation('u_sun')
     this.shadowMapLoc = this.shader.getUniformLocation('u_shadowMap')
     this.shadowMatrixLoc = this.shader.getUniformLocation('u_shadowMatrix')
     this.useShadowLoc = this.shader.getUniformLocation('u_useShadow')
     this.skipTonemapLoc = this.shader.getUniformLocation('u_skipTonemap')
+    this.srgbOutLoc = this.shader.getUniformLocation('u_srgbOut')
     this.alphaCutoffLoc = this.shader.getUniformLocation('u_alphaCutoff')
+    this.fogColorLoc = this.shader.getUniformLocation('u_fogColor')
+    this.fogDensityLoc = this.shader.getUniformLocation('u_fogDensity')
+    this.useFogLoc = this.shader.getUniformLocation('u_useFog')
+    this.fogPostLoc = this.shader.getUniformLocation('u_fogPost')
 
     this.shader.use()
     // Sampler array u_tex[4] → texture units 0..3 (fixed mapping, set once).
     // WebGL2 only — the ES 1.00 program has no sampler array (and minimal GL
     // mocks report fake locations for unknown uniforms).
     if (this.gl2 && this.textureArrayLoc) this.gl2.uniform1iv(this.textureArrayLoc, [0, 1, 2, 3])
-    if (this.lightDirLoc) gl.uniform3f(this.lightDirLoc, -0.906308, 0.323744, -0.271654)
-    if (this.ambientLoc) gl.uniform3f(this.ambientLoc, 0.66, 0.7, 0.76)
+    const lightDir = options.lighting?.direction ?? [-0.906308, 0.323744, -0.271654]
+    const ambient = options.lighting?.ambient ?? [0.66, 0.7, 0.76]
+    this.lightDirValue = [lightDir[0], lightDir[1], lightDir[2]]
+    this.ambientValue = [ambient[0], ambient[1], ambient[2]]
+    // Hemisphere: `ground` defaults to the ambient colour and `sun` to 0.8, so
+    // a scene that only sets `ambient` keeps the old flat term exactly.
+    const ground = options.lighting?.ground ?? ambient
+    const sun = options.lighting?.sun ?? 0.8
+    this.groundValue = [ground[0], ground[1], ground[2]]
+    this.sunValue = sun
+    if (this.lightDirLoc) gl.uniform3f(this.lightDirLoc, lightDir[0], lightDir[1], lightDir[2])
+    if (this.ambientLoc) gl.uniform3f(this.ambientLoc, ambient[0], ambient[1], ambient[2])
+    if (this.groundLoc) gl.uniform3f(this.groundLoc, this.groundValue[0], this.groundValue[1], this.groundValue[2])
+    if (this.sunLoc) gl.uniform1f(this.sunLoc, this.sunValue)
+
+    // FogExp2: colour + density are frame constants; `u_useFog` is decided per
+    // group in drawGroup so a mesh can opt out (ShapeOptions.fog === false).
+    this.fogEnabled = options.fog !== undefined
+    if (options.fog) {
+      const [fr, fg, fb] = parseColor(options.fog.color)
+      this.fogColorValue = [fr, fg, fb]
+      this.fogDensityValue = options.fog.density
+      this.fogPostValue = options.fog.afterTonemap === true
+      if (this.fogColorLoc) gl.uniform3f(this.fogColorLoc, fr, fg, fb)
+      if (this.fogDensityLoc) gl.uniform1f(this.fogDensityLoc, options.fog.density)
+      if (this.fogPostLoc) gl.uniform1i(this.fogPostLoc, options.fog.afterTonemap ? 1 : 0)
+    }
+    if (this.useFogLoc) gl.uniform1i(this.useFogLoc, this.fogEnabled ? 1 : 0)
+    this.srgbOutValue = options.colorSpace === 'srgb'
+    if (this.srgbOutLoc) gl.uniform1i(this.srgbOutLoc, this.srgbOutValue ? 1 : 0)
 
     this.setupWebGL()
 
@@ -423,11 +525,24 @@ export class WebGLRenderer extends Renderer {
     this.ensureOverlayTargets()
   }
 
-  /** Enable shadow mapping (directional light). Pass null to disable. */
+  /**
+   * Enable shadow mapping (directional light). Pass null to disable.
+   *
+   * A shadow map that cannot be created (an incomplete framebuffer, a driver
+   * without depth textures) disables shadows instead of throwing: this is
+   * called from the host's frame loop, and an exception here would kill the
+   * loop — the scene would freeze with no visible cause.
+   */
   enableShadows(lightMatrix: Mat4x4f | null) {
     if (lightMatrix) {
       if (!this.shadowRenderer) {
-        this.shadowRenderer = new ShadowRenderer(this.gl)
+        try {
+          this.shadowRenderer = new ShadowRenderer(this.gl)
+        } catch (err) {
+          console.error('[gfx] shadow map unavailable, shadows disabled:', err)
+          this.shadowMatrix = null
+          return
+        }
       }
       this.shadowMatrix = lightMatrix
     } else {
@@ -613,7 +728,7 @@ export class WebGLRenderer extends Renderer {
     }
     // Resolved even when the host did not declare them, so a material can rely
     // on the renderer supplying the camera without extra wiring.
-    for (const builtin of ['u_viewProj', 'u_model']) {
+    for (const builtin of MATERIAL_BUILTIN_UNIFORMS) {
       if (!uniforms.has(builtin)) uniforms.set(builtin, program.getUniformLocation(builtin))
     }
 
@@ -625,6 +740,8 @@ export class WebGLRenderer extends Renderer {
 
     const id = this.nextMaterialId++
     this.glMaterials.set(id, {
+      vbo: null,
+      lastVertices: null,
       program,
       attributes,
       uniforms,
@@ -638,11 +755,12 @@ export class WebGLRenderer extends Renderer {
     return { id }
   }
 
-  protected releaseMaterial(handle: MaterialHandle): void {
+  releaseMaterial(handle: MaterialHandle): void {
     const record = this.glMaterials.get(handle.id)
     if (!record) return
     if (record.depthWrite) this.materialDepthCount = Math.max(0, this.materialDepthCount - 1)
     record.program.destroy()
+    if (record.vbo) this.gl.deleteBuffer(record.vbo)
     this.glMaterials.delete(handle.id)
   }
 
@@ -688,8 +806,16 @@ export class WebGLRenderer extends Renderer {
       gl.depthMask(record.depthWrite)
 
       gl.useProgram(record.program.getProgram())
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.materialVbo)
-      gl.bufferData(gl.ARRAY_BUFFER, draw.vertices, gl.DYNAMIC_DRAW)
+      if (!record.vbo) record.vbo = gl.createBuffer()
+      gl.bindBuffer(gl.ARRAY_BUFFER, record.vbo)
+      // Upload only when the geometry actually changed. A material over a baked
+      // mesh (a bridge chunk, a terrain patch) passes the SAME array every
+      // frame; re-uploading it cost more than the draw itself — 5 chunks of a
+      // few megabytes each turned a 60 fps scene into 8 fps.
+      if (record.lastVertices !== draw.vertices) {
+        gl.bufferData(gl.ARRAY_BUFFER, draw.vertices, gl.DYNAMIC_DRAW)
+        record.lastVertices = draw.vertices
+      }
 
       let offset = 0
       for (const attribute of record.attributes) {
@@ -707,6 +833,33 @@ export class WebGLRenderer extends Renderer {
 
       if (record.uniforms.has('u_viewProj')) {
         gl.uniformMatrix4fv(record.uniforms.get('u_viewProj')!, false, viewProj.source)
+      }
+      // Scene constants: a material reads the same lighting and fog the batch
+      // renderer uses, so its output can match the rest of the frame.
+      const sceneVec = (name: string, value: [number, number, number]) => {
+        const loc = record.uniforms.get(name)
+        if (loc) gl.uniform3f(loc, value[0], value[1], value[2])
+      }
+      sceneVec('u_lightDir', this.lightDirValue)
+      sceneVec('u_ambient', this.ambientValue)
+      sceneVec('u_fogColor', this.fogColorValue)
+      // The view matrix is [R | t]; the eye is -Rᵀ·t.
+      const vm = this.viewMatrix.source
+      sceneVec('u_cameraPos', [
+        -(vm[0] * vm[12] + vm[1] * vm[13] + vm[2] * vm[14]),
+        -(vm[4] * vm[12] + vm[5] * vm[13] + vm[6] * vm[14]),
+        -(vm[8] * vm[12] + vm[9] * vm[13] + vm[10] * vm[14]),
+      ])
+      const fogDensityLoc = record.uniforms.get('u_fogDensity')
+      if (fogDensityLoc) gl.uniform1f(fogDensityLoc, this.fogDensityValue)
+      const useFogLoc = record.uniforms.get('u_useFog')
+      if (useFogLoc) gl.uniform1f(useFogLoc, this.fogEnabled ? 1 : 0)
+      const fogPostLoc = record.uniforms.get('u_fogPost')
+      if (fogPostLoc) gl.uniform1f(fogPostLoc, this.fogPostValue ? 1 : 0)
+      const srgbOutLoc = record.uniforms.get('u_srgbOut')
+      if (srgbOutLoc) gl.uniform1f(srgbOutLoc, this.srgbOutValue ? 1 : 0)
+      if (record.uniforms.has('u_view')) {
+        gl.uniformMatrix4fv(record.uniforms.get('u_view')!, false, this.viewMatrix.source)
       }
       if (record.uniforms.has('u_model')) {
         const model = draw.transform
@@ -825,7 +978,7 @@ export class WebGLRenderer extends Renderer {
       // Only opaque world geometry (layer 0) casts shadows — exclude
       // background/skybox items (depthWrite === false).
       const items = this.getBatchItems()
-        .filter((it) => (it.layer ?? 0) === 0 && it.depthWrite !== false)
+        .filter((it) => (it.layer ?? 0) === 0 && it.depthWrite !== false && it.castShadow !== false)
       this.shadowRenderer.render(items, this.shadowMatrix)
       this.gl.viewport(0, 0, this.gl.canvas.width, this.gl.canvas.height)
       this.setShadowMap(this.shadowRenderer.getDepthTexture(), this.shadowMatrix)
@@ -1073,11 +1226,27 @@ export class WebGLRenderer extends Renderer {
     const skipTonemap = items.every((it) => it.skipTonemap === true)
     if (this.skipTonemapLoc) gl.uniform1i(this.skipTonemapLoc, skipTonemap ? 1 : 0)
 
+    // Fog is a group-level flag (part of mergedGroupKey), so every item here
+    // agrees: a mesh that opted out never shares a draw with a fogged one.
+    const useFog = this.fogEnabled && items.every((it) => it.fog !== false)
+    if (this.useFogLoc) gl.uniform1i(this.useFogLoc, useFog ? 1 : 0)
+
     // The cutoff is part of the group key, so every item here carries the same
     // one: the first item speaks for the group.
     if (this.alphaCutoffLoc) gl.uniform1f(this.alphaCutoffLoc, items[0]?.alphaCutoff ?? 0)
 
-    if (this.isWebGL2) {
+    /*
+     * A static group with a resident GPU copy has nothing to upload and
+     * nothing to set up: bind its VAO and draw. The state that surrounds the
+     * draw (blend, shadow, fog, tonemap, texture units) is already set above,
+     * so this only replaces the upload + attrib work.
+     */
+    const resident = s.staticKey ? this.staticBatch(s.staticKey, s) : null
+
+    if (resident) {
+      // Lighting follows the group's normals, exactly as the batch path sets it.
+      if (this.useLightingLoc) gl.uniform1i(this.useLightingLoc, hasNormals ? 1 : 0)
+    } else if (this.isWebGL2) {
       // WebGL2 fast path: attrib pointers live in a per-combination VAO
       // (configured once), buffers are allocated once at capacity and filled
       // per group with bufferSubData — no per-group reallocation or pointer
@@ -1201,7 +1370,15 @@ export class WebGLRenderer extends Renderer {
     const depthWrite = items.every((item) => item.depthWrite === false)
     if (depthWrite) gl.depthMask(false)
 
-    if (allIndexed) {
+    if (resident) {
+      // The resident batch's own VAO + element buffer carry the geometry.
+      this.gl2!.bindVertexArray(resident.vao)
+      if (resident.allIndexed) {
+        this.gl2!.drawElements(gl.TRIANGLES, resident.totalIndices, gl.UNSIGNED_INT, 0)
+      } else {
+        this.gl2!.drawArrays(gl.TRIANGLES, 0, resident.totalVertices)
+      }
+    } else if (allIndexed) {
       // Uint32 indices: a merged group can hold ~100k unique vertices (the
       // maxBatchSize flush cap), past the Uint16 index range. Unsigned-int
       // element buffers are WebGL2 core.
@@ -1237,6 +1414,136 @@ export class WebGLRenderer extends Renderer {
   /** VAO for the (normals, uv, packedColor) enable combination — configured
    * lazily, once. Buffer growth does NOT invalidate the VAO: pointers
    * reference the buffer objects, and bufferData orphaning keeps the bindings. */
+  /**
+   * Static groups stay resident on the GPU.
+   *
+   * A group whose items are all `staticContent` renders the same vertices every
+   * frame — a baked track chunk, a terrain patch — yet the batch path re-uploads
+   * them at offset 0 for each draw. For this scene that was ~12 MB of
+   * `bufferSubData` per frame, which is the single largest cost in the whole
+   * frame and pure waste: the bytes did not change.
+   *
+   * Each static key therefore gets its own buffers plus a VAO capturing them,
+   * filled ONCE. The draw becomes "bind VAO, draw", with no upload at all.
+   * Released when the map is culled or the renderer is destroyed.
+   */
+  private staticBatches = new Map<string, StaticBatch>()
+  /** Bound so a scene that keeps rebuilding cannot leak VRAM without limit. */
+  private staticBatchLimit = 64
+
+  private staticBatch(key: string, s: GroupStreams): StaticBatch | null {
+    const gl = this.gl
+    const gl2 = this.gl2
+    if (!gl2) return null
+
+    let batch = this.staticBatches.get(key)
+    if (batch) return batch
+
+    // Evict the OLDEST entry, not the whole map: a recycled track chunk adds a
+    // new key every couple of seconds, and clearing everything would re-upload
+    // the whole world in one frame (a visible hitch).
+    if (this.staticBatches.size >= this.staticBatchLimit) {
+      const oldest = this.staticBatches.keys().next().value
+      if (oldest !== undefined) this.releaseStaticBatch(oldest)
+    }
+
+    const create = (target: number, data: ArrayBufferView): WebGLBuffer => {
+      const buf = gl.createBuffer()
+      if (!buf) throw new Error('createBuffer failed')
+      gl.bindBuffer(target, buf)
+      gl.bufferData(target, data, gl.STATIC_DRAW)
+      return buf
+    }
+
+    const vao = gl2.createVertexArray()
+    if (!vao) return null
+    gl2.bindVertexArray(vao)
+
+    const pos = create(gl.ARRAY_BUFFER, s.positions.subarray(0, s.totalVertices * 3))
+    gl2.enableVertexAttribArray(this.positionLoc)
+    gl2.vertexAttribPointer(this.positionLoc, 3, gl2.FLOAT, false, 0, 0)
+
+    const col = s.allPackedColor
+      ? create(gl.ARRAY_BUFFER, s.packedColors.subarray(0, s.packedColorCount))
+      : create(gl.ARRAY_BUFFER, s.colors.subarray(0, s.colorCount))
+    gl2.enableVertexAttribArray(this.colorLoc)
+    gl2.vertexAttribPointer(
+      this.colorLoc,
+      4,
+      s.allPackedColor ? gl2.UNSIGNED_BYTE : gl2.FLOAT,
+      s.allPackedColor,
+      0,
+      0,
+    )
+
+    const norm = s.hasNormals
+      ? create(gl.ARRAY_BUFFER, s.normals.subarray(0, s.totalVertices * 3))
+      : null
+    if (norm) {
+      gl2.enableVertexAttribArray(this.normalLoc)
+      gl2.vertexAttribPointer(this.normalLoc, 3, gl2.FLOAT, false, 0, 0)
+    } else {
+      gl2.disableVertexAttribArray(this.normalLoc)
+    }
+
+    const uv = s.hasTexture
+      ? create(gl.ARRAY_BUFFER, s.uvs.subarray(0, s.totalVertices * 2))
+      : null
+    if (uv) {
+      gl2.enableVertexAttribArray(this.texCoordLoc)
+      gl2.vertexAttribPointer(this.texCoordLoc, 2, gl2.FLOAT, false, 0, 0)
+    } else {
+      gl2.disableVertexAttribArray(this.texCoordLoc)
+    }
+
+    // The texture-index attribute is always enabled in the shared VAOs; do the
+    // same here so the shader reads a defined value either way.
+    const texIdx = create(gl.ARRAY_BUFFER, s.texIndices.subarray(0, s.totalVertices))
+    gl2.enableVertexAttribArray(this.texIndexLoc)
+    gl2.vertexAttribPointer(this.texIndexLoc, 1, gl2.FLOAT, false, 0, 0)
+
+    const idx = s.allIndexed
+      ? create(gl.ELEMENT_ARRAY_BUFFER, s.indices.subarray(0, s.totalIndices))
+      : null
+
+    gl2.bindVertexArray(null)
+
+    batch = {
+      vao,
+      pos,
+      col,
+      norm,
+      uv,
+      texIdx,
+      idx,
+      totalVertices: s.totalVertices,
+      totalIndices: s.totalIndices,
+      allIndexed: s.allIndexed,
+    }
+    this.staticBatches.set(key, batch)
+    return batch
+  }
+
+  /** Free one resident static batch. */
+  private releaseStaticBatch(key: string): void {
+    const b = this.staticBatches.get(key)
+    if (!b) return
+    const gl = this.gl
+    this.gl2?.deleteVertexArray(b.vao)
+    gl.deleteBuffer(b.pos)
+    gl.deleteBuffer(b.col)
+    if (b.norm) gl.deleteBuffer(b.norm)
+    if (b.uv) gl.deleteBuffer(b.uv)
+    gl.deleteBuffer(b.texIdx)
+    if (b.idx) gl.deleteBuffer(b.idx)
+    this.staticBatches.delete(key)
+  }
+
+  /** Drop every resident static batch (teardown). */
+  private releaseStaticBatches(): void {
+    for (const key of [...this.staticBatches.keys()]) this.releaseStaticBatch(key)
+  }
+
   private getVao(hasNormals: boolean, hasTexture: boolean, packedColor: boolean): WebGLVertexArrayObject {
     const index = (hasNormals ? 4 : 0) | (hasTexture ? 2 : 0) | (packedColor ? 1 : 0)
     const gl2 = this.gl2!
@@ -1386,6 +1693,7 @@ export class WebGLRenderer extends Renderer {
       this.vaos = [null, null, null, null]
       if (this.ubo) this.gl2.deleteBuffer(this.ubo)
     }
+    this.releaseStaticBatches()
     if (this.positionBuffer) gl.deleteBuffer(this.positionBuffer)
     if (this.colorBuffer) gl.deleteBuffer(this.colorBuffer)
     if (this.texIndexBuffer) gl.deleteBuffer(this.texIndexBuffer)
@@ -1440,5 +1748,30 @@ export type RenderContextOptions = {
   camera?: CameraConfig
   schedule?: (cb: () => void) => () => void
   projectionMatrix?: Mat4x4f | number[]
+  /**
+   * Exponential-squared scene fog (three.js FogExp2 semantics).
+   * `afterTonemap` mixes the fog into the OUTPUT colour, which is where
+   * three.js applies it — the fog colour is then an output-space value.
+   */
+  fog?: { color: string; density: number; afterTonemap?: boolean }
+  /**
+   * Override the default lighting. `ambient` is the hemisphere SKY colour,
+   * `ground` the bounce colour (defaults to `ambient`), `sun` the directional
+   * intensity (defaults to 0.8).
+   */
+  lighting?: {
+    ambient?: [number, number, number]
+    ground?: [number, number, number]
+    sun?: number
+    direction?: [number, number, number]
+  }
+  /**
+   * Output transfer function. `'linear'` (default) keeps the historical
+   * ACES + 1/1.15 gamma lift and expects sRGB-ish input colours. `'srgb'`
+   * writes the standard sRGB curve, which is what a three.js / Godot
+   * pipeline produces — the host must then pass LINEAR colours
+   * (`srgbToLinear`).
+   */
+  colorSpace?: 'linear' | 'srgb'
 }
 

@@ -29,6 +29,42 @@ export function unref<T>(value: MaybeRef<T>): T {
   return v as T
 }
 
+/**
+ * Is this prop value reactive — a ref, or a getter the compiler emitted for a
+ * JSX attribute?
+ *
+ * The compiler hands every non-literal attribute over as a getter, so a
+ * component that wants to know whether it can cache its work asks this. A
+ * component whose props are ALL plain values renders identically every frame,
+ * which is what the renderer's static-content path needs to know.
+ */
+export function isReactiveValue(value: unknown): boolean {
+  if (typeof value === 'function') return true
+  if (value === null || typeof value !== 'object') return false
+  return getReactiveRuntime().isRef(value)
+}
+
+/**
+ * sRGB → linear for one 0..1 channel.
+ *
+ * The batch renderer's default output transfer is ACES + a 1/1.15 gamma lift,
+ * which is tuned for sRGB-ish input values. A host that asks for
+ * `colorSpace: 'srgb'` gets the standard sRGB curve on output instead, and
+ * must therefore hand the renderer LINEAR colours — this is the conversion.
+ */
+export function srgbToLinearChannel(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+}
+
+/** sRGB hex (`0xrrggbb`) → linear `[r, g, b]` in 0..1. */
+export function srgbToLinear(hex: number): [number, number, number] {
+  return [
+    srgbToLinearChannel(((hex >> 16) & 255) / 255),
+    srgbToLinearChannel(((hex >> 8) & 255) / 255),
+    srgbToLinearChannel((hex & 255) / 255),
+  ]
+}
+
 // Color cache for frequently used colors
 const colorCache = new Map<string, Color>()
 

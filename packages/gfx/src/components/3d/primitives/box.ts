@@ -14,6 +14,7 @@
 import type { Component3D, GfxNode } from '../../../node'
 import type { MaybeRef, CommonDrawProps, TransformProps } from '../../../types'
 import { unref, parseColor, type BitmapSource } from '../../../utils'
+import { localMatrix } from '../../../transform-stack'
 import { element } from '../../element'
 
 export interface BoxProps extends CommonDrawProps, TransformProps {
@@ -30,6 +31,11 @@ export interface BoxProps extends CommonDrawProps, TransformProps {
    * set, it is sampled on every face and `fill` acts as a tint (default white).
    */
   texture?: MaybeRef<BitmapSource>
+  /**
+   * Skip the per-face brightness bake. Use for emissive parts (glowing
+   * chevrons, fire) that must keep their exact colour on every face.
+   */
+  unlit?: MaybeRef<boolean>
 }
 
 interface Face {
@@ -104,6 +110,7 @@ export const box: Component3D<BoxProps> = (props: BoxProps) => {
       const textureSource = unref(props.texture)
       const visible = unref(props.visible) ?? true
       const opacity = unref(props.opacity) ?? 1
+      const unlit = unref(props.unlit) ?? false
 
       const x = unref(props.x) ?? 0
       const y = unref(props.y) ?? 0
@@ -138,33 +145,20 @@ export const box: Component3D<BoxProps> = (props: BoxProps) => {
       // Upload (cached) WebGL texture when provided
       const texture = textureSource ? node.createTexture(textureSource) : null
 
-      // Compose with the enclosing group transform (same as rect)
-      const finalTransform = {
-        tx: transform.tx + x * transform.scaleX,
-        ty: transform.ty + y * transform.scaleY,
-        tz: transform.tz + z * transform.scaleZ,
-        rotationX: transform.rotationX + rotationX,
-        rotationY: transform.rotationY + rotationY,
-        rotationZ: transform.rotationZ + rotation,
-        scaleX: transform.scaleX * scaleX,
-        scaleY: transform.scaleY * scaleY,
-        scaleZ: transform.scaleZ * scaleZ,
-      }
+      // Compose with the enclosing group's world matrix (same as mesh).
+      const world = transform.matrix.multiply(
+        localMatrix({ tx: x, ty: y, tz: z, rotationX, rotationY, rotationZ: rotation, scaleX, scaleY, scaleZ }),
+      )
 
       for (let i = 0; i < cachedFaces.length; i++) {
         const face = cachedFaces[i]
         const faceColor = { ...color }
-        faceColor.r *= face.brightness
-        faceColor.g *= face.brightness
-        faceColor.b *= face.brightness
-        node.addShape(
-          `box-${width}-${height}-${depth}-f${i}`,
-          face.vertices,
-          faceColor,
-          finalTransform,
-          QUAD_UV,
-          texture,
-        )
+        if (!unlit) {
+          faceColor.r *= face.brightness
+          faceColor.g *= face.brightness
+          faceColor.b *= face.brightness
+        }
+        node.addShapeWith!(face.vertices, faceColor, world, { uv: QUAD_UV, texture })
       }
     },
 
@@ -177,6 +171,7 @@ export const box: Component3D<BoxProps> = (props: BoxProps) => {
       unref(props.depth),
       unref(props.fill),
       unref(props.texture),
+      unref(props.unlit),
       unref(props.visible),
       unref(props.opacity),
       unref(props.rotation),

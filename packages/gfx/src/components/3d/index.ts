@@ -21,6 +21,8 @@ export { mesh } from './primitives/mesh'
 export type { MeshGeometry, MeshProps } from './primitives/mesh'
 export { skybox } from './primitives/skybox'
 export type { SkyboxProps } from './primitives/skybox'
+export { material } from './primitives/material'
+export type { MaterialGeometry, MaterialMeshProps } from './primitives/material'
 export { buildVoxelMesh, voxelRaycast } from './voxel/voxel'
 export type {
   VoxelFaces,

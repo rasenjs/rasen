@@ -25,6 +25,15 @@ export * from './components'
 // Physically based shading: the BRDF, its uniforms and its attributes. The
 // renderer's default program only has a directional Lambert term, so a material
 // pass compiles this program instead.
+// The scene's own lighting + output transform, as GLSL a custom material can
+// paste so its surfaces land in the same colour space as the primitives.
+export {
+  sceneWgsl,
+  SCENE_LIGHTING_GLSL,
+  SCENE_LIGHTING_WGSL,
+  SCENE_OUTPUT_GLSL,
+  SCENE_OUTPUT_WGSL,
+} from './materials/scene'
 export {
   PBR_ATTRIBUTES,
   PBR_FRAGMENT_SHADER,
@@ -44,6 +53,17 @@ export type { LoadedGLTF } from './utils/gltf'
 // Re-export renderer utilities for advanced usage
 export { ShaderProgram, DEFAULT_VERTEX_SHADER, DEFAULT_FRAGMENT_SHADER } from './renderer/gl/shader'
 export type { BatchItem, SealedMesh, GroupStreams, TextureHandle, BlendMode } from './renderer/base'
+// The material pass: a caller-owned shader program the renderer supplies the
+// camera, the lighting and the fog to.
+export { MATERIAL_BUILTIN_UNIFORMS } from './renderer/base'
+export type {
+  MaterialAttribute,
+  MaterialDraw,
+  MaterialHandle,
+  MaterialOptions,
+  MaterialUniformDeclaration,
+  MaterialUniformType,
+} from './renderer/base'
 // Shader passes: WGSL pipelines the caller describes completely — bindings,
 // vertex layout and targets. Exported as types because the interface *is* the
 // feature: what a caller states is exactly what reaches WebGPU.

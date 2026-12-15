@@ -25,7 +25,13 @@ import { getReactiveRuntime } from '@rasenjs/core'
 import { Mat4x4f } from '@rasenjs/math'
 import type { TransformState, TransformInput } from './transform-stack'
 import type { Bounds } from './types'
-import type { BlendMode, TextureHandle } from './renderer/base'
+import type {
+  BlendMode,
+  MaterialDraw,
+  MaterialHandle,
+  MaterialOptions,
+  TextureHandle,
+} from './renderer/base'
 import { Renderer, type GlPointerHandler } from './renderer/base'
 import { getRenderContext, hasRenderContext } from './renderer/gl/index'
 import { WebGLRenderer } from './renderer/gl/index'
@@ -102,6 +108,12 @@ depthWrite?: boolean
 normals?: Float32Array
 layer?: number
 skipTonemap?: boolean
+/** Apply scene fog (default true). */
+fog?: boolean
+/** Cast into the shadow map (default true). */
+castShadow?: boolean
+/** Geometry and transform are fixed — the backend may cache the streams. */
+staticContent?: boolean
 premultiplied?: boolean
 blendMode?: BlendMode
 indices?: Uint16Array | number[]
@@ -129,6 +141,15 @@ export interface GfxNode {
   readonly children: GfxNode[]
   /** Optional bounds provider (world coordinates); null for 3D components. */
   bounds?: () => Bounds | null
+  /**
+   * True when neither this node nor any ancestor was given a reactive prop.
+   *
+   * A static branch renders the same thing every frame, so the batch layer may
+   * cache its transformed streams instead of rebuilding them. `<group>` and the
+   * primitives derive it from their own props — a component never has to state
+   * it by hand.
+   */
+  staticBranch: boolean
 
 // -- 几何提交（转发到 batch） ---------------------------------------------
 
@@ -175,6 +196,23 @@ export interface GfxNode {
   ): void
   createTexture(source: BitmapSource, options?: TextureOptions): TextureHandle
   deleteTexture(texture: TextureHandle): void
+
+  // -- 材质通道（自定义着色器） ---------------------------------------------
+
+  /**
+   * Compile a caller-owned shader program. Returns null when the program does
+   * not compile — a broken effect must not take the scene down.
+   *
+   * The renderer supplies `u_viewProj` and `u_model`, plus the scene uniforms
+   * the material declares (`u_lightDir`, `u_ambient`, `u_fogColor`,
+   * `u_fogDensity`, `u_useFog`, `u_cameraPos`), so a material never has to be
+   * handed the camera or the lighting.
+   */
+  createMaterial(options: MaterialOptions): MaterialHandle | null
+  /** Draw one material submission. */
+  drawMaterial(draw: MaterialDraw): void
+  /** Free the program behind a handle. */
+  releaseMaterial(material: MaterialHandle): void
 
   // -- 场景状态（转发到所属后端） -------------------------------------------
 
@@ -247,6 +285,9 @@ function attachNode(
     parent,
     children,
     bounds: opts?.bounds ?? undefined,
+    // Inherited, then narrowed by the owner: a group with a reactive prop
+    // clears the flag for its whole subtree.
+    staticBranch: parent ? parent.staticBranch : true,
 
     addShape: (batchKey, vertices, color, transform, uv, texture, vertexColors, depthWrite, normals, layer, skipTonemap, premultiplied, blendMode, indices, translationOnly, packedColor) => {
       void batchKey
@@ -260,6 +301,10 @@ function attachNode(
       renderer.endMesh(span, vertexCount, indexCount, texture, blendMode, premultiplied, skipTonemap),
     createTexture: (source, options) => renderer.createTexture(source, options),
     deleteTexture: (texture) => renderer.deleteTexture(texture),
+
+    createMaterial: (options) => renderer.createMaterial(options),
+    drawMaterial: (draw) => renderer.drawMaterial(draw),
+    releaseMaterial: (material) => renderer.releaseMaterial(material),
 
     getCurrentTransform: () => renderer.getCurrentTransform(),
     pushTransform: (transform) => renderer.pushTransform(transform),

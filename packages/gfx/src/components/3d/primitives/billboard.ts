@@ -13,6 +13,7 @@
 
 import type { Component3D, GfxNode } from '../../../node'
 import type { MaybeRef, CommonDrawProps } from '../../../types'
+import type { BlendMode } from '../../../renderer/base'
 import { unref, type BitmapSource } from '../../../utils'
 import { element } from '../../element'
 
@@ -33,6 +34,14 @@ export interface BillboardProps extends CommonDrawProps {
    * 'full' orients the quad to fully face the camera (classic billboard).
    */
   mode?: 'vertical' | 'full'
+  /**
+   * Blend mode. `'additive'` turns the sprite into a glow: the texture's
+   * brightness adds to whatever is behind it, which is how a fireball halo or
+   * a lantern bloom is drawn without a post-processing pass.
+   */
+  blendMode?: MaybeRef<BlendMode>
+  /** Skip lighting (sprites are unlit by default; kept for symmetry). */
+  unlit?: MaybeRef<boolean>
 }
 
 // Full-texture quad UVs, expanded to 2 triangles.
@@ -91,6 +100,19 @@ export const billboard: Component3D<BillboardProps> = (props: BillboardProps) =>
 
       const view = node.getViewMatrix().source
 
+      // The quad follows its parent's POSITION and SCALE but keeps the
+      // camera-facing orientation — that is what lets a glow sprite live
+      // inside a moving group (a fireball, a lantern) and still face the
+      // viewer. A root-level billboard has an identity parent, so this is a
+      // no-op for the plain sprite case.
+      const parent = transform.matrix.source
+      const wx = parent[0] * x + parent[4] * y + parent[8] * z + parent[12]
+      const wy = parent[1] * x + parent[5] * y + parent[9] * z + parent[13]
+      const wz = parent[2] * x + parent[6] * y + parent[10] * z + parent[14]
+      const psx = Math.hypot(parent[0], parent[1], parent[2]) || 1
+      const psy = Math.hypot(parent[4], parent[5], parent[6]) || 1
+      const psz = Math.hypot(parent[8], parent[9], parent[10]) || 1
+
       // Billboard transform: camera rotation (from the view matrix) + translate.
       // The quad's +Z normal is therefore pointed at the camera.
       let mat: number[]
@@ -108,22 +130,27 @@ export const billboard: Component3D<BillboardProps> = (props: BillboardProps) =>
         }
         // X = cross(up, forward_h) = (hz, 0, -hx); Z = cross(X, up) = (hx, 0, hz)
         mat = [
-          hz, 0, -hx, 0,
-          0, 1, 0, 0,
-          hx, 0, hz, 0,
-          x, y, z, 1,
+          hz * psx, 0, -hx * psx, 0,
+          0, psy, 0, 0,
+          hx * psz, 0, hz * psz, 0,
+          wx, wy, wz, 1,
         ]
       } else {
         // Full billboard: use the view matrix's 3x3 rotation
         mat = [
-          view[0], view[1], view[2], 0,
-          view[4], view[5], view[6], 0,
-          view[8], view[9], view[10], 0,
-          x, y, z, 1,
+          view[0] * psx, view[1] * psx, view[2] * psx, 0,
+          view[4] * psy, view[5] * psy, view[6] * psy, 0,
+          view[8] * psz, view[9] * psz, view[10] * psz, 0,
+          wx, wy, wz, 1,
         ]
       }
 
-      node.addShape('billboard', cachedVerts, color, mat, QUAD_UV, texture)
+      node.addShapeWith!(cachedVerts, color, mat, {
+        uv: QUAD_UV,
+        texture,
+        blendMode: unref(props.blendMode),
+        depthWrite: unref(props.blendMode) === 'additive' ? false : undefined,
+      })
     },
 
     deps: () => [
@@ -136,6 +163,7 @@ export const billboard: Component3D<BillboardProps> = (props: BillboardProps) =>
       unref(props.visible),
       unref(props.opacity),
       unref(props.scaleX),
+      unref(props.blendMode),
     ],
   })
 }

@@ -33,8 +33,10 @@
 
 import { Mat4x4f, mat4x4f, multiplyMat4x4 } from '@rasenjs/math'
 import { computeCameraMatrix, type CameraConfig } from '../../camera'
+import { GpuShadowMap } from './shadow'
 import { isCompressedTextureSource, type CompressedTextureSource } from '../../utils'
 import {
+  MATERIAL_BUILTIN_UNIFORMS,
   Renderer,
   MAX_TEXTURES_PER_DRAW,
   type BatchItem,
@@ -120,6 +122,9 @@ interface DrawRange {
  * up by the context they passed in. WeakMap: GC-friendly when a context is
  * dropped (the browser path implies its canvas goes with it). */
 const rendererByContext = new WeakMap<GpuCanvasContext, WebGPURenderer>()
+
+/** Depth attachment format for the main pass. */
+const DEPTH_FORMAT: GPUTextureFormat = 'depth32float'
 
 /**
  * A bitmap supplied as raw RGBA8 pixels rather than a platform bitmap object.
@@ -351,6 +356,22 @@ export class WebGPURenderer extends Renderer {
   /** The ONE layout every pipeline and bind group here uses. Created lazily. */
   private layout: GPUBindGroupLayout | null = null
   private white: GPUTexture | null = null
+  private shadowFallback: GPUTexture | null = null
+  /**
+   * Depth buffer for the main pass.
+   *
+   * Without one, every 3D draw would land in submission order: a crate behind
+   * the courier would paint over it. Recreated whenever the surface size
+   * changes, since a depth attachment must match the colour attachment.
+   */
+  private depthTexture: GPUTexture | null = null
+  private depthSize: [number, number] = [0, 0]
+  /** This frame's surface view — resolved ONCE, see `currentTexture`'s note. */
+  private frameView: GPUTextureView | null = null
+  /** False until the frame's first pass has cleared colour + depth. A frame can
+   *  open several passes (an overflowing batch flushes mid-draw), and only the
+   *  first one may clear. */
+  private frameCleared = false
 
   // GPU buffers, grown on demand via the base's capacity hooks. One buffer
   // per attribute (see the stride note above): uploads are staging slices.
@@ -371,6 +392,9 @@ export class WebGPURenderer extends Renderer {
   private indexBufferBytes = 0
 
   private shadowTexture: GPUTexture | null = null
+  /** Created on the first `enableShadows` call, released in `destroy`. */
+  private shadowMap: GpuShadowMap | null = null
+  private shadowMatrix: Mat4x4f | null = null
   /** Reused interleave + index-rebase scratch.
    *
    * Both were allocated per draw — `new Float32Array(vCount * 13)` for a spine
@@ -416,6 +440,16 @@ export class WebGPURenderer extends Renderer {
   private frameEncoder: GPUCommandEncoder | null = null
 
   private clear: [number, number, number, number] = [0, 0, 0, 0]
+  /** FogExp2 frame constants (see WebGPURendererOptions.fog). */
+  private fogColor: [number, number, number] = [0, 0, 0]
+  private fogDensity = 0
+  private fogEnabled = false
+  private fogPost = false
+  private srgbOut = false
+  private lightDir: [number, number, number] = [-0.906308, 0.323744, -0.271654]
+  private ambient: [number, number, number] = [0.66, 0.7, 0.76]
+  private ground: [number, number, number] = [0.66, 0.7, 0.76]
+  private sun = 0.8
   private width: number
   private height: number
   camera?: CameraConfig
@@ -463,6 +497,18 @@ export class WebGPURenderer extends Renderer {
     })
 
     if (options.clearColor) this.clear = parseColor(options.clearColor)
+    if (options.fog) {
+      const [fr, fg, fb] = parseColor(options.fog.color)
+      this.fogColor = [fr, fg, fb]
+      this.fogDensity = options.fog.density
+      this.fogEnabled = true
+      this.fogPost = options.fog.afterTonemap === true
+    }
+    this.srgbOut = options.colorSpace === 'srgb'
+    if (options.lighting?.direction) this.lightDir = options.lighting.direction
+    if (options.lighting?.ambient) this.ambient = options.lighting.ambient
+    this.ground = options.lighting?.ground ?? this.ambient
+    this.sun = options.lighting?.sun ?? 0.8
     this.camera = options.camera
     // Mirror the GL renderer: camera-derived matrices are computed from the
     // shared computeCameraMatrix ONCE here (and on setCamera/resize) —
@@ -696,7 +742,8 @@ export class WebGPURenderer extends Renderer {
     const b = BLEND[first.blendMode]
 
     const { firstIndex, baseVertex } = this.uploadStaging(vBase, vCount, iBase, iCount)
-    this.pass().setPipeline(this.pipeline(b, first.premultiplied, false, true))
+    // Sealed (fast-lane) ranges are opaque meshes; they always write depth.
+    this.pass().setPipeline(this.pipeline(b, first.premultiplied, false, true, true))
     this.pass().setBindGroup(0, this.bindGroup(textures, first.skipTonemap))
     this.bindVertexStreams(true, false)
     this.pass().setIndexBuffer(this.indexBuffer!, 'uint32')
@@ -714,7 +761,14 @@ export class WebGPURenderer extends Renderer {
     const skipTonemap = items.every((it) => it.skipTonemap === true)
 
     const { firstIndex, baseVertex } = this.uploadStreams(s)
-    this.pass().setPipeline(this.pipeline(b, premultiplied, s.hasNormals, s.allPackedColor))
+    if ((globalThis as { __gfxDebug?: number }).__gfxDebug) {
+      // eslint-disable-next-line no-console
+      const t = items[0]?.transform?.source
+      console.log('group', items.length, 'hasNormals', s.hasNormals, 'tex', textures.length, 'dw', items[0]?.depthWrite, 't', t ? [t[12].toFixed(2), t[13].toFixed(2), t[14].toFixed(2)].join(',') : '?', 'v', items[0]?.vertices?.length)
+    }
+    this.pass().setPipeline(
+      this.pipeline(b, premultiplied, s.hasNormals, s.allPackedColor, items[0]?.depthWrite !== false),
+    )
     this.pass().setBindGroup(0, this.bindGroup(textures as (GPUTexture | null)[], skipTonemap))
     this.bindVertexStreams(s.allPackedColor, true)
     this.pass().setIndexBuffer(this.indexBuffer!, 'uint32')
@@ -746,26 +800,95 @@ export class WebGPURenderer extends Renderer {
     // endFrame); restart the per-frame buffer cursors.
     this.writeCursor = 0
     this.indexWriteCursor = 0
-    const encoder = this.device.createCommandEncoder({})
-    this.framePass = encoder.beginRenderPass({
+    this.frameEncoder = this.device.createCommandEncoder({})
+    // The main pass is NOT opened here: the shadow pass needs its own pass on
+    // the same encoder and has to be recorded BEFORE the main pass begins, and
+    // it can only run once the scene has queued its batch items (drawWorld).
+    this.framePass = null
+    this.frameCleared = false
+    this.frameView = null
+  }
+
+  /**
+   * Open the main colour pass, once per frame.
+   *
+   * `loadOp: 'clear'` means a second call would wipe the frame, so this is
+   * idempotent and every consumer (world, overlay, materials, shader passes)
+   * goes through it.
+   */
+  /** The main pass's depth view, resized with the surface. */
+  private depthView(): GPUTextureView {
+    const width = this.context.canvas.width
+    const height = this.context.canvas.height
+    if (!this.depthTexture || this.depthSize[0] !== width || this.depthSize[1] !== height) {
+      this.depthTexture?.destroy()
+      this.depthTexture = this.device.createTexture({
+        size: { width: Math.max(1, width), height: Math.max(1, height) },
+        format: DEPTH_FORMAT,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT,
+      })
+      this.depthSize = [width, height]
+    }
+    return this.depthTexture.createView()
+  }
+
+  /**
+   * Begin a render pass on `encoder` with the frame's attachment state.
+   *
+   * EVERY pass in a frame shares this state — colour AND depth — because a
+   * pipeline is only usable in a pass whose attachments match exactly. The
+   * first pass clears; later ones load, so a mid-draw flush cannot wipe what
+   * was already drawn.
+   */
+  private beginPass(encoder: GPUCommandEncoder): GPURenderPassEncoder {
+    const first = !this.frameCleared
+    this.frameCleared = true
+    if (!this.frameView) this.frameView = this.currentTextureView()
+    return encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: this.currentTextureView(),
-          loadOp: 'clear',
+          view: this.frameView,
+          loadOp: first ? 'clear' : 'load',
           storeOp: 'store',
           clearValue: { r: this.clear[0], g: this.clear[1], b: this.clear[2], a: this.clear[3] },
         },
       ],
+      depthStencilAttachment: {
+        view: this.depthView(),
+        depthClearValue: 1,
+        depthLoadOp: first ? 'clear' : 'load',
+        depthStoreOp: 'store',
+      },
     })
+  }
+
+  private ensureMainPass(): GPURenderPassEncoder {
+    if (this.framePass) return this.framePass
+    const encoder = this.frameEncoder ?? this.device.createCommandEncoder({})
     this.frameEncoder = encoder
+    this.framePass = this.beginPass(encoder)
+    return this.framePass
   }
 
   protected drawWorld(): void {
-    // No shadow pass yet (docs/GPU-BACKEND-DESIGN.md §4); the batch holds
-    // every layer. Overlay layers are drawn after the world in the same pass.
+    // Shadow pass first: it draws into its own colour+depth targets, so it must
+    // be a separate render pass, and once the main pass is open the encoder
+    // cannot interleave another one.
+    if (this.shadowMap && this.shadowMatrix) {
+      const items = this.getBatchItems().filter(
+        (it) => (it.layer ?? 0) === 0 && it.depthWrite !== false && it.castShadow !== false,
+      )
+      const encoder = this.frameEncoder
+      if (encoder) {
+        this.shadowMap.render(encoder, items, this.shadowMatrix.source)
+        this.setShadowMap(this.shadowMap.texture, this.shadowMatrix)
+      }
+    } else if (this.shadowTexture) {
+      this.setShadowMap(null, null)
+    }
+
+    this.ensureMainPass()
     if (this.getBatchItems().length > 0) this.flush()
-    // reset the frame queues for the next pass within this frame
-    // (base flush already reset its watermarks)
   }
 
   protected drawOverlay(): void {
@@ -793,8 +916,11 @@ export class WebGPURenderer extends Renderer {
     const declared = options.uniforms ?? []
     let uniformFloats = 0
     for (const uniform of declared) uniformFloats += uniform.type === 'mat4' ? 16 : 4
-    // The two built-ins the renderer always supplies.
-    uniformFloats += 32
+    // The scene built-ins, in MATERIAL_BUILTIN_UNIFORMS order. Each occupies
+    // whole 16-byte slots (a mat4 takes 16 of them), so a WGSL struct declares
+    // `vec4<f32>` members in the same order and never has to reason about
+    // std140 packing.
+    for (const name of MATERIAL_BUILTIN_UNIFORMS) uniformFloats += name === 'u_viewProj' || name === 'u_view' || name === 'u_model' ? 16 : 4
 
     const stride = options.attributes.reduce((sum, a) => sum + a.components * 4, 0)
     const attributes: GPUVertexAttribute[] = []
@@ -825,8 +951,13 @@ export class WebGPURenderer extends Renderer {
         targets: [{ format: this.format, blend: blendState(options.blend ?? 'normal') }],
       },
       primitive: { topology: 'triangle-list', cullMode: options.cull === 'back' ? 'back' : 'none' },
-      // The frame's render pass has no depth attachment, so a depth-stencil state
-      // here would make the pipeline incompatible with the pass it is drawn in.
+      // The main pass carries a depth attachment, so a material MUST declare
+      // matching depth state or the pipeline is incompatible with the pass.
+      depthStencil: {
+        format: DEPTH_FORMAT,
+        depthWriteEnabled: options.depthWrite ?? true,
+        depthCompare: options.depthTest === false ? 'always' : 'less',
+      },
     })
 
     const uniformBuffer = device.createBuffer({
@@ -852,7 +983,7 @@ export class WebGPURenderer extends Renderer {
     return { id }
   }
 
-  protected releaseMaterial(handle: MaterialHandle): void {
+  releaseMaterial(handle: MaterialHandle): void {
     const record = this.gpuMaterials.get(handle.id)
     if (!record) return
     record.uniformBuffer.destroy()
@@ -861,8 +992,8 @@ export class WebGPURenderer extends Renderer {
   }
 
   protected drawMaterialPass(draws: readonly MaterialDraw[]): void {
-    const pass = this.framePass
-    if (!pass || this.gpuMaterials.size === 0) return
+    if (this.gpuMaterials.size === 0) return
+    const pass = this.ensureMainPass()
 
     const viewProj = multiplyMat4x4(this.projectionMatrix, this.viewMatrix)
     const frame = mat4x4f()
@@ -909,9 +1040,30 @@ export class WebGPURenderer extends Renderer {
         if (value instanceof Mat4x4f) write(value.source, 16)
         else write(value as number | ArrayLike<number> | undefined, 4)
       }
+      // Built-ins, in MATERIAL_BUILTIN_UNIFORMS order.
       const model = draw.transform
       write(viewProj.source, 16)
+      write(this.viewMatrix.source, 16)
       write(model instanceof Mat4x4f ? model.source : model ? new Float32Array(model) : frame.source, 16)
+      write(this.lightDir, 4)
+      write(this.ambient, 4)
+      write(this.ground, 4)
+      write(this.sun, 4)
+      write(this.fogColor, 4)
+      write(this.fogDensity, 4)
+      write(this.fogEnabled ? 1 : 0, 4)
+      write(this.fogPost ? 1 : 0, 4)
+      write(this.srgbOut ? 1 : 0, 4)
+      // Camera eye, from the view matrix's rotation and translation.
+      const vm = this.viewMatrix.source
+      write(
+        [
+          -(vm[0] * vm[12] + vm[1] * vm[13] + vm[2] * vm[14]),
+          -(vm[4] * vm[12] + vm[5] * vm[13] + vm[6] * vm[14]),
+          -(vm[8] * vm[12] + vm[9] * vm[13] + vm[10] * vm[14]),
+        ],
+        4,
+      )
       this.device.queue.writeBuffer(
         record.uniformBuffer,
         0,
@@ -1205,8 +1357,8 @@ export class WebGPURenderer extends Renderer {
   }
 
   protected drawShaderPassQueue(draws: readonly ShaderPassDraw[]): void {
-    const pass = this.framePass
-    if (!pass || this.gpuShaderPipelines.size === 0) return
+    if (this.gpuShaderPipelines.size === 0) return
+    const pass = this.ensureMainPass()
     const ordered = draws.some((draw) => draw.order !== undefined)
       ? [...draws].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       : draws
@@ -1295,11 +1447,15 @@ export class WebGPURenderer extends Renderer {
       this.framePass.end()
       this.framePass = null
     }
+    // Mid-draw overflow passes were recorded BEFORE the main pass, so they have
+    // to reach the queue first; submitting them afterwards would paint them
+    // over the world.
+    this.submitLoosePasses()
     if (this.frameEncoder) {
       this.device.queue.submit([this.frameEncoder.finish()])
       this.frameEncoder = null
     }
-    this.submitLoosePasses()
+    this.frameView = null
     this.flushPendingDestroys()
     // Presentation is deliberately NOT done here. A browser canvas context
     // presents implicitly; a host-owned swapchain presents on its own, once
@@ -1349,7 +1505,7 @@ export class WebGPURenderer extends Renderer {
     this.needsFullRedraw = true
     this.beginFrame()
     const encoder = this.frameEncoder!
-    const pass = this.framePass!
+    const pass = this.ensureMainPass()
     try {
       // scene traversal → submissions
       for (const root of this.children) root.draw()
@@ -1413,6 +1569,22 @@ export class WebGPURenderer extends Renderer {
     return out
   }
 
+  /**
+   * Enable directional shadow mapping. Pass null to disable.
+   *
+   * The light matrix is the same `projection · view` the GL backend takes; the
+   * pass that consumes it runs at the start of `drawWorld`.
+   */
+  enableShadows(lightMatrix: Mat4x4f | null): void {
+    if (lightMatrix) {
+      if (!this.shadowMap) this.shadowMap = new GpuShadowMap(this.device)
+      this.shadowMatrix = lightMatrix
+    } else {
+      this.shadowMatrix = null
+    }
+    this.markDirty()
+  }
+
   setShadowMap(texture: GPUTexture | null, matrix: Mat4x4f | null): void {
     super.setShadowMap(texture, matrix)
     this.shadowTexture = texture
@@ -1444,6 +1616,8 @@ export class WebGPURenderer extends Renderer {
     this.pipelines.clear()
     this.bindGroups.clear()
     this.white?.destroy()
+    this.shadowFallback?.destroy()
+    this.shadowMap?.destroy()
     // Shader-pass state the caller did not release. The pipelines and bind
     // groups are garbage collected; the buffers this renderer created for
     // uploaded bytes are not, which is exactly why it owns them.
@@ -1463,21 +1637,28 @@ export class WebGPURenderer extends Renderer {
    * open, otherwise a per-group load-op pass (bare flush() path). */
   private pass(): GPURenderPassEncoder {
     if (this.framePass) return this.framePass
-    // Bare flush(): each group gets its own pass over the current frame
-    // texture. Functionally correct, more passes than the frame-owner path.
+    // Bare flush(): a batch overflowed and pushed its items out DURING the
+    // scene traversal, before drawWorld opened the frame's pass. Each such run
+    // gets its own pass over the same attachments — same state as the main
+    // pass, so the pipelines stay compatible.
+    //
+    // The loose pass is CACHED: a draw issues setPipeline / setBindGroup /
+    // setIndexBuffer / draw through several `pass()` calls, and handing out a
+    // fresh pass each time recorded the pipeline into one encoder and the draw
+    // into another ("No pipeline set", and nothing rendered).
+    if (this.loosePass) return this.loosePass
     const encoder = this.device.createCommandEncoder({})
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        { view: this.currentTextureView(), loadOp: 'load', storeOp: 'store' },
-      ],
-    })
+    const pass = this.beginPass(encoder)
+    this.loosePass = pass
     this.loosePasses.push({ encoder, pass })
     return pass
   }
+  private loosePass: GPURenderPassEncoder | null = null
   private loosePasses: { encoder: GPUCommandEncoder; pass: GPURenderPassEncoder }[] = []
 
   /** Close and submit any per-group passes opened by a bare flush(). */
   protected submitLoosePasses(): void {
+    this.loosePass = null
     for (const { encoder, pass } of this.loosePasses) {
       pass.end()
       this.device.queue.submit([encoder.finish()])
@@ -1491,16 +1672,27 @@ export class WebGPURenderer extends Renderer {
     p.set(this.viewMatrix.source, FRAME_LAYOUT.view / 4)
     p.set(this.projectionMatrix.source, FRAME_LAYOUT.projection / 4)
     // Default directional light, matching the GL renderer's values exactly.
-    p[FRAME_LAYOUT.lightDir / 4] = -0.906308
-    p[FRAME_LAYOUT.lightDir / 4 + 1] = 0.323744
-    p[FRAME_LAYOUT.lightDir / 4 + 2] = -0.271654
-    p[FRAME_LAYOUT.ambient / 4] = 0.66
-    p[FRAME_LAYOUT.ambient / 4 + 1] = 0.7
-    p[FRAME_LAYOUT.ambient / 4 + 2] = 0.76
+    p[FRAME_LAYOUT.lightDir / 4] = this.lightDir[0]
+    p[FRAME_LAYOUT.lightDir / 4 + 1] = this.lightDir[1]
+    p[FRAME_LAYOUT.lightDir / 4 + 2] = this.lightDir[2]
+    p[FRAME_LAYOUT.ambient / 4] = this.ambient[0]
+    p[FRAME_LAYOUT.ambient / 4 + 1] = this.ambient[1]
+    p[FRAME_LAYOUT.ambient / 4 + 2] = this.ambient[2]
+    p[FRAME_LAYOUT.ground / 4] = this.ground[0]
+    p[FRAME_LAYOUT.ground / 4 + 1] = this.ground[1]
+    p[FRAME_LAYOUT.ground / 4 + 2] = this.ground[2]
+    p[FRAME_LAYOUT.sun / 4] = this.sun
     p[FRAME_LAYOUT.useTexture / 4] = 1
     p[FRAME_LAYOUT.useLighting / 4] = 0
     p[FRAME_LAYOUT.useShadow / 4] = this.shadowTexture ? 1 : 0
     p[FRAME_LAYOUT.skipTonemap / 4] = 0
+    p[FRAME_LAYOUT.fogColor / 4] = this.fogColor[0]
+    p[FRAME_LAYOUT.fogColor / 4 + 1] = this.fogColor[1]
+    p[FRAME_LAYOUT.fogColor / 4 + 2] = this.fogColor[2]
+    p[FRAME_LAYOUT.fogDensity / 4] = this.fogDensity
+    p[FRAME_LAYOUT.useFog / 4] = this.fogEnabled ? 1 : 0
+    p[FRAME_LAYOUT.fogPost / 4] = this.fogPost ? 1 : 0
+    p[FRAME_LAYOUT.srgbOut / 4] = this.srgbOut ? 1 : 0
     this.device.queue.writeBuffer(this.uniforms, 0, p.buffer)
     // The skip-variant shares every field except skipTonemap=1 (GL sets
     // u_skipTonemap per draw; here the bind group picks the buffer).
@@ -1617,7 +1809,9 @@ export class WebGPURenderer extends Renderer {
           {
             binding: ENGINE_BINDINGS.shadowMap,
             visibility: GPUShaderStage.FRAGMENT,
-            texture: { sampleType: 'float' as const },
+            // r32float is unfilterable: sampling it needs textureLoad, not a
+            // filtering sampler. Declaring it here is what makes that legal.
+            texture: { sampleType: 'unfilterable-float' as const },
           },
         ],
       })
@@ -1629,14 +1823,17 @@ export class WebGPURenderer extends Renderer {
     b: { src: GPUBlendFactor; dst: GPUBlendFactor; srcA: GPUBlendFactor; dstA: GPUBlendFactor },
     premultiplied: boolean,
     hasNormals: boolean,
-    packedColor: boolean
+    packedColor: boolean,
+    depthWrite: boolean
   ): GPURenderPipeline {
     const src = premultiplied ? 'one' : b.src
     // The color stream's FORMAT is pipeline state in WebGPU (unlike GL's
     // per-VAO attribute pointer), so packed and float-color groups need
     // distinct pipelines — the same split the GL backend expresses with its
     // (normals, texture, packedColor) VAO variants.
-    const key = `${src}|${b.dst}|${b.srcA}|${b.dstA}|${hasNormals}|${packedColor}`
+    // `depthWrite` is pipeline state in WebGPU (GL sets gl.depthMask per draw),
+    // so a translucent/background group needs its own pipeline variant.
+    const key = `${src}|${b.dst}|${b.srcA}|${b.dstA}|${hasNormals}|${packedColor}|${depthWrite ? 1 : 0}`
     let p = this.pipelines.get(key)
     if (!p) {
       p = this.device.createRenderPipeline({
@@ -1695,6 +1892,13 @@ export class WebGPURenderer extends Renderer {
           ],
         },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
+        // Every draw in the main pass shares this depth state so the pipeline
+        // stays compatible with the pass; only writing is optional.
+        depthStencil: {
+          format: DEPTH_FORMAT,
+          depthWriteEnabled: depthWrite,
+          depthCompare: 'less',
+        },
       })
       this.pipelines.set(key, p)
     }
@@ -1742,12 +1946,36 @@ export class WebGPURenderer extends Renderer {
             resource: list[i].createView(),
           })),
           { binding: ENGINE_BINDINGS.sampler, resource: this.samplerFor(textures) },
-          { binding: ENGINE_BINDINGS.shadowMap, resource: (this.shadowTexture ?? this.whiteTexture()).createView() },
+          { binding: ENGINE_BINDINGS.shadowMap, resource: (this.shadowTexture ?? this.shadowFallbackTexture()).createView() },
         ],
       })
       this.bindGroups.set(key, g)
     }
     return g
+  }
+
+  /**
+   * The shadow binding's own 1x1 fallback: `r32float` cleared to 1.
+   *
+   * It cannot share `whiteTexture()` — that is `rgba8unorm`, whose sample type
+   * is filterable, while the shadow binding declares `unfilterable-float`. A
+   * mismatched sample type is a validation error, not a warning.
+   */
+  private shadowFallbackTexture(): GPUTexture {
+    if (!this.shadowFallback) {
+      this.shadowFallback = this.device.createTexture({
+        size: { width: 1, height: 1 },
+        format: 'r32float',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      })
+      this.device.queue.writeTexture(
+        { texture: this.shadowFallback },
+        new Float32Array([1]),
+        { bytesPerRow: 4 },
+        { width: 1, height: 1 },
+      )
+    }
+    return this.shadowFallback
   }
 
   private whiteTexture(): GPUTexture {
@@ -1794,6 +2022,31 @@ export interface WebGPURendererOptions {
   logicalWidth?: number
   logicalHeight?: number
   schedule?: (cb: () => void) => () => void
+  /**
+   * Exponential-squared scene fog (three.js FogExp2 semantics).
+   * `afterTonemap` mixes the fog into the OUTPUT colour, which is where
+   * three.js applies it — the fog colour is then an output-space value.
+   */
+  fog?: { color: string; density: number; afterTonemap?: boolean }
+  /**
+   * Override the default lighting. `ambient` is the hemisphere SKY colour,
+   * `ground` the bounce colour (defaults to `ambient`), `sun` the directional
+   * intensity (defaults to 0.8).
+   */
+  lighting?: {
+    ambient?: [number, number, number]
+    ground?: [number, number, number]
+    sun?: number
+    direction?: [number, number, number]
+  }
+  /**
+   * Output transfer function. `'linear'` (default) keeps the historical
+   * ACES + 1/1.15 gamma lift and expects sRGB-ish input colours. `'srgb'`
+   * writes the standard sRGB curve, which is what a three.js / Godot
+   * pipeline produces — the host must then pass LINEAR colours
+   * (`srgbToLinear`).
+   */
+  colorSpace?: 'linear' | 'srgb'
 }
 
 /**

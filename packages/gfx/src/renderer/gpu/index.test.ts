@@ -64,6 +64,15 @@ type Hooks = {
   beginFrame(): void
   endFrame(): void
   uploadStreams(s: GroupStreams): unknown
+  /**
+   * Opens the frame's colour pass.
+   *
+   * `beginFrame` no longer opens it: the shadow pass has to be recorded first,
+   * and it can only run once the scene has queued its submissions. A test that
+   * wants a pass must therefore drive the frame far enough — a bare
+   * begin/end pair produces no pass at all.
+   */
+  drawWorld(): void
 }
 
 function hooksOf(r: WebGPURenderer): Hooks {
@@ -133,11 +142,13 @@ describe('WebGPURenderer canvas-context seam', () => {
     // reading the live value rather than a constant.
     const hooks = hooksOf(renderer)
     hooks.beginFrame()
+    hooks.drawWorld()
     hooks.endFrame()
     expect(clearOfLastPass().r).toBeCloseTo(0)
 
     renderer.setClearColor('#ff8000')
     hooks.beginFrame()
+    hooks.drawWorld()
     hooks.endFrame()
 
     // #ff8000 — the colour set after construction, not the constructor's black.
@@ -194,6 +205,7 @@ describe('WebGPURenderer deferred-queue semantics', () => {
 
   it('gives two legacy groups non-overlapping vertex regions and rebased indices', () => {
     hooks.beginFrame()
+    hooks.drawWorld()
     const tex = device.createTexture({ size: { width: 1, height: 1 }, format: 'rgba8unorm', usage: 0 })
 
     hooks.drawGroup([legacyQuadItem()], [tex])
@@ -221,6 +233,7 @@ describe('WebGPURenderer deferred-queue semantics', () => {
 
   it('uploads sealed staging indices and rebases via baseVertex', () => {
     hooks.beginFrame()
+    hooks.drawWorld()
     const tex = device.createTexture({ size: { width: 1, height: 1 }, format: 'rgba8unorm', usage: 0 })
 
     // Stage through the public fast lane so the staging arrays are real.
@@ -251,6 +264,7 @@ describe('WebGPURenderer deferred-queue semantics', () => {
 
   it('two sealed runs in one frame use disjoint index regions', () => {
     hooks.beginFrame()
+    hooks.drawWorld()
     const tex = device.createTexture({ size: { width: 1, height: 1 }, format: 'rgba8unorm', usage: 0 })
 
     stageSealedMesh(renderer, tex as never, 0)
@@ -270,6 +284,7 @@ describe('WebGPURenderer deferred-queue semantics', () => {
 
   it('buffers replaced by mid-frame growth are destroyed only after submit', () => {
     hooks.beginFrame()
+    hooks.drawWorld()
     // Stage a sealed mesh big enough to trigger a real capacity growth.
     const span = renderer.beginMesh(4, 6)
     span.col[span.vBase * 4 + 3] = 255
@@ -287,6 +302,7 @@ describe('WebGPURenderer deferred-queue semantics', () => {
 
   it('vertex buffers grow to cover the per-frame cursor', () => {
     hooks.beginFrame()
+    hooks.drawWorld()
     const tex = device.createTexture({ size: { width: 1, height: 1 }, format: 'rgba8unorm', usage: 0 })
     // Two groups of 4 vertices each: the cursor reaches 8, so EVERY
     // per-attribute stream must cover 8 vertices. The streams are separate

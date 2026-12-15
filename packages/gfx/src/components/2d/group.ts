@@ -6,10 +6,10 @@
  * group transform, recurses children via drawChildren(), then pops.
  */
 
-import { com, type Mountable, type Unmount } from '@rasenjs/core'
+import { com, normalizeChildren, type Mountable, type Unmount } from '@rasenjs/core'
 import type { PropValue } from '../../types'
 import { createNode, type GfxNode } from '../../node'
-import { unref } from '../../utils'
+import { isReactiveValue, unref } from '../../utils'
 
 export interface GroupProps {
   x?: PropValue<number>
@@ -26,8 +26,21 @@ export interface GroupProps {
   visible?: PropValue<boolean>
   opacity?: PropValue<number>
 
-  children: Array<Mountable<GfxNode>>
+  /**
+   * Children are flattened at every depth, so a mapped array, a single child
+   * and `null`/`false` conditionals all work — the same rule the compiler
+   * applies to JSX children.
+   */
+  children?: GfxChild
 }
+
+/** Anything a `<group>` accepts as a child, nested to any depth. */
+export type GfxChild =
+  | Mountable<GfxNode>
+  | null
+  | undefined
+  | false
+  | GfxChild[]
 
 /**
  * Group component - hierarchical transforms for WebGL
@@ -109,9 +122,22 @@ export const group = com(
         ]
       })
 
+      // A group with a reactive prop moves, so nothing under it can be cached.
+      // Derived, not declared: the node inherits its parent's flag and clears it
+      // for the whole subtree when any of its own props is reactive.
+      const staticChildren =
+        groupNode.staticBranch &&
+        ![
+          props.x, props.y, props.z,
+          props.rotation, props.rotationX, props.rotationY, props.rotationZ,
+          props.scaleX, props.scaleY, props.scaleZ,
+          props.visible, props.opacity,
+        ].some(isReactiveValue)
+      groupNode.staticBranch = staticChildren
+
       // 层级即挂载：子组件收到的宿主是 group 节点本身，
       // 子节点自然挂进 group.children（显式空 hooks —— GL 全降级）。
-      for (const child of props.children) {
+      for (const child of normalizeChildren(props.children) as Mountable<GfxNode>[]) {
         childUnmounts.push(child(groupNode, undefined))
       }
 
