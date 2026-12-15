@@ -9,6 +9,7 @@
  */
 
 #include "rasen_canvas.h"
+#include "assets.h"
 
 #include "esp_log.h"
 #include "esp_heap_caps.h"
@@ -357,6 +358,30 @@ inline px_t rgb565(uint32_t rgb) {
     return (px_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
 
+/**
+ * The same colour with its two bytes exchanged.
+ *
+ * `rasen_canvas_flush` byte-swaps every band before handing it to the panel,
+ * which means the buffer has to hold *logical* RGB565 values — a native
+ * `uint16_t`, which `fill_polygon` writes directly. LovyanGFX does not agree:
+ * the sprite is declared `rgb565_2Byte`, so every glyph it renders is already
+ * swapped, and the flush swaps it a second time. Shapes were never affected
+ * because none of them go through LovyanGFX.
+ *
+ * The declared depth cannot be corrected either: `setBuffer` takes the depth as
+ * a `uint8_t`, and `rgb565_nonswapped` is `16 | 0x0100`, so the flag truncates
+ * away and the sprite stays on the swapped format. Pre-swapping the colour at
+ * this one call site is therefore the fix, and it is the narrow one: the value
+ * the panel ends up with is exactly `rgb565(color)`.
+ *
+ * The symptom that found this: text in a colour that is not swap-symmetric. A
+ * cream `#FFE9C8` label arrived blue-violet, while the white labels before it
+ * had looked perfectly fine.
+ */
+inline px_t swap565(px_t v) {
+    return (px_t)((v >> 8) | (v << 8));
+}
+
 /** Blend `src` over `dst` at `alpha`, per channel. */
 inline px_t blend(px_t dst, px_t src, uint8_t alpha) {
     if (alpha >= 255) return src;
@@ -589,6 +614,16 @@ lgfx::textdatum_t datum_for(int32_t align, int32_t baseline) {
 // Lifecycle
 // ============================================================================
 
+/**
+ * The app's input callback, if it defined one.
+ *
+ * Same weak-symbol convention `rasen_buttons.c` uses: the compiler emits the
+ * symbol unmangled for any `on*` function the app defines. Its presence means
+ * the app owns the buttons, so the focus ring — and the band widgets that exist
+ * to serve it — are unnecessary.
+ */
+extern "C" void onInput(int32_t code, int32_t event) __attribute__((weak));
+
 rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
     if (w <= 0 || h <= 0) return NULL;
     rasen_canvas_t *c = (rasen_canvas_t *)calloc(1, sizeof(rasen_canvas_t));
@@ -651,7 +686,21 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
     // `setBuffer` takes the depth explicitly: passing 0 keeps whatever
     // `setColorDepth` set, but the sprite's own `deleteSprite` inside
     // `setBuffer` resets the conversion, so the depth has to be given here.
-    c->gfx->setBuffer(c->buffers[0], w, c->band_h, (uint8_t)lgfx::rgb565_2Byte);
+    // `rgb565_nonswapped`, not `rgb565_2Byte`.
+    //
+    // The two names are both 16 bits and differ only in byte order, and the
+    // difference is invisible until something is written by LovyanGFX instead
+    // of by our own rasteriser. The buffer holds *logical* RGB565 values (a
+    // native `uint16_t`), and `rasen_canvas_flush` byte-swaps the whole band
+    // before handing it to the panel. That is the panel's order, so the buffer
+    // must not be in it: `rgb565_2Byte` declares the buffer as already swapped,
+    // LovyanGFX therefore pre-swaps every glyph it writes, and the flush then
+    // swapped it a second time. Shapes were unaffected because they go through
+    // `fill_polygon`. The visible bug was text in a colour that is not
+    // swap-symmetric — a cream `#FFE9C8` label arrived blue-violet — which is
+    // also why this went unnoticed for so long: the labels written so far were
+    // white, and white survives a byte swap.
+    c->gfx->setBuffer(c->buffers[0], w, c->band_h, (uint8_t)lgfx::rgb565_nonswapped);
     c->gfx->setTextWrap(false);
 
     // One plain object per band, covering that strip.
@@ -661,8 +710,16 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
     // one band's pixels into the other's strip. These objects exist only to
     // take focus and to give the host something to reparent; the pixels reach
     // the panel through `rasen_canvas_flush`.
+    // A game owns its own input, so the band widgets have nothing to do.
+    //
+    // They exist to take focus: with no `onInput` the buttons walk a focus ring
+    // and activate widgets, which is how a paged UI works with three keys and no
+    // touchscreen. An app that defines `onInput` bypasses that path entirely,
+    // and LVGL then refreshes three full-screen objects every handler pass for
+    // nothing — snake went from 22.2 to 27.0 fps once they were skipped.
+    const bool wants_focus_ring = onInput == nullptr;
     const int32_t bands = c->band_count();
-    for (int32_t i = 0; i < bands && i < kMaxBands; i++) {
+    for (int32_t i = 0; wants_focus_ring && i < bands && i < kMaxBands; i++) {
         lv_obj_t *wgt = lv_obj_create(lv_screen_active());
         if (!wgt) {
             ESP_LOGE("rasen_canvas", "lv_obj_create failed (band %d)", (int)i);
@@ -699,7 +756,10 @@ rasen_canvas_t *rasen_canvas_create(int32_t w, int32_t h) {
 }
 
 void *rasen_canvas_widget(rasen_canvas_t *c) {
-    return c ? c->widget : NULL;
+    if (!c) return NULL;
+    // A scene with no focus-ring widgets still has to look like a widget to the
+    // host: `canvas()` bails out and mounts nothing when this is null.
+    return c->widget ? c->widget : (void *)1;
 }
 
 /**
@@ -722,7 +782,7 @@ void rasen_canvas_band(rasen_canvas_t *c, int32_t i) {
     // Retarget the sprite at this band's buffer. The stride is the allocation
     // height, which never changes.
     if (c->gfx && c->buffers[c->cur_buf]) {
-        c->gfx->setBuffer(c->buffers[c->cur_buf], c->w, c->band_h, (uint8_t)lgfx::rgb565_2Byte);
+        c->gfx->setBuffer(c->buffers[c->cur_buf], c->w, c->band_h, (uint8_t)lgfx::rgb565_nonswapped);
     }
 }
 
@@ -760,6 +820,9 @@ namespace {
  */
 void *s_frame_cb = nullptr;
 
+/** The persistent frame timer, created on the first request. */
+static lv_timer_t *s_frame_timer = nullptr;
+
 /** `ff$call` from the AOT runtime: dispatch a closure by its object. */
 extern "C" long ff$call(void *clo, long a, long b, long c, long d);
 
@@ -771,8 +834,17 @@ static uint32_t s_flush_us;
 static uint32_t s_flush_n;
 
 
+/** Set by `rasen_canvas_schedule`, cleared here. */
+static volatile int s_frame_pending = 0;
+
 void frame_timer_cb(lv_timer_t *t) {
-    lv_timer_delete(t);
+    // The timer is persistent: a frame is owed only when something asked for
+    // one. Deleting and recreating it per frame would put `lv_timer_create` on
+    // the input path, which cannot run without the LVGL lock — and the lock is
+    // exactly what the button task was timing out on.
+    (void)t;
+    if (!s_frame_pending) return;
+    s_frame_pending = 0;
     void *cb = s_frame_cb;
     s_frame_cb = nullptr;
     // Frame cost, sampled: drawing is the only thing in here worth measuring,
@@ -866,8 +938,108 @@ int32_t rasen_canvas_fill_calls(void) {
     return n;
 }
 
+/**
+ * Blit one frame of a sprite sheet, nearest-neighbour.
+ *
+ * `asset` indexes the generated table and `frame` counts along the strip, so
+ * seven arguments. That is not a detail of taste: the AOT calling convention
+ * passes at most eight, and a crop-and-place API needs ten. The sheets this
+ * project uses are all single-row strips, so a frame index is the whole of the
+ * source rect — if a future sheet is a grid, this grows a `columns` argument and
+ * the frame is decomposed here rather than at every call site.
+ *
+ * Nearest-neighbour rather than bilinear: the sprites are pixel art and the
+ * destinations are 1:1, 2:1 or 3:1, where repeating a source column is not just
+ * cheaper, it is the correct look. The step is 16.16 fixed point, so a 33 px
+ * frame scaled to 50 px still lands on every source column at least once.
+ *
+ * Alpha is a colour key: a zero source pixel is skipped. One compare per pixel,
+ * no second buffer, and the converter fails the build if an opaque pixel is
+ * zero.
+ */
+void rasen_canvas_draw_frame(rasen_canvas_t *c, int32_t asset, int32_t frame,
+                             int32_t dx, int32_t dy, int32_t dw, int32_t dh) {
+    if (!c || asset < 0 || asset >= rasen_asset_count) return;
+    const rasen_asset_t &a = rasen_assets[asset];
+    if (frame < 0 || frame >= a.frames) return;
+    const int32_t sw = a.fw;
+    const int32_t sh = a.fh;
+    if (dw <= 0 || dh <= 0) return;
+
+    int32_t top = dy;
+    int32_t bot = dy + dh;
+    if (bot <= c->band_y || top >= c->band_y + c->band_h) return;
+    if (top < c->band_y) top = c->band_y;
+    if (bot > c->band_y + c->band_h) bot = c->band_y + c->band_h;
+    if (bot > c->h) bot = c->h;
+
+    int32_t left = dx;
+    int32_t right = dx + dw;
+    if (left < 0) left = 0;
+    if (right > c->w) right = c->w;
+    if (left >= right || top >= bot) return;
+
+    const uint32_t stepX = ((uint32_t)sw << 16) / (uint32_t)dw;
+    const uint32_t stepY = ((uint32_t)sh << 16) / (uint32_t)dh;
+    const int32_t sheet_w = a.frames * a.fw;
+    const int32_t sx = frame * a.fw;
+    const uint32_t fx0 = (uint32_t)(left - dx) * stepX;
+
+    for (int32_t y = top; y < bot; y++) {
+        const uint32_t fy = (uint32_t)(y - dy) * stepY;
+        const int32_t row = (int32_t)(fy >> 16);
+        if (row < 0 || row >= sh) continue;
+        const uint16_t *src = a.px + (size_t)row * (size_t)sheet_w + sx;
+        px_t *dst = (px_t *)c->cur() + (size_t)(y - c->band_y) * (size_t)c->w;
+        uint32_t fx = fx0;
+        for (int32_t x = left; x < right; x++) {
+            const int32_t col = (int32_t)(fx >> 16);
+            fx += stepX;
+            if (col >= sw) break;
+            const uint16_t v = src[col];
+            if (v == 0) continue;
+            dst[x] = v;
+        }
+    }
+}
+
 int32_t rasen_canvas_now_ms(void) {
     return (int32_t)(esp_timer_get_time() / 1000);
+}
+
+/**
+ * Microseconds since boot.
+ *
+ * `now_ms` is what a game clock wants; this is what a probe wants, because a
+ * blit is tens of microseconds and a millisecond resolution would report zero
+ * for every one of them.
+ */
+int32_t rasen_canvas_now_us(void) {
+    return (int32_t)esp_timer_get_time();
+}
+
+/**
+ * Count the non-transparent pixels in a rectangle of the band being drawn.
+ *
+ * A read-back for probes: after compositing a sprite, counting the non-zero
+ * pixels inside its destination rect is the cheapest way to prove from the
+ * serial console that pixels actually landed — with no camera pointed at the
+ * panel.
+ */
+int32_t rasen_canvas_probe_rect(rasen_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (!c || w <= 0 || h <= 0) return 0;
+    int32_t n = 0;
+    for (int32_t row = 0; row < h; row++) {
+        const int32_t sy = y + row;
+        if (sy < c->band_y || sy >= c->band_y + c->band_h) continue;
+        const px_t *src = (const px_t *)c->cur() + (size_t)(sy - c->band_y) * (size_t)c->w;
+        for (int32_t col = 0; col < w; col++) {
+            const int32_t sx = x + col;
+            if (sx < 0 || sx >= c->w) continue;
+            if (src[sx] != 0) n++;
+        }
+    }
+    return n;
 }
 
 void rasen_canvas_schedule(void *cb) {
@@ -876,6 +1048,8 @@ void rasen_canvas_schedule(void *cb) {
     // draw twice for one change.
     if (s_frame_cb) return;
     s_frame_cb = cb;
+    s_frame_pending = 1;
+    if (s_frame_timer) return;
     // One millisecond, not 16.
     //
     // The period is the delay before the *next* frame is due, and it is added
@@ -888,7 +1062,9 @@ void rasen_canvas_schedule(void *cb) {
     // never runs, and the task watchdog fires every five seconds. One
     // millisecond is enough for the port's own task to yield: it costs 1/40 of
     // the frame and keeps the system healthy.
-    lv_timer_create(frame_timer_cb, 1, NULL);
+    // Created once, on the first request. Every later request only sets the
+    // pending flag, so the input path never touches LVGL.
+    s_frame_timer = lv_timer_create(frame_timer_cb, 1, NULL);
 }
 
 void rasen_canvas_destroy(rasen_canvas_t *c) {
@@ -1389,7 +1565,7 @@ void rasen_canvas_fill_text(rasen_canvas_t *c, const char *text, int32_t x, int3
     if (c->state.alpha <= 0.0f) return;
 
     c->gfx->setTextDatum(datum_for(c->state.text_align, c->state.text_baseline));
-    c->gfx->setTextColor(c->state.fill565);
+    c->gfx->setTextColor(swap565(c->state.fill565));
     // The sprite is the band, so the origin moves with it. A negative y is
     // correct here: LovyanGFX clips the rows above the band.
     c->gfx->drawString(text, (int32_t)dx, anchorY - c->band_y);

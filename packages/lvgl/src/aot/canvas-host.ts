@@ -25,10 +25,11 @@
 
 import { createRoot } from '@rasenjs/canvas-2d/src/node'
 import { getRenderContext } from '@rasenjs/canvas-2d/src/render-context'
+import { canvasHostHooks } from '@rasenjs/canvas-2d/src/host-hooks'
 import type { CanvasNode } from '@rasenjs/canvas-2d/src/node'
 import type { Context2D } from '@rasenjs/canvas-2d/src/types-core'
 import { createCanvasHandle, createContext, canvasWidget, flushCanvas, scheduleFrame, canvasBandCount, selectCanvasBand, reparentCanvas } from './canvas'
-import { DeviceContext2D } from './canvas'
+import { DeviceContext2D, canvasNowUs, canvasProbeRect } from './canvas'
 
 declare function rasen_canvas_reparent(widget: number, parent: number): void
 declare function rasen_canvas_now_ms(): number
@@ -110,16 +111,15 @@ export function canvas(
     //
     // A conditional child (`{alive === 0 ? <text/> : null}`) puts a null in the
     // list, and calling it would jump to the null sentinel. Skip those.
-    // No hooks yet. `canvas-2d` has them (`canvasHostHooks`), and a scene tree
-    // can answer all four — but handing them over is blocked on a compiler bug:
-    // a function stored in an object field and then called is invoked without
-    // its closure `env` slot, so the callee's arguments land one place off and
-    // `createMarker(parent, kind)` receives `kind` as `parent`. Until that is
-    // fixed, passing the hooks turns a wrong-looking list into a hard fault.
+    //
+    // The hooks are `canvas-2d`'s own: a scene tree can answer every one of
+    // them (`children` is an ordered array), so the structural components get
+    // real positioning instead of degrading to append-only. `boundedHost` is
+    // deliberately absent — it needs `Proxy`, which this backend does not have.
     for (let i = 0; i < children.length; i++) {
       const mount = children[i]
       if (mount === null || mount === undefined) continue
-      mount(root)
+      mount(root, canvasHostHooks)
     }
 
     // The per-frame hook is a scene node, and it is the *first* one: the
@@ -135,9 +135,13 @@ export function canvas(
     // is the only place a fixed C-facing function can read it from.
     frameHandleCanvas = handle
 
-    // First frame: the tree exists but nothing has drawn it yet.
-    frameTick()
-
+    // No draw here. The component body runs *after* this function returns, and
+    // that body is where an app sets up its state — `reset()` in the snake
+    // example. Drawing now would paint the scene as it exists before that
+    // setup: every buffer slot still zero, so the whole snake sits in the
+    // top-left cell for one frame and then jumps. `createRoot` already marked
+    // the scene dirty, which armed the timer, so the first real frame arrives
+    // on the next tick with the state in place.
     return canvasWidgetHandle
   }
 }
@@ -182,6 +186,15 @@ export let frameCallback: ((now: number) => void) | undefined = undefined
  */
 export function requestFrame(cb: (now: number) => void): void {
   frameCallback = cb
+  // Arm the clock as well as store the callback.
+  //
+  // `frameTick` re-arms itself only when it has something to run, and at mount
+  // the scene's own `markDirty` schedules a frame *before* the component body
+  // has called `requestFrame`. That first frame therefore found no app
+  // callback, decided there was nothing left to do, and stopped — the app then
+  // stored its loop into a clock that was no longer ticking. Nothing drew, and
+  // a button that changed state looked like a button that did nothing.
+  scheduleFrameFrame()
 }
 
 /**
@@ -194,6 +207,29 @@ export function requestFrame(cb: (now: number) => void): void {
 /** Number of `fill` calls since the previous call. Resets on read. */
 export function fillCalls(): number {
   return rasen_canvas_fill_calls()
+}
+
+/**
+ * Microseconds since boot.
+ *
+ * A probe wants this rather than `nowMs`: a sprite blit is tens of
+ * microseconds, so a millisecond clock reads zero for every one of them.
+ */
+export function nowUs(): number {
+  return canvasNowUs()
+}
+
+/**
+ * Non-transparent pixels inside a canvas rectangle.
+ *
+ * Read-back for probes. After compositing a sprite, counting the lit pixels in
+ * its destination rect is how a build proves *from the serial console* that the
+ * blit landed — nobody needs to be looking at the panel.
+ */
+export function probeRect(x: number, y: number, w: number, h: number): number {
+  const ctx = frameCtx
+  if (ctx === undefined) return 0
+  return canvasProbeRect(ctx.handle, x, y, w, h)
 }
 
 export function screenWidth(): number {
@@ -228,6 +264,9 @@ function lvglSchedule(cb: (now: number) => void): () => void {
 }
 
 function noopCancel(): void {}
+
+/** Declared below; `requestFrame` needs it before its definition. */
+function scheduleFrameFrame(): void
 
 /**
  * The closures this host has handed to C.

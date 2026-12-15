@@ -7,7 +7,11 @@
  * `@rasenjs/core` from an AOT build resolves to a module the linker can read.
  */
 export { rafSchedule } from './frame'
-export { getReactiveRuntime, hasReactiveRuntime } from './reactive'
+export {
+  getReactiveRuntime,
+  hasReactiveRuntime,
+  setReactiveRuntime
+} from './reactive'
 
 // The structural components. A device scene is built once, so a list that
 // changes has to be `each` — the alternative is a hand-written pool of nodes
@@ -20,3 +24,4 @@ export { each } from './components/each'
 // against this file rather than the `export *` barrel — so a type that is only
 // re-exported from `index.ts` is invisible to an AOT build.
 export type { PropValue, Ref, Getter } from './types'
+export type { ReactiveRuntime } from './reactive'

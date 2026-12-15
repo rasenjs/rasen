@@ -38,6 +38,9 @@
  * ```
  */
 
+import { getReactiveRuntime, setReactiveRuntime } from '@rasenjs/core'
+import type { ReactiveRuntime } from '@rasenjs/core'
+
 // ─── FFI to the C mechanism ─────────────────────────────────────────────────
 //
 // `fn: any` rather than `fn: number` on purpose: a closure is a `ref`, and
@@ -48,6 +51,7 @@ declare function rasen_signal_new(initial: number): number
 declare function rasen_signal_get(sig: number): number
 declare function rasen_signal_set(sig: number, value: number): void
 declare function rasen_observe(sig: number, fn: any): bool
+declare function rasen_effect(fn: any): bool
 declare function rasen_bind_label_int(obj: number, sig: number, fmt: string): void
 declare function rasen_bind_bar_value(obj: number, sig: number): void
 declare function rasen_bind_slider_value(obj: number, sig: number): void
@@ -72,6 +76,9 @@ declare function rasen_bind_hidden(obj: number, sig: number, equals: number): vo
 
 /** Create a cell with an initial value. */
 export function signal(initial: number): number {
+  // A cell is the one thing a dynamic list cannot exist without, so creating
+  // one is also the moment to make sure core is talking to this runtime.
+  installDeviceRuntime()
   return rasen_signal_new(initial)
 }
 
@@ -94,6 +101,113 @@ export function set(sig: number, value: number): void {
  */
 export function observe(sig: number, fn: () => void): void {
   rasen_observe(sig, fn)
+}
+
+// ─── Reactive runtime ──────────────────────────────────────────────────────
+//
+// Core's default runtime is the in-process one: a callable ref, a dependency
+// map, a tracking effect. None of that exists here — a device cell is a handle
+// into a C pool, and `get` is a plain integer load. So `each` (and anything
+// else that subscribes) needs an adapter whose `subscribe` speaks to the C
+// observer list.
+//
+// The mechanism is the same trick the compiler uses implicitly everywhere else,
+// made explicit: read the getter once with `rasen_effect`, and every cell it
+// touches is turned into a dependency. The difference is that the reads are
+// discovered at run time rather than proven at compile time, which is exactly
+// what a closure-valued source needs.
+
+/**
+ * GC roots for subscription bodies.
+ *
+ * The observer pool lives in C static storage, which the collector never scans,
+ * and a closure is a heap object. Without a root the first collection frees the
+ * body and the next notification jumps into freed memory — or, worse, into
+ * whatever reused it, which reads as "the list stopped updating". An array is
+ * the container the collector traces element by element; a linked list of
+ * object literals is not.
+ */
+let effectRoots: unknown[] = []
+
+/**
+ * A `ReactiveRuntime` over the device's signal pool.
+ *
+ * `subscribe` is the part that differs, and `isRef`/`unref` are answered
+ * without the builtin's symbol-keyed probe (see the note in the object below).
+ * `effectScope` and `ref` stay with the builtin: they are host-side
+ * bookkeeping with no device counterpart.
+ */
+export function createDeviceRuntime(): ReactiveRuntime {
+  const base = getReactiveRuntime()
+  return {
+    subscribe<T>(
+      getter: () => T,
+      callback: (value: T, oldValue: T) => void
+    ): () => void {
+      let seeded = false
+      let stopped = false
+      let oldValue: T
+      const run = () => {
+        if (stopped) return
+        const value = getter()
+        // The seeding read is what registers the dependencies; it is also the
+        // baseline, so it must not fire the callback — `each` has already
+        // rendered the first list before it subscribes.
+        if (!seeded) {
+          seeded = true
+          oldValue = value
+          return
+        }
+        if (value === oldValue) return
+        const prev = oldValue
+        oldValue = value
+        callback(value, prev)
+      }
+      effectRoots.push(run)
+      if (!rasen_effect(run)) {
+        stopped = true
+      }
+      // Detaching from C is not supported: the pool has no remove, and a
+      // cleared signal takes every observer with it. A stopped body is a no-op,
+      // which is the observable part of the contract.
+      //
+      // The root, however, must go. `effectRoots` is a GC root array, so an
+      // entry that is never removed keeps the body — and through it the getter,
+      // the props it closes over and the row they belong to — alive for the
+      // life of the program. A list rebuilt on every change subscribes once per
+      // row, so that is a few hundred bytes per row per update: the device ran
+      // out of its 64 KB heap after ~20 toggles with nothing else growing.
+      return () => {
+        stopped = true
+        const at = effectRoots.indexOf(run)
+        if (at >= 0) effectRoots.splice(at, 1)
+      }
+    },
+    effectScope: () => base.effectScope(),
+    ref: (value) => base.ref(value),
+    // `isRef` / `unref` / `setValue` are answered here rather than delegated:
+    // the builtin identifies a ref by `REF_MARKER in value`, and on this backend
+    // a symbol key compiles to a dictionary probe whose key is a heap object,
+    // not a C string. `'value' in x` on a closure then hashes the closure's own
+    // bytes and dereferences the result — a load fault on the first unsubscribe
+    // path. The device has no callable refs to recognise anyway: a cell is an
+    // integer handle and the lowering erases `.value` before this code runs, so
+    // every value reaching here is a plain value or a getter.
+    isRef: () => false,
+    unref: (value) => (typeof value === 'function' ? value() : value),
+    setValue: (target, value) => {
+      rasen_signal_set(target as unknown as number, value as unknown as number)
+    }
+  }
+}
+
+/** Install the device runtime once. Idempotent: every `signal()` calls it. */
+let deviceRuntimeInstalled = false
+
+export function installDeviceRuntime(): void {
+  if (deviceRuntimeInstalled) return
+  deviceRuntimeInstalled = true
+  setReactiveRuntime(createDeviceRuntime())
 }
 
 // ─── Bindings ──────────────────────────────────────────────────────────────

@@ -78,6 +78,17 @@ typedef struct {
 static closure_binding_t s_closure_bindings[RASEN_AOT_MAX_OBSERVERS];
 static size_t s_closure_binding_used;
 
+/**
+ * Dependency discovery state: while `s_tracking` is on, every `rasen_signal_get`
+ * attaches `s_track_binding` to the cell it hands out. See `rasen_effect`.
+ */
+static bool s_tracking;
+static closure_binding_t *s_track_binding;
+static int s_track_hits;
+
+static void track_attach(rasen_signal_t *sig, closure_binding_t *b);
+static void closure_effect(void *ctx);
+
 /** A TypeScript event handler, kept alive for LVGL's callback. */
 typedef struct {
     intptr_t closure;
@@ -121,6 +132,9 @@ static void observer_detach_all(rasen_observer_t **head) {
 }
 
 void rasen_runtime_reset(void) {
+    s_tracking = false;
+    s_track_binding = NULL;
+    s_track_hits = 0;
     s_pool_used = 0;
     memset(s_pool, 0, sizeof(s_pool));
     s_closure_binding_used = 0;
@@ -142,7 +156,10 @@ void rasen_signal_init(rasen_signal_t *sig, int32_t initial) {
     sig->observers = NULL;
 }
 
-int32_t rasen_signal_get(const rasen_signal_t *sig) { return sig->value; }
+int32_t rasen_signal_get(const rasen_signal_t *sig) {
+    if (s_tracking) track_attach((rasen_signal_t *)sig, s_track_binding);
+    return sig->value;
+}
 
 void rasen_signal_set(rasen_signal_t *sig, int32_t value) {
     if (sig->value == value) return;
@@ -217,6 +234,19 @@ static void closure_effect(void *ctx) {
 }
 
 /**
+ * Attach `b` to `sig` once.
+ *
+ * A body that reads the same cell twice must not end up registered twice: the
+ * second run of the effect would then fire the callback twice for one change.
+ */
+static void track_attach(rasen_signal_t *sig, closure_binding_t *b) {
+    for (rasen_observer_t *o = sig->observers; o; o = o->next) {
+        if (o->ctx == b) return;
+    }
+    if (observer_attach(&sig->observers, closure_effect, b)) s_track_hits++;
+}
+
+/**
  * Signals live in a static pool, not on the GC heap.
  *
  * A signal handle is stored in a generated `number` global, which FireflyTS
@@ -254,6 +284,36 @@ bool rasen_observe(intptr_t sig, intptr_t fn) {
 
 void rasen_string_signal_clear(rasen_string_signal_t *sig) {
     observer_detach_all(&sig->observers);
+}
+
+/**
+ * Register a dynamic effect: run `clo` once while recording every signal it
+ * reads, then re-run it whenever any of them changes.
+ *
+ * `rasen_signal_set` is push-based and has no idea who is interested, so the
+ * subscription has to be discovered from the reads. That is what the tracking
+ * flag does: `rasen_signal_get` attaches this effect's binding to each signal
+ * it hands out during the seeding run.
+ *
+ * Returns false when the body read no signal at all — a source that cannot
+ * change has nothing to observe, and the caller should drop it.
+ */
+bool rasen_effect(intptr_t clo) {
+    if (!clo) return false;
+    if (s_closure_binding_used >= RASEN_AOT_MAX_OBSERVERS) return false;
+    closure_binding_t *b = &s_closure_bindings[s_closure_binding_used++];
+    b->closure = clo;
+    s_track_binding = b;
+    s_track_hits = 0;
+    s_tracking = true;
+    ff$callA((void *)clo, 0, 0, 0, 0);
+    s_tracking = false;
+    s_track_binding = NULL;
+    if (s_track_hits == 0) {
+        s_closure_binding_used--;
+        return false;
+    }
+    return true;
 }
 
 // ============================================================================

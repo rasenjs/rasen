@@ -4,6 +4,14 @@ import { MARKERS } from '../marker-constants'
 import { type Mountable, type Ref, type PropValue, type HostHooks } from '../types'
 
 /**
+ * Row records in flight, see `createAll`.
+ *
+ * Module-level because a function-local cannot be trusted across a call that
+ * creates closures on this backend.
+ */
+let rowStack: unknown[] = []
+
+/**
  * each 组件 - 对象列表渲染
  *
  * 使用对象引用（WeakMap）追踪实例，适用于对象列表。
@@ -96,6 +104,19 @@ export function each<T extends object, N = unknown>(
     renderFn = render! as (item: T, index: number) => Mountable<N>
   }
 
+  // The config object is annotated, not an untyped literal argument.
+  //
+  // `com` returns its component with the same type, so `com(cb)({ items, render })`
+  // gives the literal no contextual type. The AOT frontend then builds it as a
+  // *dictionary*, while the callback reads `config` through the interface —
+  // fixed field offsets onto a dict's key-array pointer. `config.items` then
+  // dispatched into an array header and returned nonsense. An explicit
+  // annotation keeps the producer and the consumer on one layout.
+  const props: EachConfig<T, N> = {
+    items: () => toValue(items),
+    render: renderFn
+  }
+
   return com(
     (
       config: EachConfig<T, N>
@@ -145,6 +166,12 @@ export function each<T extends object, N = unknown>(
         // 实例区域节点：静态区域行直接沿节点对遍历（首尾已知，无需判停）；
         // marker 行走哨兵路径。
         const regionNodes = (instance: Instance<N>): N[] => {
+          // The marker is the authoritative boundary: `createItem`'s fallback
+          // path always sets one, and a marker-delimited region is walked by
+          // sibling links rather than by a first/last pair. Checking `first`
+          // first meant a record that carried both fields took the pair path
+          // with a `first` that was not a node.
+          if (instance.marker != null) return collectRegion(instance.marker)
           if (instance.first != null) {
             const nodes: N[] = []
             const lastNode = instance.last ?? instance.first
@@ -156,7 +183,7 @@ export function each<T extends object, N = unknown>(
             }
             return nodes
           }
-          return instance.marker != null ? collectRegion(instance.marker) : []
+          return []
         }
 
         // 移除实例：先 unmount（子组件自清理），再清扫残留节点与标记
@@ -165,8 +192,14 @@ export function each<T extends object, N = unknown>(
           if (!instance) return
           instance.unmount?.()
           if (instance.first != null || instance.marker != null) {
-            for (const node of regionNodes(instance)) {
-              hooks!.detach!(node)
+            // Index loops, not `for…of`: the element type here is the generic
+            // `N`, and a `for…of` whose right side is a call returning `N[]`
+            // is typed `ref` with no element annotation, so the desugaring
+            // takes the dict-iteration track (`ff$dictVals`) and walks the
+            // array's capacity word as if it were a value array.
+            const region = regionNodes(instance)
+            for (let i = 0; i < region.length; i++) {
+              hooks!.detach!(region[i])
             }
             if (instance.marker != null) {
               hooks!.detach!(instance.marker)
@@ -225,11 +258,16 @@ export function each<T extends object, N = unknown>(
           const marker = hooks!.createMarker!(targetHost, MARKERS.EACH_ITEM)
           hooks!.insert!(targetHost, marker, boundary)
           let unmount: (() => void) | void
+          // Mount the mountable the top of this function already produced.
+          // Re-calling `config.render` here rendered every row twice: the first
+          // mountable was discarded, so each row cost two component bodies and
+          // two closures, and the discarded one was pure garbage on a 64 KB
+          // heap that is rebuilt on every list change.
           if (boundary != null && hooks!.boundedHost) {
             const mountHost = hooks!.boundedHost(targetHost, boundary)
-            unmount = config.render(item, index)(mountHost, hooks)
+            unmount = mountable(mountHost, hooks)
           } else {
-            unmount = config.render(item, index)(targetHost, hooks)
+            unmount = mountable(targetHost, hooks)
           }
           markers.add(marker)
           createdInBatch++
@@ -241,10 +279,31 @@ export function each<T extends object, N = unknown>(
           const batch = hooks?.batch ? hooks.batch(node) : undefined
           const targetHost = batch ? batch.parent : node
           for (let i = 0; i < items.length; i++) {
-            instanceMap.set(
-              items[i],
+            // The row record is parked on a module-level stack across the row
+            // call. `instanceMap.set(items[i], createItem(...))` cannot be
+            // written directly on the bare-metal backend: once `createItem`
+            // returns, the caller's slots for `items[i]` and the return value
+            // have been reused, so `set` receives whatever the frame holds by
+            // then — in practice the mount closure the row just created.
+            // `removeInstance` then probes that closure for `unmount` and
+            // faults. A stack (not one slot) keeps a nested `each` inside a row
+            // from clobbering its parent's entry.
+            //
+            // Only the two values that cross the call are parked. The map is
+            // read from its own captured binding after the call instead of
+            // being pushed and popped: a `rowStack[base]` round-trip makes the
+            // receiver a fresh `any` load, and `map.set` then compiles to a
+            // dynamic member call (`dictGetStr` + `ff$callM`) rather than the
+            // static `ff$mapSet` — one bound native closure allocated per row.
+            rowStack.push(items[i])
+            rowStack.push(
               createItem(items[i], i, targetHost, batch ? null : endAnchor!)
             )
+            const base = rowStack.length - 2
+            const key = rowStack[base] as T
+            const value = rowStack[base + 1] as Instance<N>
+            rowStack.length = base
+            instanceMap.set(key, value)
           }
           batch?.flush(node, endAnchor!)
         }
@@ -399,7 +458,7 @@ export function each<T extends object, N = unknown>(
           oldIndexMap.clear()
           for (let i = 0; i < oldCount; i++) oldIndexMap.set(currentItems[i], i)
 
-          if (sourcesBuf.length < newCount) sourcesBuf.length = newCount
+          sourcesBuf = ensureNumbers(sourcesBuf, newCount)
           if (usedBuf.length < oldCount) usedBuf = new Uint8Array(oldCount)
           else clearU8(usedBuf, oldCount)
 
@@ -425,13 +484,20 @@ export function each<T extends object, N = unknown>(
 
           // 无任何复用 → 全量重建
           if (keptOld === 0) {
+            // Every old row is gone, so the scopes that created them have
+            // nothing left to stop. Without this a list whose items are
+            // replaced wholesale (fresh objects on every update) retains one
+            // scope — and through it every row closure — per update, which on
+            // the device's 64 KB heap is an out-of-memory after a few toggles.
+            for (let i = 0; i < batchScopes.length; i++) batchScopes[i].stop()
+            batchScopes.length = 0
             createAll(newItems)
             currentItems = newItems.slice()
             return
           }
 
           // 提取 kept 源序列，同时检测「已递增」快速路径
-          if (keptBuf.length < keptOld) keptBuf.length = keptOld
+          keptBuf = ensureNumbers(keptBuf, keptOld)
           let isIncreasing = true
           let prevSrc = -1
           let k = 0
@@ -476,9 +542,9 @@ export function each<T extends object, N = unknown>(
           // LIS（复用缓冲区）。结果换算到新下标的 moved 位图：
           // longestIncreasingSubsequenceInto 返回 kept 序列中构成最长递增
           // 子序列的「kept 下标」，不在其中的既有实例才需要移动。
-          if (lisPredBuf.length < keptOld) lisPredBuf.length = keptOld
-          if (lisIdxBuf.length < keptOld) lisIdxBuf.length = keptOld
-          if (lisResBuf.length < keptOld) lisResBuf.length = keptOld
+          lisPredBuf = ensureNumbers(lisPredBuf, keptOld)
+          lisIdxBuf = ensureNumbers(lisIdxBuf, keptOld)
+          lisResBuf = ensureNumbers(lisResBuf, keptOld)
           const lisLen = longestIncreasingSubsequenceInto(
             keptBuf,
             keptOld,
@@ -533,16 +599,16 @@ export function each<T extends object, N = unknown>(
                   hooks.insert!(node, existing.first, nextNode)
                 } else {
                   const nodes = regionNodes(existing)
-                  for (const n of nodes) {
-                    hooks.insert!(node, n, nextNode)
+                  for (let k = 0; k < nodes.length; k++) {
+                    hooks.insert!(node, nodes[k], nextNode)
                   }
                 }
                 nextNode = existing.first
               } else {
                 const nodes = collectRegion(existing.marker!)
                 hooks.insert!(node, existing.marker!, nextNode)
-                for (const n of nodes) {
-                  hooks.insert!(node, n, nextNode)
+                for (let k = 0; k < nodes.length; k++) {
+                  hooks.insert!(node, nodes[k], nextNode)
                 }
                 nextNode = existing.marker!
               }
@@ -588,8 +654,8 @@ export function each<T extends object, N = unknown>(
           // individual subscription stops below degrade to O(1) no-ops.
           for (let i = 0; i < batchScopes.length; i++) batchScopes[i].stop()
           batchScopes.length = 0
-          for (const item of currentItems) {
-            removeInstance(item)
+          for (let i = 0; i < currentItems.length; i++) {
+            removeInstance(currentItems[i])
           }
           currentItems = []
           if (endAnchor && hooks?.detach) {
@@ -598,10 +664,7 @@ export function each<T extends object, N = unknown>(
         }
       }
     }
-  )({
-    items: () => toValue(items),
-    render: renderFn
-  })
+  )(props)
 }
 
 /**
@@ -630,6 +693,27 @@ export function repeat<N = unknown>(
   count: PropValue<number>,
   render: (index: number) => Mountable<N>
 ): Mountable<N> {
+  // The config object is annotated, not an untyped literal argument.
+  //
+  // `com` returns its component with the same type, so `com(cb)({ items, render })`
+  // gives the literal no contextual type. The AOT frontend then builds it as a
+  // *dictionary*, while the callback reads `config` through the interface —
+  // fixed field offsets onto a dict's key-array pointer. `config.items` then
+  // dispatched into an array header and returned nonsense. An explicit
+  // annotation keeps the producer and the consumer on one layout.
+  const props: RepeatConfig<number, N> = {
+    items: () => {
+      // toValue handles getter / Ref / plain value uniformly.
+      const value = toValue(count)
+      // `Array.from({ length })` is not in the bare-metal backend's supported
+      // set; an explicit loop is the same result with no callback allocation.
+      const out: number[] = []
+      for (let i = 0; i < value; i++) out.push(i)
+      return out
+    },
+    render: render as (item: number, index: number) => Mountable<N>
+  }
+
   return com(
     <T, N = unknown>(
       config: RepeatConfig<T, N>
@@ -662,7 +746,7 @@ export function repeat<N = unknown>(
               nodes.push(cur)
               cur = hooks!.nextSibling!(cur)
             }
-            for (const node of nodes) hooks!.detach!(node)
+            for (let k = 0; k < nodes.length; k++) hooks!.detach!(nodes[k])
             hooks!.detach!(instance.marker)
           }
         }
@@ -734,24 +818,30 @@ export function repeat<N = unknown>(
         }
       }
     }
-  )({
-    items: () => {
-      // toValue 统一处理 getter / Ref / 普通值
-      const value = toValue(count)
-      // `Array.from({ length })` is not in the bare-metal backend's supported
-      // set; an explicit loop is the same result with no callback allocation.
-      const out: number[] = []
-      for (let i = 0; i < value; i++) out.push(i)
-      return out
-    },
-    render: render as (item: number, index: number) => Mountable<N>
-  })
+  )(props)
 }
 
 /**
  * 计算最长递增子序列的 kept 下标（缓冲区版本，零分配）。
  * 结果写入 out[0..outLen)，返回 outLen。调用方保证三个缓冲区长度 ≥ n。
  */
+/**
+ * Return a `number[]` with room for at least `n` entries.
+ *
+ * The buffers exist so a diff does not allocate per pass; they grow once and
+ * never shrink. Growth cannot be `buf.length = n`: the bare-metal backend only
+ * supports a length write that truncates (`ff$arrSetLen: 不支持增长`), and the
+ * write is also a no-op on a fixed-capacity array, which leaves the buffer
+ * shorter than the loop assumes and every later index past its end. Allocating
+ * the widened buffer once is the same trade the buffers were introduced for.
+ */
+function ensureNumbers(buf: number[], n: number): number[] {
+  if (buf.length >= n) return buf
+  const grown: number[] = []
+  for (let i = 0; i < n; i++) grown.push(0)
+  return grown
+}
+
 /**
  * `buf.fill(0, 0, n)`, written out.
  *

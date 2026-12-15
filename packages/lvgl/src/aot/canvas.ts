@@ -125,6 +125,45 @@ declare function rasen_canvas_stroke(c: number): void
 declare function rasen_canvas_clear(c: number): void
 declare function rasen_canvas_fill_rect(c: number, x: number, y: number, w: number, h: number): void
 declare function rasen_canvas_stroke_rect(c: number, x: number, y: number, w: number, h: number): void
+declare function rasen_canvas_now_us(): number
+declare function rasen_canvas_draw_frame(
+  c: number,
+  asset: number,
+  frame: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+): void
+declare function rasen_canvas_probe_rect(
+  c: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): number
+/**
+ * Microseconds since boot.
+ *
+ * Exported as a wrapper rather than declared in both modules: FireflyTS treats
+ * `declare function` as a program-wide extern definition, so a second
+ * declaration in `canvas-host.ts` was a duplicate symbol.
+ */
+export function canvasNowUs(): number {
+  return rasen_canvas_now_us()
+}
+
+/** Non-transparent pixels in a canvas rectangle. Read-back for probes. */
+export function canvasProbeRect(
+  handle: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): number {
+  return rasen_canvas_probe_rect(handle, x, y, w, h)
+}
+
 declare function rasen_canvas_fill_circle(c: number, x: number, y: number, r: number): void
 declare function rasen_canvas_stroke_circle(c: number, x: number, y: number, r: number): void
 declare function rasen_canvas_fill_text(c: number, text: string, x: number, y: number): void
@@ -481,8 +520,14 @@ export function createContext(handle: number, width: number, height: number): De
       // the measurement comes back packed: width high 16 bits, height low 16.
       return measureTextPacked(handle, text)
     },
-    // Stubs: these need a second surface or an image decoder.
-    drawImage: (_image: any, _dx: number, _dy: number, _dw?: number, _dh?: number) => 0,
+    // A blit, not a decode: `image` is an asset index into the generated table,
+    // and the build emits one asset per frame, so the five-argument form is the
+    // whole of the API here. The nine-argument crop overload cannot be
+    // dispatched — the AOT calling convention carries eight arguments.
+    drawImage: (image: any, dx: number, dy: number, dw?: number, dh?: number) => {
+      if (dw === undefined || dh === undefined) return
+      rasen_canvas_draw_frame(handle, image as number, 0, dx, dy, dw, dh)
+    },
     getImageData: (_sx: number, _sy: number, sw: number, sh: number) =>
       ({ data: [], width: sw, height: sh } as any),
     putImageData: (_imageData: any, _dx: number, _dy: number) => 0,

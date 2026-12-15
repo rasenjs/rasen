@@ -102,6 +102,21 @@ const uint8_t *rasen_canvas_buffer(rasen_canvas_t *c);
 /** Mark the whole surface dirty so LVGL re-blits it. */
 void rasen_canvas_flush(rasen_canvas_t *c);
 
+/** Microseconds since boot. `now_ms` is the game clock; this is for probes. */
+int32_t rasen_canvas_now_us(void);
+
+/** Non-transparent pixels in a canvas rectangle. Read-back for probes. */
+int32_t rasen_canvas_probe_rect(rasen_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t h);
+
+/**
+ * Blit one frame of a sprite sheet.
+ *
+ * `asset` indexes the generated table (`assets/generated/assets.h`); `frame`
+ * counts along a single-row strip. Seven arguments because the AOT calling
+ * convention allows eight.
+ */
+void rasen_canvas_draw_frame(rasen_canvas_t *c, int32_t asset, int32_t frame,
+                             int32_t dx, int32_t dy, int32_t dw, int32_t dh);
 // ─── State ─────────────────────────────────────────────────────────────────
 
 void rasen_canvas_save(rasen_canvas_t *c);

@@ -151,7 +151,9 @@ const CANVAS_COMPONENTS = new Set([
   'line',
   'path',
   'polygon',
+  'quad',
   'rect',
+  'sheet',
   'ring',
   'sprite',
   'star',
@@ -181,8 +183,20 @@ const STAGED_MODULES: Record<string, string> = {
  */
 const CANVAS_HOST_MODULE = './canvas-host'
 
+/**
+ * Components that exist only on the device.
+ *
+ * `<sheet>` is one: it blits a generated sprite sheet through a seven-argument
+ * C call, because the AOT dispatch cannot carry the nine arguments `drawImage`'s
+ * crop-and-place overload needs. It lives in this package rather than in
+ * canvas-2d precisely because no browser can honour it.
+ */
+const DEVICE_COMPONENTS: Record<string, string> = {}
+
 /** Where one canvas component lives. */
 function canvasComponentModule(name: string): string {
+  const device = DEVICE_COMPONENTS[name]
+  if (device !== undefined) return device
   return `@rasenjs/canvas-2d/src/components/${name}`
 }
 
@@ -191,7 +205,7 @@ function collectCanvasImports(ctx: Ctx, node: BabelTypes.Node): void {
   const names = new Set<string>()
   collectCallees(node, names)
   for (const n of names) {
-    if (CANVAS_COMPONENTS.has(n)) ctx.canvasImports.add(n)
+    if (CANVAS_COMPONENTS.has(n) || DEVICE_COMPONENTS[n] !== undefined) ctx.canvasImports.add(n)
   }
 }
 
@@ -881,7 +895,10 @@ function emitElement(
 }
 
 /** The element call a component returns, or null when it is not a component. */
-function componentBody(fn: BabelTypes.Node): BabelTypes.Node | null {
+function componentBody(
+  fn: BabelTypes.Node,
+  localNames: Set<string> = new Set()
+): BabelTypes.Node | null {
   // `com(() => …)` only adds an effect scope, which the AOT runtime already
   // owns, so it unwraps to its argument.
   if (
@@ -890,18 +907,34 @@ function componentBody(fn: BabelTypes.Node): BabelTypes.Node | null {
     fn.callee.name === 'com' &&
     fn.arguments.length > 0
   ) {
-    return componentBody(fn.arguments[0] as BabelTypes.Node)
+    return componentBody(fn.arguments[0] as BabelTypes.Node, localNames)
   }
+  let ret: BabelTypes.Node | null = null
   if (fn.type === 'ArrowFunctionExpression') {
     if (fn.body.type === 'BlockStatement') {
-      const ret = fn.body.body.find((s) => s.type === 'ReturnStatement')
-      return ret && ret.type === 'ReturnStatement' ? (ret.argument ?? null) : null
+      const r = fn.body.body.find((s) => s.type === 'ReturnStatement')
+      ret = r && r.type === 'ReturnStatement' ? (r.argument ?? null) : null
+    } else {
+      ret = fn.body
     }
-    return fn.body
+  } else if (fn.type === 'FunctionDeclaration' || fn.type === 'FunctionExpression') {
+    const r = fn.body.body.find((s) => s.type === 'ReturnStatement')
+    ret = r && r.type === 'ReturnStatement' ? (r.argument ?? null) : null
   }
-  if (fn.type === 'FunctionDeclaration' || fn.type === 'FunctionExpression') {
-    const ret = fn.body.body.find((s) => s.type === 'ReturnStatement')
-    return ret && ret.type === 'ReturnStatement' ? (ret.argument ?? null) : null
+  if (ret === null) return null
+  // A component returns a *scene*, not a value. Without this check every
+  // top-level helper that happened to return a call — `rungX(i) { return
+  // projX(…) }` — was registered as a component, and the lowering then tried
+  // to emit `projX` as an element factory: "unknown tag <projX>".
+  if (ret.type === 'JSXElement' || ret.type === 'JSXFragment') return ret
+  if (ret.type === 'CallExpression' && ret.callee.type === 'Identifier') {
+    const name = ret.callee.name
+    if (CREATE_FN[name] !== undefined || PASSTHROUGH.has(name)) return ret
+    // An unknown factory — `<blink />` compiles to `blink({})` — is still a
+    // component: reporting it is the point. A call to a function this module
+    // defines is a helper returning a value, and treating it as a component
+    // made the lowering try to emit its callee as an element factory.
+    if (!localNames.has(name)) return ret
   }
   return null
 }
@@ -1264,17 +1297,29 @@ export function lowerToTs(source: string, options: LowerOptions = {}): LowerResu
   // ── Pass 1: find components ──────────────────────────────────────────
   const components: string[] = []
   const componentFns = new Map<string, BabelTypes.Node>()
+  /** Every name this module declares, so a helper is not mistaken for a tag. */
+  const localNames = new Set<string>()
+  for (const stmt of ast.program.body) {
+    const decl =
+      stmt.type === 'ExportNamedDeclaration' && stmt.declaration ? stmt.declaration : stmt
+    if (decl.type === 'FunctionDeclaration' && decl.id) localNames.add(decl.id.name)
+    if (decl.type === 'VariableDeclaration') {
+      for (const d of decl.declarations) {
+        if (d.id.type === 'Identifier') localNames.add(d.id.name)
+      }
+    }
+  }
   for (const stmt of ast.program.body) {
     const decl =
       stmt.type === 'ExportNamedDeclaration' && stmt.declaration ? stmt.declaration : stmt
     if (decl.type === 'FunctionDeclaration' && decl.id) {
-      if (componentBody(decl)) componentFns.set(decl.id.name, decl)
+      if (componentBody(decl, localNames)) componentFns.set(decl.id.name, decl)
       continue
     }
     if (decl.type === 'VariableDeclaration') {
       for (const d of decl.declarations) {
         if (d.id.type !== 'Identifier' || !d.init) continue
-        if (componentBody(d.init)) componentFns.set(d.id.name, d.init)
+        if (componentBody(d.init, localNames)) componentFns.set(d.id.name, d.init)
       }
     }
   }

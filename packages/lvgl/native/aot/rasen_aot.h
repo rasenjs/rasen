@@ -159,6 +159,19 @@ intptr_t rasen_signal_new(int32_t initial);
  */
 bool rasen_observe(intptr_t sig, intptr_t fn);
 
+/**
+ * Register a dynamic effect over the signals its closure reads.
+ *
+ * Unlike `rasen_observe` the caller does not name a signal: `clo` is run once
+ * with dependency tracking on, and every cell read during that run becomes a
+ * dependency. The run is also the seed, so a body that writes the initial state
+ * needs no separate call.
+ *
+ * @param clo  Closure handle taking no arguments.
+ * @return false when the pool is exhausted or the body read no signal.
+ */
+bool rasen_effect(intptr_t clo);
+
 // ============================================================================
 // Styles
 // ============================================================================
