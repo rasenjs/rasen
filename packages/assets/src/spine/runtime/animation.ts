@@ -1346,8 +1346,13 @@ export class AnimationState {
 
   /** Names of all animations available on the skeleton. */
   get animationNames(): string[] {
-    return Object.keys(this.skeleton.data.animations)
+    // Cached: the renderer checks this every frame per instance, and
+    // `Object.keys` allocated a fresh array each call (200 instances × 60 fps).
+    // `skeleton.data` is readonly, so the list cannot change under us.
+    if (!this.namesCache) this.namesCache = Object.keys(this.skeleton.data.animations)
+    return this.namesCache
   }
+  private namesCache: string[] | null = null
 
   /** Start playing an animation. Pass `loop=false` for one-shot clips. */
   setAnimation(name: string, loop = true): void {

@@ -368,6 +368,8 @@ export class WebGPURenderer extends Renderer {
    */
   private depthTexture: GPUTexture | null = null
   private depthSize: [number, number] = [0, 0]
+  /** Cached view of `depthTexture` (recreated with the texture). */
+  private depthViewCache: GPUTextureView | null = null
   /** This frame's surface view — resolved ONCE, see `currentTexture`'s note. */
   private frameView: GPUTextureView | null = null
   /** False until the frame's first pass has cleared colour + depth. A frame can
@@ -878,8 +880,11 @@ export class WebGPURenderer extends Renderer {
         usage: GPUTextureUsage.RENDER_ATTACHMENT,
       })
       this.depthSize = [width, height]
+      // The view is stable for the texture's lifetime — creating one per frame
+      // was a per-frame GPU object allocation.
+      this.depthViewCache = this.depthTexture.createView()
     }
-    return this.depthTexture.createView()
+    return this.depthViewCache!
   }
 
   /**

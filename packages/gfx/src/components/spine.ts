@@ -282,7 +282,9 @@ export const spine = com((props: SpineWebglProps): Mountable<GfxNode> => {
   // Model matrix for the (x, y, z) position props + the key it was built for.
   // Identity until a non-zero position is set (see buildGeometry).
   let posTransform = new Mat4x4f()
-  let lastPosKey = '0|0|0'
+  let lastPx = 0
+  let lastPy = 0
+  let lastPz = 0
   // Per-layout reusable [x, y, 0] triplet buffer (3 floats/vertex). computeAttachmentWorldVertices
   // writes straight into it with outStride=3, eliminating the per-frame copy from a 2-float
   // staging buffer (was ~2250 vertex writes × 200 instances = 450k/frame). addShape stores the
@@ -464,14 +466,15 @@ export const spine = com((props: SpineWebglProps): Mountable<GfxNode> => {
     const px = toValue(props.x) ?? 0
     const py = toValue(props.y) ?? 0
     const pz = toValue(props.z) ?? 0
-    const posKey = px + '|' + py + '|' + pz
-    if (posKey !== lastPosKey) {
+    if (px !== lastPx || py !== lastPy || pz !== lastPz) {
       const m = new Mat4x4f()
       m.source[12] = px
       m.source[13] = py
       m.source[14] = pz
       posTransform = m
-      lastPosKey = posKey
+      lastPx = px
+      lastPy = py
+      lastPz = pz
     }
     const transform = posTransform
 
