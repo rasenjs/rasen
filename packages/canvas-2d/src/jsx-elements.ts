@@ -28,6 +28,7 @@ import type { ImageProps } from './components/image'
 import type { LineProps } from './components/line'
 import type { PathProps } from './components/path'
 import type { PolygonProps } from './components/polygon'
+import type { QuadProps } from './components/quad'
 import type { RectProps } from './components/rect'
 import type { RingProps } from './components/ring'
 import type { SpriteProps } from './components/sprite'
@@ -44,6 +45,7 @@ export type CanvasIntrinsicElements = {
   star: StarProps
   wedge: WedgeProps
   polygon: PolygonProps
+  quad: QuadProps
   arrow: ArrowProps
   line: LineProps
   path: PathProps

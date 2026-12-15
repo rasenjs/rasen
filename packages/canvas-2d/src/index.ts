@@ -21,6 +21,7 @@ export {
   star,
   wedge,
   polygon,
+  quad,
   arrow,
   image,
   sprite,
@@ -58,6 +59,7 @@ export type { RingProps } from './components/ring'
 export type { StarProps } from './components/star'
 export type { WedgeProps } from './components/wedge'
 export type { PolygonProps } from './components/polygon'
+export type { QuadProps } from './components/quad'
 export type { ArrowProps } from './components/arrow'
 export type { ImageProps } from './components/image'
 export type { SpriteProps } from './components/sprite'

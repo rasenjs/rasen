@@ -277,15 +277,23 @@ export function applyTransformProps(
  * @param transformCenterY 变换中心点 Y
  * @returns 是否已 save —— 原样回传给 `endDrawProps`
  */
-export function beginDrawProps<
-  T extends CommonDrawProps & LineStyleProps & TransformProps
->(
-  ctx: Context2D,
-  props: T,
-  transformCenterX?: number,
-  transformCenterY?: number
-): number {
-  const needsSave =
+/**
+ * Whether a shape carries any of the props `beginDrawProps` has to act on.
+ *
+ * Worth a function because the answer is **fixed for the life of the node**:
+ * a prop is either in the JSX literal or it is not. Recomputing it inside
+ * `beginDrawProps` meant thirteen `props.X` reads on every visit, and a node is
+ * visited once per band — three times a frame here. Every one of those reads is
+ * a dictionary lookup on the device, and the thirteen together measured as a
+ * large part of the per-node cost. Components call this once, when they are
+ * created, and hand the result down.
+ */
+// Not generic: FireflyTS instantiates a generic per call site and mis-read the
+// result as a ref, which then failed the `boolean` parameter check.
+export function hasDrawEffects(
+  props: CommonDrawProps & LineStyleProps & TransformProps
+): boolean {
+  return (
     props.shadowColor !== undefined ||
     props.opacity !== undefined ||
     props.globalCompositeOperation !== undefined ||
@@ -297,13 +305,34 @@ export function beginDrawProps<
     props.rotation !== undefined ||
     props.scaleX !== undefined ||
     props.scaleY !== undefined ||
+    props.skewX !== undefined ||
+    props.skewY !== undefined ||
+    props.offsetX !== undefined ||
+    props.offsetY !== undefined ||
     props.translateX !== undefined ||
     props.translateY !== undefined
+  )
+}
+
+export function beginDrawProps<
+  T extends CommonDrawProps & LineStyleProps & TransformProps
+>(
+  ctx: Context2D,
+  props: T,
+  transformCenterX?: number,
+  transformCenterY?: number,
+  /**
+   * `hasDrawEffects(props)`, when the caller already knows it. A shape with no
+   * effects skips the scope entirely: there is nothing to save, and the three
+   * `apply*` calls below are all no-ops without those props.
+   */
+  effects?: boolean
+): number {
+  const needsSave = effects === undefined ? hasDrawEffects(props) : effects
+  if (!needsSave) return -1
 
   const prevAlpha = ctx.globalAlpha
-  if (needsSave) {
-    ctx.save()
-  }
+  ctx.save()
 
   // 应用变换（必须在其他属性之前）
   applyTransformProps(ctx, props, transformCenterX, transformCenterY)
@@ -322,7 +351,7 @@ export function beginDrawProps<
   //
   // `-1` means "nothing was saved": alpha is never negative, so it is free as a
   // sentinel and keeps the pair's one return slot.
-  return needsSave ? prevAlpha : -1
+  return prevAlpha
 }
 
 /** Close the scope `beginDrawProps` opened. */

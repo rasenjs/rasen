@@ -6,6 +6,7 @@ import {
   type LineStyleProps,
   type TransformProps,
   beginDrawProps,
+  hasDrawEffects,
   endDrawProps,
   collectDrawPropsDependencies,
   calculateFullBounds,
@@ -92,6 +93,8 @@ function drawRoundedRect(
 export const rect: Component2D<RectProps> = (
   props: RectProps
 ) => {
+  // Fixed for the life of the node: a prop is in the literal or it is not.
+  const effects = hasDrawEffects(props)
   return (node: CanvasNode) => {
     const n = createNode(node, {
     bounds: () => {
@@ -133,7 +136,7 @@ export const rect: Component2D<RectProps> = (
         : undefined
 
       // 样式先落到 ctx，再画；endDrawProps 负责收尾 save/restore
-      const drawToken = beginDrawProps(ctx, props, x + width / 2, y + height / 2)
+      const drawToken = beginDrawProps(ctx, props, x + width / 2, y + height / 2, effects)
         // 如果有圆角，使用路径绘制
         if (cornerRadius !== undefined && cornerRadius !== 0) {
           drawRoundedRect(ctx, x, y, width, height, cornerRadius)

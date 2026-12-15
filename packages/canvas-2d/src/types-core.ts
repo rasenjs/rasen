@@ -29,6 +29,7 @@ export interface CanvasSurface {
 export interface Context2D {
   readonly canvas: CanvasSurface
 
+
   // State
   save(): void
   restore(): void
@@ -77,7 +78,17 @@ export interface Context2D {
   // overload resolution, and a single optional-tail signature accepts every
   // call the overloads do.
   drawImage(
-    image: CanvasImageSource,
+    /**
+     * An image, or a **host handle** for one.
+     *
+     * A browser passes an `Image`/`Canvas`; a device with no decoder passes the
+     * number its build generated for a sprite sheet, and the host blits it.
+     *
+     * Typed `any` rather than `CanvasImageSource | number`: the AOT subset has
+     * no union types, and it resolved the union to the object side, so a
+     * numeric handle was rejected as "needs a ref, got an i32".
+     */
+    image: any,
     dx: number,
     dy: number,
     dw?: number,

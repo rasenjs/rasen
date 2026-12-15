@@ -6,6 +6,7 @@ import {
   type LineStyleProps,
   type TransformProps,
   beginDrawProps,
+  hasDrawEffects,
   endDrawProps,
   collectDrawPropsDependencies,
   pointerHandlersFrom,
@@ -34,6 +35,8 @@ export interface CircleProps
 export const circle: Component2D<CircleProps> = (
   props: CircleProps
 ) => {
+  // Fixed for the life of the node: a prop is in the literal or it is not.
+  const effects = hasDrawEffects(props)
   // setup 周期：基于 element 组件构建
   return (node: CanvasNode) => {
     const n = createNode(node, {
@@ -52,7 +55,7 @@ export const circle: Component2D<CircleProps> = (
     },
 
     draw: (ctx: Context2D) => {
-      const drawToken = beginDrawProps(ctx, props, unref<number>(props.x), unref<number>(props.y))
+      const drawToken = beginDrawProps(ctx, props, unref<number>(props.x), unref<number>(props.y), effects)
         const x = unref<number>(props.x)
         const y = unref<number>(props.y)
         const radius = unref<number>(props.radius)
