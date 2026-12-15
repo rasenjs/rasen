@@ -90,7 +90,9 @@ const TEXINDEX_STRIDE = 4
 
 const BLEND: Record<BlendMode, { src: GPUBlendFactor; dst: GPUBlendFactor; srcA: GPUBlendFactor; dstA: GPUBlendFactor }> = {
   normal: { src: 'src-alpha', dst: 'one-minus-src-alpha', srcA: 'one', dstA: 'one-minus-src-alpha' },
-  additive: { src: 'one', dst: 'one', srcA: 'one', dstA: 'one' },
+  // Straight-alpha additive multiplies by source alpha (GL: SRC_ALPHA, ONE);
+  // premultiplied replaces that source factor with ONE (see `pipeline`).
+  additive: { src: 'src-alpha', dst: 'one', srcA: 'one', dstA: 'one' },
   multiply: { src: 'dst', dst: 'one-minus-src-alpha', srcA: 'one', dstA: 'one-minus-src-alpha' },
   screen: { src: 'one', dst: 'one-minus-src', srcA: 'one', dstA: 'one-minus-src' },
 }
@@ -956,7 +958,10 @@ export class WebGPURenderer extends Renderer {
       depthStencil: {
         format: DEPTH_FORMAT,
         depthWriteEnabled: options.depthWrite ?? true,
-        depthCompare: options.depthTest === false ? 'always' : 'less',
+        // LEQUAL, matching the GL backend: a 2D skeleton's attachments all sit
+        // at the same depth, so `less` rejects every attachment drawn after the
+        // first one at a pixel (missing face, hair, apron on a spine rig).
+        depthCompare: options.depthTest === false ? 'always' : 'less-equal',
       },
     })
 
@@ -1826,7 +1831,10 @@ export class WebGPURenderer extends Renderer {
     packedColor: boolean,
     depthWrite: boolean
   ): GPURenderPipeline {
-    const src = premultiplied ? 'one' : b.src
+    // Premultiplied alpha replaces the straight-alpha source factor with ONE —
+    // only for the modes that multiply by source alpha (normal, additive).
+    // multiply/screen keep their own source factor in GL regardless of pma.
+    const src = premultiplied && b.src === 'src-alpha' ? 'one' : b.src
     // The color stream's FORMAT is pipeline state in WebGPU (unlike GL's
     // per-VAO attribute pointer), so packed and float-color groups need
     // distinct pipelines — the same split the GL backend expresses with its
@@ -1894,10 +1902,13 @@ export class WebGPURenderer extends Renderer {
         primitive: { topology: 'triangle-list', cullMode: 'none' },
         // Every draw in the main pass shares this depth state so the pipeline
         // stays compatible with the pass; only writing is optional.
+        // LEQUAL, matching the GL backend: a 2D skeleton's attachments all sit
+        // at the same depth, so `less` rejects every attachment drawn after the
+        // first one at a pixel (missing face, hair, apron on a spine rig).
         depthStencil: {
           format: DEPTH_FORMAT,
           depthWriteEnabled: depthWrite,
-          depthCompare: 'less',
+          depthCompare: 'less-equal',
         },
       })
       this.pipelines.set(key, p)

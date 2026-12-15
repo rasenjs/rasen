@@ -231,6 +231,23 @@ describe('WebGPURenderer deferred-queue semantics', () => {
     expect(indexWrites[1].offset).toBe(16)
   })
 
+  it('uses LEQUAL depth so coplanar spine attachments all draw', () => {
+    // A 2D skeleton's attachments all sit at the same depth. With `less` the
+    // first attachment at a pixel wins and every later one (face, hair, apron)
+    // is rejected — the GL backend uses LEQUAL for exactly this reason.
+    hooks.beginFrame()
+    hooks.drawWorld()
+    const tex = device.createTexture({ size: { width: 1, height: 1 }, format: 'rgba8unorm', usage: 0 })
+    hooks.drawGroup([legacyQuadItem()], [tex])
+    hooks.endFrame()
+
+    expect(device.renderPipelines.length).toBeGreaterThan(0)
+    for (const p of device.renderPipelines) {
+      const ds = (p.desc as { depthStencil?: { depthCompare?: string } }).depthStencil
+      expect(ds?.depthCompare).toBe('less-equal')
+    }
+  })
+
   it('uploads sealed staging indices and rebases via baseVertex', () => {
     hooks.beginFrame()
     hooks.drawWorld()
