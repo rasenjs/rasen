@@ -41,7 +41,8 @@
     "build": "yarn clean && ../../node_modules/.bin/tsup && cp src/jsx-runtime.d.ts dist/jsx-runtime.d.ts",
     "test": "../../node_modules/.bin/vitest --run",
     "typecheck": "../../node_modules/.bin/tsc --noEmit",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "generate": "node ../../scripts/generate-dom-elements.mjs"
   },
   "keywords": [
     "dom",

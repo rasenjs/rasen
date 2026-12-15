@@ -59,7 +59,9 @@
     "examples:ssr:build": "yarn workspace @rasenjs/example-ssr build",
     "www:dev": "yarn workspace @rasenjs/www dev",
     "www:build": "yarn workspace @rasenjs/www build",
-    "www:preview": "yarn workspace @rasenjs/www preview"
+    "www:preview": "yarn workspace @rasenjs/www preview",
+    "generate:dom-elements": "node scripts/generate-dom-elements.mjs",
+    "check:generated": "node scripts/generate-dom-elements.mjs --check"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",

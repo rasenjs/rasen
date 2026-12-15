@@ -1,26 +1,25 @@
+/**
+ * DOM element factories — GENERATED from `HTML_TAGS` in @rasenjs/core.
+ *
+ * Do not edit by hand. Add the tag to `packages/core/src/html-tags.ts` and run
+ * `yarn generate:dom-elements`; the compiler, the JSX runtimes and these
+ * exports all read the same list.
+ */
+
 import { tag } from './element'
 import { HTML_TAGS } from '@rasenjs/core/html-tags'
 
-// ============================================================================
-// 通用元素组件
-// ============================================================================
-
-// 结构性元素
 export const div = tag('div')
 export const span = tag('span')
 export const p = tag('p')
 export const br = tag('br')
 export const hr = tag('hr')
-
-// 标题
 export const h1 = tag('h1')
 export const h2 = tag('h2')
 export const h3 = tag('h3')
 export const h4 = tag('h4')
 export const h5 = tag('h5')
 export const h6 = tag('h6')
-
-// 文本格式
 export const strong = tag('strong')
 export const em = tag('em')
 export const small = tag('small')
@@ -34,16 +33,17 @@ export const sup = tag('sup')
 export const b = tag('b')
 export const i = tag('i')
 export const u = tag('u')
-
-// 列表
+export const kbd = tag('kbd')
+export const s = tag('s')
+export const q = tag('q')
+export const cite = tag('cite')
+export const abbr = tag('abbr')
 export const ul = tag('ul')
 export const ol = tag('ol')
 export const li = tag('li')
 export const dl = tag('dl')
 export const dt = tag('dt')
 export const dd = tag('dd')
-
-// 链接和媒体
 export const a = tag('a')
 export const img = tag('img')
 export const picture = tag('picture')
@@ -51,8 +51,6 @@ export const source = tag('source')
 export const audio = tag('audio')
 export const video = tag('video')
 export const track = tag('track')
-
-// 表单
 export const form = tag('form')
 export const input = tag('input')
 export const label = tag('label')
@@ -65,8 +63,6 @@ export const fieldset = tag('fieldset')
 export const legend = tag('legend')
 export const datalist = tag('datalist')
 export const output = tag('output')
-
-// 表格
 export const table = tag('table')
 export const thead = tag('thead')
 export const tbody = tag('tbody')
@@ -77,8 +73,6 @@ export const th = tag('th')
 export const caption = tag('caption')
 export const colgroup = tag('colgroup')
 export const col = tag('col')
-
-// 语义化元素
 export const section = tag('section')
 export const article = tag('article')
 export const header = tag('header')
@@ -89,8 +83,6 @@ export const aside = tag('aside')
 export const details = tag('details')
 export const summary = tag('summary')
 export const dialog = tag('dialog')
-
-// 其他元素
 export const blockquote = tag('blockquote')
 export const figure = tag('figure')
 export const figcaption = tag('figcaption')

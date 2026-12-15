@@ -19,7 +19,7 @@ export const HTML_TAGS = [
   // 标题
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
   // 文本格式
-  'strong', 'em', 'small', 'code', 'pre', 'mark', 'del', 'ins', 'sub', 'sup', 'b', 'i', 'u',
+  'strong', 'em', 'small', 'code', 'pre', 'mark', 'del', 'ins', 'sub', 'sup', 'b', 'i', 'u', 'kbd', 's', 'q', 'cite', 'abbr',
   // 列表
   'ul', 'ol', 'li', 'dl', 'dt', 'dd',
   // 链接和媒体
