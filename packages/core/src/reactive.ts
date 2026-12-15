@@ -45,7 +45,14 @@ export function toValue<T>(value: PropValue<T>): T {
   }
   // 再处理 Getter 函数
   if (typeof value === 'function') {
-    return (value as () => T)()
+    const result = (value as () => unknown)()
+    // A prop getter may return a ref (e.g. `state={shallowRef(x)}` compiled to
+    // `state: () => shallowRef(x)`). Unwrap it once; never call a function that
+    // came out of the getter — that is a handler, not a getter.
+    if (runtime.isRef(result)) {
+      return runtime.unref<T>(result as Ref<T>)
+    }
+    return result as T
   }
   // 普通值原样返回
   return value as T

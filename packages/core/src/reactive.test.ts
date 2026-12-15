@@ -121,6 +121,16 @@ describe('reactive', () => {
       const r = mockRuntime.ref(obj)
       expect(toValue(r)).toBe(obj)
     })
+
+    it('应该解包 Getter 返回的 Ref', () => {
+      const r = mockRuntime.ref(7)
+      expect(toValue(() => r)).toBe(7)
+    })
+
+    it('不应该调用 Getter 返回的函数', () => {
+      const handler = () => 'called'
+      expect(toValue(() => handler)).toBe(handler)
+    })
   })
 
   describe('ref', () => {
