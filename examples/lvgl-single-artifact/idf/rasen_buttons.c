@@ -79,11 +79,12 @@ static void button_task(void *arg) {
     btn_msg_t msg;
     for (;;) {
         if (xQueueReceive(s_queue, &msg, portMAX_DELAY) != pdTRUE) continue;
-        if (!bsp_lvgl_lock(1000)) {
-            ESP_LOGW(TAG, "LVGL lock timeout, dropping event");
-            continue;
-        }
         // An app that defines `onInput` owns the buttons.
+        //
+        // That path takes no lock: it sets a ref and asks for a frame, and the
+        // request only sets a flag the LVGL frame timer reads. Taking the lock
+        // here was dropping every press, because the input task waits on a
+        // mutex the render task holds while it draws a whole frame.
         //
         // The platform does not know what the board's inputs are, so it forwards
         // its own `(code, event)` pair and the app decides. Both PRESS and CLICK
@@ -93,7 +94,13 @@ static void button_task(void *arg) {
             if (msg.ev == BSP_BTN_PRESS || msg.ev == BSP_BTN_CLICK) {
                 onInput((int32_t)msg.btn, (int32_t)msg.ev);
             }
-        } else {
+            continue;
+        }
+        if (!bsp_lvgl_lock(1000)) {
+            ESP_LOGW(TAG, "LVGL lock timeout, dropping event");
+            continue;
+        }
+        {
             // No subscriber: the buttons drive the focus ring, which is what
             // makes a paged UI usable with three buttons and no touchscreen.
             // CLICK only — acting on PRESS would move the ring on the way down

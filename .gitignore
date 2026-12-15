@@ -68,6 +68,9 @@ Thumbs.db
 *.png
 *.jpg
 !examples/*/public/**
+# Sprite sheets the device asset converter reads; the generated C is checked in
+# beside them, so these are the source of truth for a rebuild.
+!examples/lvgl-single-artifact/assets/src/**
 # ...but this one is a leftover reference screenshot, not a runtime asset
 # (nothing references it) — keep the stray capture out of the re-included tree.
 examples/fps/public/orig-screenshot.png

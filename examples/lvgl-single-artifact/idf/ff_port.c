@@ -27,13 +27,28 @@
  * mapped above it. Neither is knowable from inside the function — the stack a
  * collection runs on depends on which task called in (the GC also steps from
  * the LVGL task's timer callback), so ask FreeRTOS for that task's end.
+ *
+ * The handle must be the *current* task's, spelled out. `vTaskGetSnapshot`
+ * validates its argument with `portVALID_TCB_MEM`, which is
+ * `esp_ptr_internal(ptr) && esp_ptr_byte_accessible(ptr)` — both false for
+ * NULL — so passing NULL does not mean "me", it means "invalid" and returns
+ * pdFALSE. The fallback below then sets `top = sp`, the scan covers nothing,
+ * and the collector sees only the globals and the recent-allocation ring. A
+ * list array that lives solely in a caller's frame is then freed while the
+ * loop that owns it is still walking it: `items.length` reads the undefined
+ * sentinel out of the block's reused first word.
  */
 void ff_gc_stack_range(uint32_t **sp, uint32_t **top) {
     void *frame = __builtin_frame_address(0);
     *sp = (uint32_t *)frame;
 
     TaskSnapshot_t snap;
-    if (vTaskGetSnapshot(NULL, &snap) == pdTRUE && snap.pxEndOfStack != NULL) {
+    if (vTaskGetSnapshot(xTaskGetCurrentTaskHandle(), &snap) == pdTRUE &&
+        snap.pxEndOfStack != NULL) {
+        /* `pxEndOfStack` is the highest valid address of the stack (FreeRTOS
+         * documents it that way and sets it to `pxStack + depth - 1` for the
+         * downward-growing RISC-V port), which is the upper bound a scan from
+         * the current frame needs. */
         *top = (uint32_t *)snap.pxEndOfStack;
         return;
     }

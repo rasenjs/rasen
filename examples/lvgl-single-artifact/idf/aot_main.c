@@ -17,6 +17,7 @@
 #include "bsp_display.h"
 #include "bsp_pins.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "lvgl.h"
 
 static const char *TAG = "rasen";
@@ -54,6 +55,32 @@ void app_main(void) {
         ESP_LOGE(TAG, "LVGL init failed");
         return;
     }
+    // The idle task does not need to be watched on a board whose whole job is
+    // this UI.
+    //
+    // A scene that animates every frame keeps the LVGL task wanting the CPU:
+    // measured 46 ms a frame with 0.12 ms between them, so the port's own sleep
+    // is being bypassed and the IDLE task never runs. The task watchdog then
+    // reboots the chip every five seconds. That is not a hang — the UI is
+    // drawing the whole time — it is the watchdog reading "no idle" as "stuck".
+    //
+    // `idle_core_mask = 0` unsubscribes the idle task and leaves every explicit
+    // `esp_task_wdt_add` subscription intact, so a real hang in a task that
+    // opted in is still caught. The snake — which only redraws when something
+    // moves — never tripped this, which is why it only appeared with a scene
+    // that animates continuously.
+    {
+        static esp_task_wdt_config_t wdt_cfg = {
+            .timeout_ms = 5000,
+            .idle_core_mask = 0,
+            .trigger_panic = false,
+        };
+        esp_err_t werr = esp_task_wdt_reconfigure(&wdt_cfg);
+        if (werr != ESP_OK) {
+            ESP_LOGW(TAG, "watchdog reconfigure failed (%d); idle task stays watched", (int)werr);
+        }
+    }
+
     bsp_display_backlight(100);
 
     // The BSP runs LVGL in its own task. Every LVGL call from another task has

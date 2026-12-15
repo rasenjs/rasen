@@ -32,6 +32,9 @@ cp "$REPO/packages/lvgl/src/aot/runtime.ts" "$AOT/rasen_lvgl.ts"
 # generated app imports it by relative path.
 cp "$REPO/packages/lvgl/src/aot/canvas.ts" "$AOT/canvas.ts"
 cp "$REPO/packages/lvgl/src/aot/canvas-host.ts" "$AOT/canvas-host.ts"
+# The generated sprite-sheet ids, if the app uses them. A game imports
+# `./asset-ids`, so the module has to sit beside the lowered output.
+[ -f "$HERE/asset-ids.ts" ] && cp "$HERE/asset-ids.ts" "$AOT/asset-ids.ts"
 # The device scalar names (`i8`, `u8`, `i32`, `bool`, `str`, …) are ambient
 # declarations: FireflyTS accepts them with no import, so the TypeScript side
 # has to see them with no import too. Staged next to the app so the tree is
@@ -67,12 +70,16 @@ CANVAS_DST="$PASSPORT/components/rasen_canvas"
 mkdir -p "$CANVAS_DST/src" "$CANVAS_DST/include"
 cp "$REPO/packages/lvgl/native/canvas/rasen_canvas.cpp" "$CANVAS_DST/src/"
 cp "$REPO/packages/lvgl/native/canvas/rasen_canvas.h" "$CANVAS_DST/include/"
+# The sprite sheets. Regenerated from `assets/src/*.png` by
+# `assets/build-assets.py`; checked in so the device build needs no image tools.
+cp "$HERE/assets/generated/assets.c" "$CANVAS_DST/src/"
+cp "$HERE/assets/generated/assets.h" "$CANVAS_DST/include/"
 # The component registration used to live only in the device tree, which is
 # disposable: losing it cost a rebuild-from-scratch to rediscover. Generated
 # here so a clean checkout stages everything it needs.
 cat > "$CANVAS_DST/CMakeLists.txt" <<'CMAKE'
 idf_component_register(
-    SRCS "src/rasen_canvas.cpp"
+    SRCS "src/rasen_canvas.cpp" "src/assets.c"
     INCLUDE_DIRS "include"
     REQUIRES lvgl__lvgl lovyangfx esp_timer
 )

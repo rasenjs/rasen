@@ -10,19 +10,24 @@
  *   |---|---|
  *   | UP     | turn counter-clockwise |
  *   | DOWN   | turn clockwise |
- *   | OK     | start, or restart after a loss |
+ *   | OK     | start, pause/resume, or restart after a loss |
  *
- * ## Why the body is a buffer
+ * ## Why the body is `each` over a buffer
  *
- * The scene tree is built once, so the snake cannot be a list that grows. It is
- * a fixed pool of 16 segments, and the body lives in a `buffer` — a global
- * `.bss` array of i32 — because 16 positions are 16 numbers, not 16 signals.
+ * The body is a list, so it is written as one: `each` over the live prefix of a
+ * sixteen-slot pool. The pool exists because `each` keys its instances on the
+ * item object — a fresh `{ at: i }` per frame would look like a brand-new list
+ * on every tick and rebuild all sixteen rows. With stable identities a move
+ * only re-reads each row's getters, and only a length change adds or removes a
+ * row.
  *
- * A buffer is not reactive, so the segments would never redraw. `tick` is the
- * one signal that changes on every move, and each segment's getter reads it
- * before reading the buffer: the read is what subscribes the binding, and the
- * buffer read is what makes the value current. That is the whole trick, and it
- * is why the getters start with a bare `tick.value`.
+ * The positions themselves live in a `buffer` — a global `.bss` array of i32 —
+ * because sixteen positions are sixteen numbers, not sixteen signals. A buffer
+ * is not reactive, so the rows would never redraw on their own: `tick` is the
+ * one signal that changes on every move, and each row's getter reads it before
+ * reading the buffer. The read is what subscribes the binding, and the buffer
+ * read is what makes the value current. That is why the getters start with a
+ * bare `tick.value`.
  *
  * ## Why the clock is a tick, not a frame
  *
@@ -31,7 +36,7 @@
  * fixed interval, which keeps the speed independent of the render rate — the
  * same reason `flappy.tsx` runs its physics on a fixed step.
  */
-import { com } from '@rasenjs/core'
+import { com, each } from '@rasenjs/core'
 import { onInput } from 'fireflyts'
 import { run } from '@rasenjs/lvgl'
 import { requestFrame, screenWidth, screenHeight } from '@rasenjs/lvgl/host'
@@ -45,8 +50,33 @@ const H = screenHeight()
 const CELL = 16
 const COLS = 15
 const ROWS = 18
-const BOARD_Y = 32
+/** Height of the score bar; the board starts below it. */
+const HEADER_H = 32
+const BOARD_Y = HEADER_H
 const MAX_LEN = 16
+
+// ─── Palette ───────────────────────────────────────────────────────────────
+//
+// One place for the colours, so the scene below reads as shapes rather than as
+// hex literals. The board is a deep navy, the snake a lime ramp that dims
+// toward the tail, and the food a warm red that stands out against both.
+
+const C_HEADER = '#111C33'
+const C_RULE = '#1E3A5F'
+const C_BOARD = '#0E1730'
+const C_BOARD_EDGE = '#1E3A5F'
+const C_TEXT = '#E2E8F0'
+const C_TEXT_DIM = '#94A3B8'
+const C_HEAD = '#BEF264'
+const C_BODY_1 = '#A3E635'
+const C_BODY_2 = '#84CC16'
+const C_BODY_3 = '#65A30D'
+const C_BODY_4 = '#4D7C0F'
+const C_EYE = '#0B1026'
+const C_FOOD = '#F87171'
+const C_PAUSE = '#FBBF24'
+const C_OVER = '#F87171'
+const C_PANEL = '#060A18'
 
 // ─── This board's input ───────────────────────────────────────────────────
 //
@@ -70,6 +100,8 @@ const EVENT_PRESS = 0
 const score = ref(0)
 const started = ref(0)
 const over = ref(0)
+/** 1 while the game is paused. OK toggles it once the game is running. */
+const paused = ref(0)
 /** Current heading: 0 up, 1 right, 2 down, 3 left. */
 const dir = ref(1)
 /** The heading the next step will take; a turn is queued, not applied. */
@@ -126,9 +158,40 @@ function segY(i: number): number {
   return (body[i] / COLS) * CELL + BOARD_Y
 }
 
-function segOn(i: number): number {
-  return i < len.value ? 1 : 0
+/**
+ * Row identities for `each`.
+ *
+ * The pool is created once and never replaced. `each` keys its instances on the
+ * item object, so handing it a fresh `{ at: i }` every frame would make the
+ * diff see a brand-new list on every tick and rebuild all sixteen rows. With a
+ * stable pool a move only re-reads each row's getters; the diff matches the
+ * same objects and reuses the instances.
+ */
+interface Segment {
+  at: number
 }
+
+/**
+ * The list `each` renders: the live prefix of a sixteen-slot pool.
+ *
+ * The pool is created once, inside a factory, and captured by the returned
+ * getter. It cannot be a module-level array — this target only allows scalar
+ * globals — and it cannot be a local in the component body either, because the
+ * lowering hoists those back out to module level. A closure is the one place
+ * an array can live.
+ */
+function makeLiveSegments(): () => Segment[] {
+  const pool: Segment[] = []
+  for (let i = 0; i < 16; i++) pool.push({ at: i })
+  return () => {
+    tick.value
+    const out: Segment[] = []
+    for (let i = 0; i < len.value; i++) out.push(pool[i])
+    return out
+  }
+}
+
+const liveSegments = makeLiveSegments()
 
 function foodX(): number {
   return (food.value % COLS) * CELL
@@ -142,6 +205,50 @@ function scoreText(): string {
   return `SCORE ${score.value}`
 }
 
+/**
+ * The body colour for a segment.
+ *
+ * A ramp rather than a per-row opacity: the device applies alpha through a
+ * separate call, and four flat colours read the same at this size while
+ * costing nothing. The head is brightest so the direction is obvious.
+ */
+function segFill(i: number): string {
+  if (i === 0) return C_HEAD
+  if (i < 4) return C_BODY_1
+  if (i < 8) return C_BODY_2
+  if (i < 12) return C_BODY_3
+  return C_BODY_4
+}
+
+/**
+ * Eye position, `side` = +1 / -1 for the two sides of the head.
+ *
+ * The eyes sit at the front of the head, offset along the heading and then
+ * perpendicular to it, so they lead the snake instead of trailing it. Both
+ * getters read `tick` first — that read is what subscribes them.
+ */
+function eyeX(side: number): number {
+  tick.value
+  const fx = dirDx(dir.value)
+  const fy = dirDy(dir.value)
+  return segX(0) + CELL / 2 + fx * 3 - fy * side * 3
+}
+
+function eyeY(side: number): number {
+  tick.value
+  const fx = dirDx(dir.value)
+  const fy = dirDy(dir.value)
+  return segY(0) + CELL / 2 + fy * 3 + fx * side * 3
+}
+
+/** 1 while a message is on screen, so the board dims behind it. */
+function scrimOn(): number {
+  if (over.value !== 0) return 1
+  if (paused.value !== 0) return 1
+  if (started.value === 0) return 1
+  return 0
+}
+
 function showStart(): number {
   return started.value === 0 && over.value === 0 ? 1 : 0
 }
@@ -149,6 +256,39 @@ function showStart(): number {
 function showOver(): number {
   return over.value === 1 ? 1 : 0
 }
+
+function showPaused(): number {
+  return paused.value !== 0 && over.value === 0 ? 1 : 0
+}
+
+/**
+ * The overlay's two lines.
+ *
+ * One text node whose content changes, rather than one node per state. Every
+ * node in the tree is drawn every frame whether or not it is visible, and a
+ * text node is the most expensive shape on this surface — nine of them cost
+ * about 9 ms a frame, which is a third of the budget.
+ */
+function overlayTitle(): string {
+  if (over.value !== 0) return 'GAME OVER'
+  if (paused.value !== 0) return 'PAUSED'
+  if (started.value === 0) return 'SNAKE'
+  return ''
+}
+
+function overlayHint(): string {
+  if (over.value !== 0) return 'OK RESTART'
+  if (paused.value !== 0) return 'OK RESUME'
+  if (started.value === 0) return 'PRESS OK'
+  return ''
+}
+
+function overlayColor(): string {
+  if (over.value !== 0) return C_OVER
+  if (paused.value !== 0) return C_PAUSE
+  return C_HEAD
+}
+
 
 // ── Simulation ──────────────────────────────────────────────────────────
 
@@ -159,21 +299,36 @@ function onBody(cell: number): number {
   return 0
 }
 
+/**
+ * Put the food somewhere the player can actually reach.
+ *
+ * The interior only, never the border ring. A pellet in a corner forces the
+ * snake to thread two walls to reach it, which is where most losses come from
+ * and is not the interesting part of the game — and a pellet on the edge is
+ * also the one place the disc is clipped by the frame.
+ */
 function placeFood(): void {
+  const innerCols = COLS - 2
+  const innerRows = ROWS - 2
   for (let k = 0; k < 200; k++) {
-    const c = rnd(COLS * ROWS)
+    const cx = 1 + rnd(innerCols)
+    const cy = 1 + rnd(innerRows)
+    const c = cy * COLS + cx
     if (onBody(c) === 0) {
       food.value = c
       return
     }
   }
-  food.value = 0
+  // Every interior cell is occupied: the board is full, which only happens at
+  // the length cap. Park it in the middle rather than in a corner.
+  food.value = (ROWS / 2) * COLS + COLS / 2
 }
 
 function reset(): void {
   score.value = 0
   over.value = 0
   started.value = 0
+  paused.value = 0
   dir.value = 1
   nextDir.value = 1
   len.value = 3
@@ -191,6 +346,7 @@ function reset(): void {
 function step(): void {
   if (over.value !== 0) return
   if (started.value === 0) return
+  if (paused.value !== 0) return
 
   dir.value = nextDir.value
   const head = body[0]
@@ -210,13 +366,21 @@ function step(): void {
     }
   }
 
+  // The tail's old cell, kept for the growth case below. The shift overwrites
+  // it, and a segment that grows has to appear *there* — at the tail — not at
+  // whatever the new slot happened to hold. It held 0, which is the top-left
+  // cell, so the snake grew a block in the corner.
+  const oldTail = body[len.value - 1]
   for (let i = len.value - 1; i > 0; i--) {
     body[i] = body[i - 1]
   }
   body[0] = nc
 
   if (nc === food.value) {
-    if (len.value < MAX_LEN) len.value = len.value + 1
+    if (len.value < MAX_LEN) {
+      body[len.value] = oldTail
+      len.value = len.value + 1
+    }
     score.value = score.value + 1
     if (stepMs.value > 80) stepMs.value = stepMs.value - 6
     placeFood()
@@ -245,6 +409,9 @@ function advance(now: number): void {
   }
   let elapsed = now - lastMs.value
   lastMs.value = now
+  // Paused: the clock still advances, so resuming does not replay the pause as
+  // a burst of moves. Only the accumulator is left alone.
+  if (paused.value !== 0) return
   if (elapsed > 250) elapsed = 250
   accMs.value = accMs.value + elapsed
   let steps = 0
@@ -273,10 +440,22 @@ function loop(now: number): void {
 onInput((code: number, event: number): void => {
   if (event !== EVENT_PRESS) return
   if (code === BUTTON_OK) {
-    if (over.value !== 0) reset()
-    started.value = 1
+    // One button, three jobs, in the order a player expects them: clear the
+    // game-over screen, start a game that has not begun, otherwise pause.
+    if (over.value !== 0) {
+      reset()
+      return
+    }
+    if (started.value === 0) {
+      started.value = 1
+      return
+    }
+    paused.value = paused.value === 0 ? 1 : 0
     return
   }
+  // A turn while paused would be applied on resume, which is not what the
+  // player asked for — the press was meant to steer, and the game is stopped.
+  if (paused.value !== 0) return
   if (started.value === 0) started.value = 1
   if (code === BUTTON_UP) turn(-1)
   if (code === BUTTON_DOWN) turn(1)
@@ -285,9 +464,8 @@ onInput((code: number, event: number): void => {
 // ─── The scene ─────────────────────────────────────────────────────────────
 
 const App = com(() => {
-  // Lay out the opening position. The body lives in a `buffer`, which is
-  // zero-initialised, so without this the snake starts as three segments
-  // stacked on cell 0.
+  // The row identities `each` keys on, then the opening position. The body lives in a `buffer`, which is zero-initialised,
+  // so without `reset` the snake starts as three segments stacked on cell 0.
   reset()
 
   // Start the loop at mount. A bare call in the component body is emitted into
@@ -297,201 +475,115 @@ const App = com(() => {
   return (
     <div class="flex flex-col w-full h-full bg-gray-800">
       <canvas width={W} height={H}>
-        {/* Field. */}
-        <rect x={0} y={0} width={W} height={H} fill="#0B1026" />
-
-        {/* Food. */}
-        <rect
-          x={() => foodX()}
-          y={() => foodY()}
-          width={CELL - 2}
-          height={CELL - 2}
-          fill="#FF5252"
-        />
-
-        {/* Body: a fixed pool, hidden past the current length. */}
-        <rect
-          x={() => segX(0)}
-          y={() => segY(0)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(0)}
-        />
-        <rect
-          x={() => segX(1)}
-          y={() => segY(1)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(1)}
-        />
-        <rect
-          x={() => segX(2)}
-          y={() => segY(2)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(2)}
-        />
-        <rect
-          x={() => segX(3)}
-          y={() => segY(3)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(3)}
-        />
-        <rect
-          x={() => segX(4)}
-          y={() => segY(4)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(4)}
-        />
-        <rect
-          x={() => segX(5)}
-          y={() => segY(5)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(5)}
-        />
-        <rect
-          x={() => segX(6)}
-          y={() => segY(6)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(6)}
-        />
-        <rect
-          x={() => segX(7)}
-          y={() => segY(7)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(7)}
-        />
-        <rect
-          x={() => segX(8)}
-          y={() => segY(8)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(8)}
-        />
-        <rect
-          x={() => segX(9)}
-          y={() => segY(9)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(9)}
-        />
-        <rect
-          x={() => segX(10)}
-          y={() => segY(10)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(10)}
-        />
-        <rect
-          x={() => segX(11)}
-          y={() => segY(11)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(11)}
-        />
-        <rect
-          x={() => segX(12)}
-          y={() => segY(12)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(12)}
-        />
-        <rect
-          x={() => segX(13)}
-          y={() => segY(13)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(13)}
-        />
-        <rect
-          x={() => segX(14)}
-          y={() => segY(14)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(14)}
-        />
-        <rect
-          x={() => segX(15)}
-          y={() => segY(15)}
-          width={CELL - 1}
-          height={CELL - 1}
-          fill="#7CFC00"
-          opacity={() => segOn(15)}
-        />
-
-        {/* Score. */}
+        {/* Score bar. The header and the field tile the screen exactly, so
+            there is no page background underneath them: a third full-screen
+            fill is pure waste on a surface that is already the bottleneck. */}
+        <rect x={0} y={0} width={W} height={HEADER_H} fill={C_HEADER} />
+        <rect x={0} y={HEADER_H - 1} width={W} height={1} fill={C_RULE} />
         <text
-          x={8}
-          y={8}
+          x={10}
+          y={9}
           text={() => scoreText()}
           fontSize={16}
-          fill="#FFFFFF"
+          fill={C_TEXT}
+          textBaseline="top"
+        />
+        <text
+          x={W - 10}
+          y={11}
+          text={() => (showPaused() !== 0 ? 'PAUSED' : '')}
+          fontSize={12}
+          fill={C_PAUSE}
+          textAlign="right"
           textBaseline="top"
         />
 
-        {/* The board has no touchscreen and no on-screen affordance, so the
-            start condition has to be written down. */}
-        <text
-          x={W / 2}
-          y={140}
-          text="PRESS OK"
-          fontSize={16}
-          fill="#FFFFFF"
-          textAlign="center"
-          textBaseline="top"
-          opacity={() => showStart()}
-        />
-        <text
-          x={W / 2}
-          y={162}
-          text="UP/DOWN TURN"
-          fontSize={12}
-          fill="#9E9E9E"
-          textAlign="center"
-          textBaseline="top"
-          opacity={() => showStart()}
+        {/* Field. The frame is four thin rectangles rather than a stroked
+            rect: `strokeRect` runs the polygon rasteriser, which measured
+            14 ms a frame on this surface, while a `fillRect` is a row-wise
+            integer store. */}
+        <rect x={0} y={HEADER_H} width={W} height={H - HEADER_H} fill={C_BOARD} />
+        <rect x={0} y={HEADER_H} width={W} height={2} fill={C_BOARD_EDGE} />
+        <rect x={0} y={H - 2} width={W} height={2} fill={C_BOARD_EDGE} />
+        <rect x={0} y={HEADER_H} width={2} height={H - HEADER_H} fill={C_BOARD_EDGE} />
+        <rect x={W - 2} y={HEADER_H} width={2} height={H - HEADER_H} fill={C_BOARD_EDGE} />
+
+        {/* Food. A disc, because a square reads as another body segment. The
+            highlight is gone: a second circle is another path fill, and at
+            this size the flat disc already reads as an object. */}
+        <circle
+          x={() => foodX() + CELL / 2}
+          y={() => foodY() + CELL / 2}
+          radius={6}
+          fill={C_FOOD}
         />
 
-        {/* Game over. */}
-        <text
-          x={W / 2}
-          y={140}
-          text="GAME OVER"
-          fontSize={16}
-          fill="#FF5252"
-          textAlign="center"
-          textBaseline="top"
-          opacity={() => showOver()}
+        {/* Body. `each` over a stable pool: the row identities are created
+            once, so a move only re-reads each row's getter — the diff sees the
+            same objects and reuses the instances. Only a length change adds or
+            removes a row. */}
+        {each(
+          () => liveSegments(),
+          (seg: Segment) => (
+            <rect
+              x={() => segX(seg.at) + 1}
+              y={() => segY(seg.at) + 1}
+              width={CELL - 2}
+              height={CELL - 2}
+              fill={segFill(seg.at)}
+            />
+          )
+        )}
+
+        {/* Eyes. Two small squares rather than circles: a `fillRect` is a
+            row-wise integer store, a circle is a scanline path fill, and at
+            3 px the difference is invisible. They lead the snake because they
+            are placed from the heading. */}
+        <rect
+          x={() => eyeX(1) - 1}
+          y={() => eyeY(1) - 1}
+          width={3}
+          height={3}
+          fill={C_EYE}
+        />
+        <rect
+          x={() => eyeX(-1) - 1}
+          y={() => eyeY(-1) - 1}
+          width={3}
+          height={3}
+          fill={C_EYE}
+        />
+
+        {/* Messages. The scrim dims the field so the text is readable over a
+            snake that happens to be underneath it. */}
+        {/* A panel behind the message, not a full-board scrim: a 240x288
+            translucent fill is 69 120 blended pixels and measured 7 ms a
+            frame, while this 180x84 panel is a tenth of that and reads as a
+            dialog rather than a dimmed screen. */}
+        <rect
+          x={30}
+          y={118}
+          width={180}
+          height={() => scrimOn() * 84}
+          fill={C_PANEL}
         />
         <text
           x={W / 2}
-          y={162}
-          text="PRESS OK"
-          fontSize={12}
-          fill="#FFFFFF"
+          y={136}
+          text={() => overlayTitle()}
+          fontSize={24}
+          fill={() => overlayColor()}
           textAlign="center"
           textBaseline="top"
-          opacity={() => showOver()}
+        />
+        <text
+          x={W / 2}
+          y={172}
+          text={() => overlayHint()}
+          fontSize={14}
+          fill={C_TEXT_DIM}
+          textAlign="center"
+          textBaseline="top"
         />
       </canvas>
     </div>
