@@ -431,6 +431,27 @@ export class WebGPURenderer extends Renderer {
   private writeCursor = 0
   private indexWriteCursor = 0
 
+  /**
+   * Clean-stream bookkeeping — the same contract the GL backend implements.
+   *
+   * A spine run's uv / packed-color / index bytes are static in steady state
+   * (the pose only rewrites positions), and the producer declares that per
+   * mesh (`unchangedUv` / `unchangedColor` / `unchangedIndices`). Without the
+   * skip the WebGPU path re-uploads all four streams every frame — 3× the
+   * bytes the GL path moves (15.6 MB vs 5.1 MB at 200 instances) and ~1.5 ms
+   * of extra frame time.
+   *
+   * Keyed by the frame cursor offset (the WebGPU analogue of GL's vBase): the
+   * cursor resets every frame, so in steady state a run lands at the same
+   * offset and the record proves the GPU still holds its bytes.
+   */
+  private sealedVertexStreams = new Map<number, { vCount: number; epoch: number; uvValid: boolean; colValid: boolean }>()
+  private sealedIndexStreams = new Map<number, { iCount: number; epoch: number }>()
+  /** Bumped whenever the vertex buffers are reallocated — all content is gone. */
+  private vertexBufferEpoch = 0
+  /** Bumped whenever the index buffer is reallocated. */
+  private indexBufferEpoch = 0
+
   /** Buffers replaced by a mid-frame capacity growth. A recorded command
    * buffer may still reference the old one (WebGPU checks liveness at SUBMIT
    * time, not record time), so they are destroyed only after the next
@@ -677,6 +698,9 @@ export class WebGPURenderer extends Renderer {
     // one — so it stays a valid all-zero stream at any capacity.
     this.zeroTexIndexBuffer = alloc(this.zeroTexIndexBuffer, verts * TEXINDEX_STRIDE)
     this.vertexCapacityBytes = verts * POS_STRIDE
+    // Fresh buffers hold nothing — every clean-stream record is stale.
+    this.vertexBufferEpoch++
+    this.sealedVertexStreams.clear()
   }
 
   /** The GPU index buffer follows the base's indexCapacity watermark AND
@@ -692,6 +716,8 @@ export class WebGPURenderer extends Renderer {
       usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
     })
     this.indexBufferBytes = cap
+    this.indexBufferEpoch++
+    this.sealedIndexStreams.clear()
   }
 
   /**
@@ -743,7 +769,29 @@ export class WebGPURenderer extends Renderer {
     const textures = [first.textures[0]] as (GPUTexture | null)[]
     const b = BLEND[first.blendMode]
 
-    const { firstIndex, baseVertex } = this.uploadStaging(vBase, vCount, iBase, iCount)
+    // Clean-stream declarations: the upload covers the whole run, so the skip
+    // is only valid when EVERY item in it declares the stream unchanged (the
+    // same run-vs-item rule the GL backend applies).
+    let allUvUnchanged = true
+    let allColUnchanged = true
+    let allIdxUnchanged = true
+    for (let k = start; k < end; k++) {
+      const s = items[k].sealed!
+      if (s.unchangedUv !== true) allUvUnchanged = false
+      if (s.unchangedColor !== true) allColUnchanged = false
+      if (s.unchangedIndices !== true) allIdxUnchanged = false
+      if (!allUvUnchanged && !allColUnchanged && !allIdxUnchanged) break
+    }
+
+    const { firstIndex, baseVertex } = this.uploadStaging(
+      vBase,
+      vCount,
+      iBase,
+      iCount,
+      allUvUnchanged,
+      allColUnchanged,
+      allIdxUnchanged
+    )
     // Sealed (fast-lane) ranges are opaque meshes; they always write depth.
     this.pass().setPipeline(this.pipeline(b, first.premultiplied, false, true, true))
     this.pass().setBindGroup(0, this.bindGroup(textures, first.skipTonemap))
@@ -1713,7 +1761,15 @@ export class WebGPURenderer extends Renderer {
    * range at the index cursor; the draw targets both via firstIndex and
    * baseVertex = cursor - vBase. Fast-lane producers never stage texIndices
    * (the staging slot may hold stale legacy values) — always write 0. */
-  private uploadStaging(vBase: number, vCount: number, iBase: number, iCount: number): DrawRange {
+  private uploadStaging(
+    vBase: number,
+    vCount: number,
+    iBase: number,
+    iCount: number,
+    allUvUnchanged = false,
+    allColUnchanged = false,
+    allIdxUnchanged = false
+  ): DrawRange {
     const st = this.getStaging()
     this.ensureBufferCapacity(vCount)
     const base = this.writeCursor
@@ -1723,13 +1779,39 @@ export class WebGPURenderer extends Renderer {
     // next producer without disturbing this upload.
     const q = this.device.queue
     const vEnd = vBase + vCount
+
+    // Clean-stream skip: a run whose items all declare a stream unchanged
+    // keeps the bytes the GPU already holds at this cursor offset. Positions
+    // are always uploaded (the pose rewrites them every frame), so they double
+    // as the liveness proof that the record is still the current occupant.
+    const vrec = this.sealedVertexStreams.get(base)
+    const vertexKnown =
+      vrec !== undefined && vrec.vCount === vCount && vrec.epoch === this.vertexBufferEpoch
+    const skipUv = allUvUnchanged && vertexKnown && vrec!.uvValid
+    const skipCol = allColUnchanged && vertexKnown && vrec!.colValid
+
     q.writeBuffer(this.posBuffer!, base * POS_STRIDE, st.positions!.subarray(vBase * 3, vEnd * 3) as unknown as GPUAllowSharedBufferSource)
-    q.writeBuffer(
-      this.colBufferPacked!,
-      base * COL_PACKED_STRIDE,
-      st.packedColors!.subarray(vBase * 4, vEnd * 4) as unknown as GPUAllowSharedBufferSource
-    )
-    q.writeBuffer(this.uvBuffer!, base * UV_STRIDE, st.uvs!.subarray(vBase * 2, vEnd * 2) as unknown as GPUAllowSharedBufferSource)
+    if (!skipCol) {
+      q.writeBuffer(
+        this.colBufferPacked!,
+        base * COL_PACKED_STRIDE,
+        st.packedColors!.subarray(vBase * 4, vEnd * 4) as unknown as GPUAllowSharedBufferSource
+      )
+    }
+    if (!skipUv) {
+      q.writeBuffer(this.uvBuffer!, base * UV_STRIDE, st.uvs!.subarray(vBase * 2, vEnd * 2) as unknown as GPUAllowSharedBufferSource)
+    }
+    if (vrec === undefined || !vertexKnown) {
+      this.sealedVertexStreams.set(base, {
+        vCount,
+        epoch: this.vertexBufferEpoch,
+        uvValid: !skipUv,
+        colValid: !skipCol,
+      })
+    } else {
+      vrec.uvValid = true
+      vrec.colValid = true
+    }
     // Normals are absent by contract (fast-lane producers carry none) and
     // texIndex is 0 for a single-texture run — both stay in the buffers'
     // zero-initialized state via the shared zero stream bound at draw time.
@@ -1738,7 +1820,13 @@ export class WebGPURenderer extends Renderer {
     const firstIndex = this.indexWriteCursor
     this.indexWriteCursor += iCount
     this.growIndexBuffer(this.indexWriteCursor)
-    this.device.queue.writeBuffer(this.indexBuffer!, firstIndex * 4, indices.buffer as ArrayBuffer, iBase * 4, iCount * 4)
+    const irec = this.sealedIndexStreams.get(firstIndex)
+    const indexKnown =
+      irec !== undefined && irec.iCount === iCount && irec.epoch === this.indexBufferEpoch
+    if (!(allIdxUnchanged && indexKnown)) {
+      q.writeBuffer(this.indexBuffer!, firstIndex * 4, indices.buffer as ArrayBuffer, iBase * 4, iCount * 4)
+      this.sealedIndexStreams.set(firstIndex, { iCount, epoch: this.indexBufferEpoch })
+    }
     return { firstIndex, baseVertex: base - vBase }
   }
 
@@ -1784,7 +1872,28 @@ export class WebGPURenderer extends Renderer {
       for (let i = 0; i < indexCount; i++) trivial[i] = base + i
       this.device.queue.writeBuffer(this.indexBuffer!, firstIndex * 4, trivial.buffer as ArrayBuffer)
     }
+    // A legacy group writes at the frame cursor, which can overlap a sealed
+    // run's range from the previous frame — those records are stale now.
+    this.invalidateSealedVertexRange(base, vCount)
+    this.invalidateSealedIndexRange(firstIndex, indexCount)
     return { firstIndex, baseVertex: base }
+  }
+
+  /** A legacy upload wrote vertices over [base, base + vCount). */
+  private invalidateSealedVertexRange(base: number, vCount: number): void {
+    for (const [b, rec] of this.sealedVertexStreams) {
+      if (b >= base && b < base + vCount) {
+        rec.uvValid = false
+        rec.colValid = false
+      }
+    }
+  }
+
+  /** A legacy upload wrote indices over [firstIndex, firstIndex + iCount). */
+  private invalidateSealedIndexRange(firstIndex: number, iCount: number): void {
+    for (const [f] of this.sealedIndexStreams) {
+      if (f >= firstIndex && f < firstIndex + iCount) this.sealedIndexStreams.delete(f)
+    }
   }
 
   /**

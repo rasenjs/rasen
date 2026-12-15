@@ -279,6 +279,42 @@ describe('WebGPURenderer deferred-queue semantics', () => {
     expect(indexWrites.length).toBe(1)
   })
 
+  it('skips re-uploading unchanged uv/color/index streams', () => {
+    const tex = device.createTexture({ size: { width: 1, height: 1 }, format: 'rgba8unorm', usage: 0 })
+    const drawOnce = (unchanged: boolean): void => {
+      hooks.beginFrame()
+      hooks.drawWorld()
+      stageSealedMesh(renderer, tex, 0)
+      const item = lastSealedItem(renderer)
+      item.sealed!.unchangedUv = unchanged
+      item.sealed!.unchangedColor = unchanged
+      item.sealed!.unchangedIndices = unchanged
+      // flush() draws the run and resets the staging watermark, exactly like
+      // a real frame.
+      renderer.flush()
+      hooks.endFrame()
+    }
+
+    // Count only vertex/index stream writes — the frame's uniform uploads are
+    // not part of the clean-stream contract.
+    const streamWrites = (): number =>
+      device.queue.writes.filter(
+        (w) => (w.buffer.desc.usage & (GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX)) !== 0
+      ).length
+
+    // First frame: nothing is known yet, so every stream is uploaded.
+    drawOnce(true)
+    const afterFirst = streamWrites()
+    // Second frame: the run declares uv/color/index unchanged — only the
+    // positions (always rewritten by the pose) are uploaded.
+    drawOnce(true)
+    expect(streamWrites() - afterFirst).toBe(1)
+
+    // A run that does NOT declare them unchanged uploads all four streams.
+    drawOnce(false)
+    expect(streamWrites() - afterFirst).toBe(1 + 4)
+  })
+
   it('two sealed runs in one frame use disjoint index regions', () => {
     hooks.beginFrame()
     hooks.drawWorld()
