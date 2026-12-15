@@ -295,15 +295,21 @@ export function each<T extends object, N = unknown>(
             // receiver a fresh `any` load, and `map.set` then compiles to a
             // dynamic member call (`dictGetStr` + `ff$callM`) rather than the
             // static `ff$mapSet` — one bound native closure allocated per row.
-            rowStack.push(items[i])
-            rowStack.push(
-              createItem(items[i], i, targetHost, batch ? null : endAnchor!)
-            )
-            const base = rowStack.length - 2
-            const key = rowStack[base] as T
-            const value = rowStack[base + 1] as Instance<N>
-            rowStack.length = base
-            instanceMap.set(key, value)
+            const base = rowStack.length
+            try {
+              rowStack.push(items[i])
+              rowStack.push(
+                createItem(items[i], i, targetHost, batch ? null : endAnchor!)
+              )
+              const key = rowStack[base] as T
+              const value = rowStack[base + 1] as Instance<N>
+              instanceMap.set(key, value)
+            } finally {
+              // Unwind even when a row throws: `rowStack` is module-level, so
+              // an entry left behind would keep the item and its instance alive
+              // for the rest of the process.
+              rowStack.length = base
+            }
           }
           batch?.flush(node, endAnchor!)
         }
