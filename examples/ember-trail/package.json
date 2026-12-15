@@ -1,0 +1,27 @@
+{
+  "name": "@rasenjs/examples-ember-trail",
+  "version": "0.1.0",
+  "description": "Ember Trail — an endless three-lane runner recreated with Rasen.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "deploy": "vite build && npx vercel deploy dist --prod --project ember-trail --archive=tgz"
+  },
+  "dependencies": {
+    "@rasenjs/animation": "workspace:*",
+    "@rasenjs/compiler": "workspace:*",
+    "@rasenjs/core": "workspace:*",
+    "@rasenjs/dom": "workspace:*",
+    "@rasenjs/gfx": "workspace:*",
+    "@rasenjs/math": "workspace:*",
+    "@rasenjs/reactive-signals": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.3",
+    "vite": "^5.0.7"
+  }
+}

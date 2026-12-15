@@ -1,0 +1,301 @@
+/* Ember Trail HUD — the original's overlay, translated to class names. */
+
+.ember-root {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: #ffb175;
+  color: #fff;
+  font: bold 14px Arial, sans-serif;
+  touch-action: none;
+  user-select: none;
+}
+
+.ember-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ember-header {
+  position: fixed;
+  top: 4vh;
+  left: 3vw;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font: italic 1000 clamp(20px, 2.2vw, 36px) Arial, sans-serif;
+  letter-spacing: -1px;
+  text-shadow: 0 2px 5px #60112755;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ember-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/*
+ * "by ⭕ Rasen.js" — one anchor, so the logo and the words are a single hit
+ * target. The header is pointer-events: none (it must not eat swipes), so the
+ * link opts back in.
+ */
+.ember-by {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 2px;
+  padding: 2px 6px 2px 2px;
+  border-radius: 999px;
+  pointer-events: auto;
+  text-decoration: none;
+  color: inherit;
+  font: 600 clamp(11px, 0.95vw, 15px) Arial, sans-serif;
+  font-style: normal;
+  letter-spacing: 0.2px;
+  opacity: 0.82;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+
+.ember-by:hover,
+.ember-by:focus-visible {
+  opacity: 1;
+  background-color: #ffffff26;
+  outline: none;
+}
+
+.ember-by-label {
+  opacity: 0.75;
+}
+
+.ember-by-logo {
+  display: block;
+  width: clamp(14px, 1.15vw, 18px);
+  height: clamp(14px, 1.15vw, 18px);
+  filter: drop-shadow(0 1px 2px #60112744);
+}
+
+.ember-by-name {
+  font-weight: 800;
+}
+
+.ember-header svg {
+  filter: drop-shadow(0 2px 3px #60112733);
+}
+
+.ember-logo {
+  display: block;
+  width: 50px;
+  height: 46px;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  filter: drop-shadow(0 2px 3px #60112733);
+}
+
+.ember-score {
+  position: fixed;
+  top: 4vh;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 46px;
+  padding: 0 21px;
+  border: 1px solid #fff5;
+  border-radius: 30px;
+  background: #21192edb;
+  color: #ffda72;
+  font: italic 900 27px Arial, sans-serif;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ember-score-label {
+  color: #fff;
+  font: 700 14px Arial, sans-serif;
+}
+
+.ember-icon {
+  position: fixed;
+  right: 3vw;
+  top: 4vh;
+  width: 46px;
+  height: 46px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  background: #21192eca;
+  border: 1px solid #fff5;
+  color: #fff;
+  border-radius: 40px;
+  backdrop-filter: blur(8px);
+  z-index: 2;
+}
+
+.ember-icon:hover {
+  background: #461e32;
+}
+
+.ember-pause::before {
+  content: '';
+  width: 5px;
+  height: 16px;
+  border-inline: 4px solid;
+}
+
+.ember-pause.play::before {
+  border: 9px solid transparent;
+  border-left: 14px solid #fff;
+  width: 0;
+  height: 0;
+  transform: translateX(6px);
+}
+
+.ember-sound {
+  right: calc(3vw + 54px);
+}
+
+.ember-sound-icon {
+  display: block;
+  width: 23px;
+  height: 23px;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  pointer-events: none;
+}
+
+.ember-footer {
+  position: fixed;
+  bottom: 4vh;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 20px;
+  white-space: nowrap;
+  font-size: 13px;
+  background: #21192eca;
+  border: 1px solid #fff5;
+  border-radius: 40px;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ember-footer kbd {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid #fff7;
+  background: #fff2;
+  font: bold 14px Arial, sans-serif;
+}
+
+.ember-footer b {
+  margin-left: 4px;
+}
+
+.ember-msg {
+  position: fixed;
+  top: 38%;
+  width: 100%;
+  text-align: center;
+  font: italic 900 38px Arial, sans-serif;
+  text-shadow: 0 2px 8px #351530;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/*
+ * The burn overlay: a procedural flame canvas (see src/flame.ts) stretched over
+ * the viewport. `screen` blending makes it read as light rather than paint, and
+ * the blur turns the 192x108 field into heat haze.
+ */
+.ember-flame {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+  mix-blend-mode: screen;
+  filter: blur(7px) saturate(1.35);
+}
+
+.ember-end {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(#1f10242b, #210e21a8);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  text-shadow: 0 3px 12px #26142680;
+  z-index: 3;
+}
+
+.ember-end strong {
+  font: italic 1000 clamp(42px, 8vw, 90px) / 1 Arial, sans-serif;
+  letter-spacing: -0.05em;
+}
+
+.ember-result {
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+}
+
+.ember-total {
+  color: #ffda72;
+  font: italic 900 32px Arial, sans-serif;
+  margin-left: 10px;
+}
+
+.ember-reason {
+  font-size: 20px;
+  letter-spacing: 3px;
+}
+
+.ember-retry {
+  position: static;
+  width: auto;
+  height: 52px;
+  padding: 0 28px;
+  font: bold 17px Arial, sans-serif;
+  background: #e54a23;
+  border: 1px solid #fff5;
+  border-radius: 40px;
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 5px 20px #32122445;
+}
+
+.ember-retry:hover {
+  background: #ff6231;
+}
+
+@media (max-width: 640px) {
+  .ember-score {
+    left: 3vw;
+    top: calc(4vh + 53px);
+    translate: 0;
+    height: 36px;
+    font-size: 22px;
+    padding: 0 15px;
+  }
+  .ember-header svg,
+  .ember-logo {
+    width: 38px;
+    height: 35px;
+  }
+  .ember-footer {
+    padding: 9px 14px;
+  }
+}
