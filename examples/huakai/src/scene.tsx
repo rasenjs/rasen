@@ -1,17 +1,18 @@
 /**
- * The 3D scene — yard, board, marks, pots, gardener, petals and particles.
+ * The 3D scene — the garden, its props and the gardener.
  *
- * Everything is a Rasen `<mesh>` under one `<canvas>` with an orthographic
- * camera. The board (flagstones + brick walls) is baked into two merged
- * geometries per level; the pots and the gardener are dynamic (the bloom morph
- * and the skinned rig write into their vertex buffers each frame).
+ * The scene is a tree of business components: `OuterWorld` (grass, stream,
+ * trees), `Yard` (house, table, pump, vegetable rows), `Board` (flagstones
+ * and brick walls), `GoalMark`, `Pot`, `Gardener`, `FloatingPetals`,
+ * `BlobShadows`, `RouteDots`, `PathDots` and `BloomParticles`. Each one owns
+ * its own meshes; `Scene` only lays them out under the camera.
  */
 
 import { com, type Mountable } from '@rasenjs/core'
 import { each, type CameraConfig, type BitmapSource } from '@rasenjs/gfx'
 import type { Geo } from './geo'
 import type { Models } from './models'
-import type { Pot, Mark } from './pots'
+import type { Pot as PotState, Mark } from './pots'
 import type { GardenerRig } from './rig'
 import type { Particles } from './particles'
 import type { View } from './actor'
@@ -109,7 +110,7 @@ export interface DotMarker {
 
 export interface SceneRefs {
   view: View
-  pots: Pot[]
+  pots: PotState[]
   marks: Mark[]
   rig: GardenerRig
   particles: Particles
@@ -137,6 +138,179 @@ export interface SceneProps {
   pathEnd: () => DotMarker | null
 }
 
+// --- world ------------------------------------------------------------------
+
+/** The world outside the yard — grass terrain, stream, trees and stones. */
+function OuterWorld(props: { meshes: () => EnvMesh[] }) {
+  return (
+    <>
+      {each(props.meshes, (m) => (
+        <mesh geometry={m.geo} vertexColors={m.geo.colors} castShadow={m.castShadow} />
+      ))}
+    </>
+  )
+}
+
+/** The yard around the board — house, table, pump, vegetable rows. */
+function Yard(props: { nodes: () => YardNode[] }) {
+  return (
+    <>
+      {each(props.nodes, (node) => {
+        // Bind to locals: the compiler wraps member expressions in getters,
+        // which would mark the mesh dynamic and re-upload it every frame.
+        const x = node.x, y = node.y, z = node.z
+        const sx = node.sx, sy = node.sy, sz = node.sz
+        const speckle = node.name === 'Base' ? 1.48 : undefined
+        return (
+          <mesh
+            geometry={node.geo}
+            vertexColors={node.geo.colors}
+            texture={node.texture}
+            textureOptions={SRGB_TEXTURE}
+            x={x}
+            y={y}
+            z={z}
+            scaleX={sx}
+            scaleY={sy}
+            scaleZ={sz}
+            speckle={speckle}
+            castShadow
+          />
+        )
+      })}
+    </>
+  )
+}
+
+/** The board — flagstones and brick walls. */
+function Board(props: { floor: () => Geo; walls: () => Geo }) {
+  return (
+    <>
+      <mesh
+        geometry={props.floor}
+        vertexColors={() => props.floor().colors}
+        speckle={0.87}
+        castShadow={false}
+      />
+      <mesh
+        geometry={props.walls}
+        vertexColors={() => props.walls().colors}
+        speckle={1.12}
+        castShadow
+      />
+    </>
+  )
+}
+
+// --- props ------------------------------------------------------------------
+
+/** One goal mark — the flower seal that appears when a pot blooms on it. */
+function GoalMark(props: { mark: Mark }) {
+  const mark = props.mark
+  return (
+    <group
+      x={mark.x}
+      y={0.007}
+      z={mark.z}
+      scaleX={() => 0.865 * mark.scale}
+      scaleY={1}
+      scaleZ={() => 0.865 * mark.scale}
+    >
+      <mesh
+        geometry={mark.targetGeo}
+        vertexColors={mark.targetGeo.colors}
+        visible={() => !mark.sealVisible}
+        castShadow={false}
+      />
+      <mesh
+        geometry={mark.sealGeo}
+        vertexColors={mark.sealGeo.colors}
+        visible={() => mark.sealVisible}
+        castShadow={false}
+      />
+    </group>
+  )
+}
+
+/** One pot — the vessel plus the bud→peony bloom morph. */
+function Pot(props: { pot: PotState }) {
+  const pot = props.pot
+  return (
+    <group
+      x={() => pot.view.x}
+      y={() => pot.view.y}
+      z={() => pot.view.z}
+      scaleX={0.82}
+      scaleY={0.82}
+      scaleZ={0.82}
+    >
+      <mesh
+        geometry={() => pot.vesselGeo}
+        vertexColors={() => pot.vesselGeo.colors}
+        castShadow={false}
+      />
+      <mesh
+        geometry={() => pot.morphGeo}
+        vertexColors={() => pot.morphGeo.colors}
+        visible={() => pot.amount > 0 && pot.amount < 1}
+        castShadow={false}
+      />
+    </group>
+  )
+}
+
+/** The gardener — the skinned body plus the three brocade meshes. */
+function Gardener(props: { view: () => View; rig: () => GardenerRig }) {
+  return (
+    <group
+      x={() => props.view().actor.x}
+      y={() => props.view().actor.y}
+      z={() => props.view().actor.z}
+      rotationY={() => props.view().actor.rotationY}
+    >
+      <mesh
+        geometry={() => props.rig().colorGeo}
+        vertexColors={() => props.rig().colorGeo.colors}
+        castShadow={false}
+      />
+      {each(
+        () => props.rig().brocadeGeos,
+        (geo, i) => (
+          <mesh
+            geometry={geo}
+            texture={() => props.rig().brocadeTextures[i]}
+            textureOptions={SRGB_TEXTURE}
+            castShadow={false}
+          />
+        )
+      )}
+    </group>
+  )
+}
+
+/** The bloom burst — petals and sparks. */
+function BloomParticles(props: { particles: () => Particles }) {
+  return (
+    <>
+      <mesh
+        geometry={() => props.particles().petalGeo}
+        vertexColors={() => props.particles().petalGeo.colors}
+        visible={() => props.particles().petalGeo.vertices.length > 0}
+        castShadow={false}
+      />
+      <mesh
+        geometry={() => props.particles().sparkGeo}
+        vertexColors={() => props.particles().sparkGeo.colors}
+        unlit
+        visible={() => props.particles().sparkGeo.vertices.length > 0}
+        castShadow={false}
+      />
+    </>
+  )
+}
+
+// --- ambience ---------------------------------------------------------------
+
 /** The 26 floating petals — one `<mesh>` each, driven by the clock. */
 function FloatingPetals(props: {
   time: () => number
@@ -155,6 +329,7 @@ function FloatingPetals(props: {
             geometry={PETAL_GEO}
             fill={PETAL_FILL}
             visible={props.visible}
+            castShadow={false}
             x={() =>
               (i % 2 ? 1 : -1) * (edge() + 0.74 * petal.x - 0.33) +
               0.35 * Math.cos(petal.x + phase() * 7)
@@ -175,7 +350,7 @@ function FloatingPetals(props: {
 }
 
 /** Soft contact shadows under the gardener and the pots. */
-function BlobShadows(props: { view: () => View; pots: () => Pot[] }) {
+function BlobShadows(props: { view: () => View; pots: () => PotState[] }) {
   return (
     <>
       <mesh
@@ -208,34 +383,39 @@ function BlobShadows(props: { view: () => View; pots: () => Pot[] }) {
   )
 }
 
+// --- markers ----------------------------------------------------------------
+
 /** Route markers — a yellow plane and a green ring on every reachable cell. */
 function RouteDots(props: { markers: () => DotMarker[] }) {
   return (
     <>
-      {each(props.markers, (m) => (
-        <>
-          <mesh
-            geometry={DOT_PLANE}
-            fill={ROUTE_PLANE_FILL}
-            unlit
-            depthWrite={false}
-            opacity={0.32}
-            x={m.x}
-            y={0.023}
-            z={m.z}
-          />
-          <mesh
-            geometry={DOT_RING}
-            fill={ROUTE_RING_FILL}
-            unlit
-            depthWrite={false}
-            opacity={0.94}
-            x={m.x}
-            y={0.025}
-            z={m.z}
-          />
-        </>
-      ))}
+      {each(props.markers, (m) => {
+        const x = m.x, z = m.z
+        return (
+          <>
+            <mesh
+              geometry={DOT_PLANE}
+              fill={ROUTE_PLANE_FILL}
+              unlit
+              depthWrite={false}
+              opacity={0.32}
+              x={x}
+              y={0.023}
+              z={z}
+            />
+            <mesh
+              geometry={DOT_RING}
+              fill={ROUTE_RING_FILL}
+              unlit
+              depthWrite={false}
+              opacity={0.94}
+              x={x}
+              y={0.025}
+              z={z}
+            />
+          </>
+        )
+      })}
     </>
   )
 }
@@ -244,17 +424,20 @@ function RouteDots(props: { markers: () => DotMarker[] }) {
 function PathDots(props: { markers: () => DotMarker[]; end: () => DotMarker | null }) {
   return (
     <>
-      {each(props.markers, (m) => (
-        <mesh
-          geometry={DOT_DISC}
-          fill={PATH_DOT_FILL}
-          unlit
-          depthWrite={false}
-          x={m.x}
-          y={0.029}
-          z={m.z}
-        />
-      ))}
+      {each(props.markers, (m) => {
+        const x = m.x, z = m.z
+        return (
+          <mesh
+            geometry={DOT_DISC}
+            fill={PATH_DOT_FILL}
+            unlit
+            depthWrite={false}
+            x={x}
+            y={0.029}
+            z={z}
+          />
+        )
+      })}
       <mesh
         geometry={DOT_END}
         fill={PATH_END_FILL}
@@ -268,6 +451,8 @@ function PathDots(props: { markers: () => DotMarker[]; end: () => DotMarker | nu
     </>
   )
 }
+
+// --- scene ------------------------------------------------------------------
 
 export const Scene = com((props: SceneProps): Mountable<HTMLElement> => {
   const s = () => props.scene()
@@ -306,156 +491,25 @@ export const Scene = com((props: SceneProps): Mountable<HTMLElement> => {
         },
       }}
     >
-      {/* Outer world — grass terrain, stream, trees, stones */}
-      {each(
-        () => s().env,
-        (m) => (
-          <mesh
-            geometry={m.geo}
-            vertexColors={m.geo.colors}
-            castShadow={m.castShadow}
-          />
-        )
-      )}
+      <OuterWorld meshes={() => s().env} />
+      <Yard nodes={() => s().yard} />
+      <Board floor={() => s().floorGeo} walls={() => s().wallGeo} />
 
-      {/* Yard — 10 nodes repositioned per level */}
-      {each(
-        () => s().yard,
-        (node) => (
-          <mesh
-            geometry={node.geo}
-            vertexColors={node.geo.colors}
-            texture={node.texture}
-            textureOptions={SRGB_TEXTURE}
-            x={node.x}
-            y={node.y}
-            z={node.z}
-            scaleX={node.sx}
-            scaleY={node.sy}
-            scaleZ={node.sz}
-            speckle={node.name === 'Base' ? 1.48 : undefined}
-            castShadow
-          />
-        )
-      )}
-
-      {/* Board — merged flagstones + brick walls */}
-      <mesh
-        geometry={() => s().floorGeo}
-        vertexColors={() => s().floorGeo.colors}
-        speckle={0.87}
-      />
-      <mesh
-        geometry={() => s().wallGeo}
-        vertexColors={() => s().wallGeo.colors}
-        speckle={1.12}
-        castShadow
-      />
-
-      {/* Goal marks */}
       {each(
         () => s().marks,
-        (mark) => (
-          <group
-            x={mark.x}
-            y={0.007}
-            z={mark.z}
-            scaleX={() => 0.865 * mark.scale}
-            scaleY={1}
-            scaleZ={() => 0.865 * mark.scale}
-          >
-            <mesh
-              geometry={mark.targetGeo}
-              vertexColors={mark.targetGeo.colors}
-              visible={() => !mark.sealVisible}
-            />
-            <mesh
-              geometry={mark.sealGeo}
-              vertexColors={mark.sealGeo.colors}
-              visible={() => mark.sealVisible}
-            />
-          </group>
-        )
+        (mark) => <GoalMark mark={mark} />
       )}
-
-      {/* Pots */}
       {each(
         () => s().pots,
-        (pot) => (
-          <group
-            x={() => pot.view.x}
-            y={() => pot.view.y}
-            z={() => pot.view.z}
-            scaleX={0.82}
-            scaleY={0.82}
-            scaleZ={0.82}
-          >
-            <mesh
-              geometry={() => pot.vesselGeo}
-              vertexColors={() => pot.vesselGeo.colors}
-              castShadow
-            />
-            <mesh
-              geometry={() => pot.morphGeo}
-              vertexColors={() => pot.morphGeo.colors}
-              visible={() => pot.amount > 0 && pot.amount < 1}
-              castShadow
-            />
-          </group>
-        )
+        (pot) => <Pot pot={pot} />
       )}
+      <Gardener view={() => s().view} rig={() => s().rig} />
 
-      {/* Gardener — skinned meshes */}
-      <group
-        x={() => s().view.actor.x}
-        y={() => s().view.actor.y}
-        z={() => s().view.actor.z}
-        rotationY={() => s().view.actor.rotationY}
-      >
-        <mesh
-          geometry={() => s().rig.colorGeo}
-          vertexColors={() => s().rig.colorGeo.colors}
-          castShadow
-        />
-        {each(
-          () => s().rig.brocadeGeos,
-          (geo, i) => (
-            <mesh
-              geometry={geo}
-              texture={() => s().rig.brocadeTextures[i]}
-              textureOptions={SRGB_TEXTURE}
-              castShadow
-            />
-          )
-        )}
-      </group>
-
-      {/* Floating petals — 26 small ellipsoids drifting in the wind */}
-      <FloatingPetals
-        time={time}
-        level={() => s().level}
-        visible={() => !reduced()}
-      />
-
-      {/* Blob shadows — soft contact shadows under the gardener and pots */}
+      <FloatingPetals time={time} level={() => s().level} visible={() => !reduced()} />
       <BlobShadows view={() => s().view} pots={() => s().pots} />
-
-      {/* Route / path markers */}
       <RouteDots markers={routeMarkers} />
       <PathDots markers={pathMarkers} end={pathEnd} />
-
-      {/* Bloom particles */}
-      <mesh
-        geometry={() => s().particles.petalGeo}
-        vertexColors={() => s().particles.petalGeo.colors}
-        visible={() => s().particles.petalGeo.vertices.length > 0}
-      />
-      <mesh
-        geometry={() => s().particles.sparkGeo}
-        vertexColors={() => s().particles.sparkGeo.colors}
-        unlit
-        visible={() => s().particles.sparkGeo.vertices.length > 0}
-      />
+      <BloomParticles particles={() => s().particles} />
     </canvas>
   )
 })
