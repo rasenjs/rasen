@@ -78,7 +78,6 @@ const App = com((props: AppProps) => {
     const pitch = player.pitch.value
     const fwd = forwardVector(yaw, pitch)
     return {
-      type: 'perspective',
       x: ep.x, y: ep.y, z: ep.z,
       target: { x: ep.x + fwd.x, y: ep.y + fwd.y, z: ep.z + fwd.z },
       fov: Math.PI / 3,

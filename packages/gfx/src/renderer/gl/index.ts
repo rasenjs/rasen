@@ -13,7 +13,7 @@
 import type { Gl2Context, GlContext } from '../../node'
 import { ShaderProgram, DEFAULT_VERTEX_SHADER, DEFAULT_FRAGMENT_SHADER, DEFAULT_VERTEX_SHADER_ES3, DEFAULT_FRAGMENT_SHADER_ES3 } from './shader'
 import { Mat4x4f, mat4x4f, multiplyMat4x4 } from '@rasenjs/math'
-import { createTexture as createGLTexture, type TextureOptions } from '../../utils'
+import { createTexture as createGLTexture, type BitmapSource, type TextureOptions } from '../../utils'
 import {
   MATERIAL_BUILTIN_UNIFORMS,
   Renderer,
@@ -168,7 +168,12 @@ export class WebGLRenderer extends Renderer {
   private shadowMapLoc: WebGLUniformLocation | null = null
   private shadowMatrixLoc: WebGLUniformLocation | null = null
   private useShadowLoc: WebGLUniformLocation | null = null
+  private speckleLoc: WebGLUniformLocation | null = null
+  private speckleStrengthLoc: WebGLUniformLocation | null = null
+  /** World-space surface-grain texture (see RenderContextOptions.speckle). */
+  private speckleTexture: WebGLTexture | null = null
   private skipTonemapLoc: WebGLUniformLocation | null = null
+  private useTonemapLoc: WebGLUniformLocation | null = null
   private srgbOutLoc: WebGLUniformLocation | null = null
   private alphaCutoffLoc: WebGLUniformLocation | null = null
   private fogColorLoc: WebGLUniformLocation | null = null
@@ -186,6 +191,7 @@ export class WebGLRenderer extends Renderer {
   private fogDensityValue = 0
   private fogPostValue = false
   private srgbOutValue = false
+  private useTonemapValue = true
 
   private glOptions: {
     batching: boolean
@@ -276,6 +282,19 @@ export class WebGLRenderer extends Renderer {
        * (`srgbToLinear`).
        */
       colorSpace?: 'linear' | 'srgb'
+      /**
+       * Tone mapping applied before the output transfer. `'aces'` (default) is
+       * the filmic curve; `'none'` skips it, matching a three.js scene that
+       * leaves `toneMapping` at `NoToneMapping` (the sRGB output curve still
+       * applies).
+       */
+      toneMapping?: 'aces' | 'none'
+      /**
+       * World-space surface-grain texture (a tileable noise bitmap). Meshes
+       * opt in with the `speckle` strength prop; the shader samples this
+       * texture at two scales and modulates the albedo.
+       */
+      speckle?: BitmapSource
     } = {}
   ) {
     super(options)
@@ -331,7 +350,10 @@ export class WebGLRenderer extends Renderer {
     this.shadowMapLoc = this.shader.getUniformLocation('u_shadowMap')
     this.shadowMatrixLoc = this.shader.getUniformLocation('u_shadowMatrix')
     this.useShadowLoc = this.shader.getUniformLocation('u_useShadow')
+    this.speckleLoc = this.shader.getUniformLocation('u_speckle')
+    this.speckleStrengthLoc = this.shader.getUniformLocation('u_speckleStrength')
     this.skipTonemapLoc = this.shader.getUniformLocation('u_skipTonemap')
+    this.useTonemapLoc = this.shader.getUniformLocation('u_useTonemap')
     this.srgbOutLoc = this.shader.getUniformLocation('u_srgbOut')
     this.alphaCutoffLoc = this.shader.getUniformLocation('u_alphaCutoff')
     this.fogColorLoc = this.shader.getUniformLocation('u_fogColor')
@@ -344,6 +366,21 @@ export class WebGLRenderer extends Renderer {
     // WebGL2 only — the ES 1.00 program has no sampler array (and minimal GL
     // mocks report fake locations for unknown uniforms).
     if (this.gl2 && this.textureArrayLoc) this.gl2.uniform1iv(this.textureArrayLoc, [0, 1, 2, 3])
+    // World-space surface grain: one shared tileable noise texture, sampled by
+    // the fragment shader at two scales (see RenderContextOptions.speckle).
+    if (options.speckle) {
+      this.speckleTexture = createGLTexture(gl, options.speckle, {
+        wrapS: gl.REPEAT,
+        wrapT: gl.REPEAT,
+        minFilter: gl.LINEAR_MIPMAP_LINEAR,
+        magFilter: gl.LINEAR,
+      })
+      const speckleUnit = this.gl2 ? 14 : 2
+      gl.activeTexture(gl.TEXTURE0 + speckleUnit)
+      gl.bindTexture(gl.TEXTURE_2D, this.speckleTexture)
+      if (this.speckleLoc) gl.uniform1i(this.speckleLoc, speckleUnit)
+      gl.activeTexture(gl.TEXTURE0)
+    }
     const lightDir = options.lighting?.direction ?? [-0.906308, 0.323744, -0.271654]
     const ambient = options.lighting?.ambient ?? [0.66, 0.7, 0.76]
     this.lightDirValue = [lightDir[0], lightDir[1], lightDir[2]]
@@ -374,6 +411,8 @@ export class WebGLRenderer extends Renderer {
     if (this.useFogLoc) gl.uniform1i(this.useFogLoc, this.fogEnabled ? 1 : 0)
     this.srgbOutValue = options.colorSpace === 'srgb'
     if (this.srgbOutLoc) gl.uniform1i(this.srgbOutLoc, this.srgbOutValue ? 1 : 0)
+    this.useTonemapValue = options.toneMapping !== 'none'
+    if (this.useTonemapLoc) gl.uniform1i(this.useTonemapLoc, this.useTonemapValue ? 1 : 0)
 
     this.setupWebGL()
 
@@ -979,11 +1018,11 @@ export class WebGLRenderer extends Renderer {
     // the main view sampling that shadow map. Only layer 0 (world) casts
     // shadows — overlays (weapon) do not.
     if (this.shadowRenderer && this.shadowMatrix) {
-      // Only opaque world geometry (layer 0) casts shadows — exclude
-      // background/skybox items (depthWrite === false).
-      const items = this.getBatchItems()
-        .filter((it) => (it.layer ?? 0) === 0 && it.depthWrite !== false && it.castShadow !== false)
-      this.shadowRenderer.render(items, this.shadowMatrix)
+      // Every caster submitted this frame — not the remaining batchItems: the
+      // batch flushes mid-traversal once the pending vertex count crosses
+      // maxBatchSize, so large meshes (a yard, a terrain) would otherwise be
+      // drawn and released before the shadow pass runs.
+      this.shadowRenderer.render(this.shadowCasters, this.shadowMatrix)
       this.gl.viewport(0, 0, this.gl.canvas.width, this.gl.canvas.height)
       this.setShadowMap(this.shadowRenderer.getDepthTexture(), this.shadowMatrix)
     } else {
@@ -1047,6 +1086,7 @@ export class WebGLRenderer extends Renderer {
       gl.uniform1i(this.useShadowLoc, 0)
     }
     if (this.skipTonemapLoc) gl.uniform1i(this.skipTonemapLoc, first.skipTonemap ? 1 : 0)
+    if (this.speckleStrengthLoc) gl.uniform1f(this.speckleStrengthLoc, items[start].speckleStrength ?? 0)
 
     // Fast-lane groups draw through the packedColor VAO variant (the color
     // staging is RGBA8). Fast-lane producers don't carry normals; a future
@@ -1229,6 +1269,7 @@ export class WebGLRenderer extends Renderer {
     // Skybox / background items keep their original colours (skip ACES).
     const skipTonemap = items.every((it) => it.skipTonemap === true)
     if (this.skipTonemapLoc) gl.uniform1i(this.skipTonemapLoc, skipTonemap ? 1 : 0)
+    if (this.speckleStrengthLoc) gl.uniform1f(this.speckleStrengthLoc, items[0]?.speckleStrength ?? 0)
 
     // Fog is a group-level flag (part of mergedGroupKey), so every item here
     // agrees: a mesh that opted out never shares a draw with a fogged one.
@@ -1777,5 +1818,17 @@ export type RenderContextOptions = {
    * (`srgbToLinear`).
    */
   colorSpace?: 'linear' | 'srgb'
+  /**
+   * Tone mapping applied before the output transfer. `'aces'` (default) is the
+   * filmic curve; `'none'` skips it, matching a three.js scene that leaves
+   * `toneMapping` at `NoToneMapping` (the sRGB output curve still applies).
+   */
+  toneMapping?: 'aces' | 'none'
+  /**
+   * World-space surface-grain texture (a tileable noise bitmap). Meshes opt in
+   * with the `speckle` strength prop; the shader samples this texture at two
+   * scales and modulates the albedo.
+   */
+  speckle?: BitmapSource
 }
 

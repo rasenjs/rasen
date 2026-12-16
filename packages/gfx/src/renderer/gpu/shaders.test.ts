@@ -52,7 +52,9 @@ describe('uniform block layout (engine pipeline)', () => {
     // vec3 aligns to 16, so ground starts at 272 rather than 268.
     expect(FRAME_LAYOUT.ground).toBe(272)
     expect(FRAME_LAYOUT.sun).toBe(284)
-    expect(FRAME_LAYOUT.byteLength).toBe(288)
+    expect(FRAME_LAYOUT.useTonemap).toBe(288)
+    expect(FRAME_LAYOUT.speckleStrength).toBe(292)
+    expect(FRAME_LAYOUT.byteLength).toBe(304)
     expect(FRAME_LAYOUT.byteLength % 16).toBe(0)
   })
 
@@ -77,6 +79,8 @@ describe('uniform block layout (engine pipeline)', () => {
       'srgbOut',
       'ground',
       'sun',
+      'useTonemap',
+      'speckleStrength',
     ])
   })
 
@@ -110,6 +114,9 @@ describe('WGSL / GLSL parity', () => {
       'u_shadowMatrix': 'shadowMatrix',
       'u_useShadow': 'useShadow',
       'u_skipTonemap': 'skipTonemap',
+      'u_useTonemap': 'useTonemap',
+      'u_speckle': 'u_speckle',
+      'u_speckleStrength': 'speckleStrength',
       'u_alphaCutoff': 'alphaCutoff',
       'u_fogColor': 'fogColor',
       'u_fogDensity': 'fogDensity',

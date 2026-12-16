@@ -121,6 +121,8 @@ translationOnly?: boolean
 packedColor?: Uint8Array | { r: number; g: number; b: number; a: number }
 /** Alpha below this is discarded instead of blended; 0 disables the test. */
 alphaCutoff?: number
+/** World-space surface-grain strength (0 = off; needs the renderer's speckle texture). */
+speckleStrength?: number
 }
 
 /**

@@ -104,7 +104,6 @@ export function orthoCameraFromTile(
   // The eye sits back along the view direction: yaw 45 degrees, above the ground.
   const cosElevation = Math.cos(elevation)
   return {
-    type: 'orthographic',
     x: target.x + distance * Math.sin(yaw) * cosElevation,
     y: target.y + distance * Math.sin(elevation),
     z: target.z + distance * Math.cos(yaw) * cosElevation,

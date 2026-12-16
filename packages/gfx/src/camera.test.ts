@@ -1,6 +1,6 @@
 /**
  * Camera types: 2D, perspective and orthographic configs resolve to the right
- * projection, and the legacy flat configs (no `type`) still infer correctly.
+ * projection — `fov` implies perspective, `target` implies orthographic.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -33,15 +33,10 @@ describe('cameraType', () => {
     expect(cameraType({ x: 0, y: 0, z: 5, target: { x: 0, y: 0, z: 0 } })).toBe('orthographic')
   })
 
-  it('honours an explicit type', () => {
-    expect(cameraType({ type: 'orthographic', x: 0, y: 0, z: 5, target: { x: 0, y: 0, z: 0 } })).toBe('orthographic')
-    expect(cameraType({ type: 'perspective', x: 0, y: 0, z: 5, fov: 1 })).toBe('perspective')
-  })
-
   it('isLookAtCamera is true for both 3D types', () => {
     expect(isLookAtCamera({ x: 0, y: 0, zoom: 1 })).toBe(false)
-    expect(isLookAtCamera({ type: 'perspective', fov: 1 })).toBe(true)
-    expect(isLookAtCamera({ type: 'orthographic', target: { x: 0, y: 0, z: 0 } })).toBe(true)
+    expect(isLookAtCamera({ fov: 1 })).toBe(true)
+    expect(isLookAtCamera({ target: { x: 0, y: 0, z: 0 } })).toBe(true)
   })
 })
 
@@ -54,7 +49,7 @@ describe('computeCameraMatrix', () => {
 
   it('perspective: the target lands at the screen center', () => {
     const at = ndc(
-      { type: 'perspective', x: 0, y: 0, z: 10, target: { x: 0, y: 0, z: 0 }, fov: Math.PI / 3 },
+      { x: 0, y: 0, z: 10, target: { x: 0, y: 0, z: 0 }, fov: Math.PI / 3 },
       { x: 0, y: 0, z: 0 }
     )
     expect(at.x).toBeCloseTo(0, 5)
@@ -63,7 +58,6 @@ describe('computeCameraMatrix', () => {
 
   it('orthographic: explicit bounds map to the NDC edges', () => {
     const config: CameraConfig = {
-      type: 'orthographic',
       x: 0, y: 0, z: 10,
       target: { x: 0, y: 0, z: 0 },
       left: -4, right: 4, top: 3, bottom: -3,
@@ -77,7 +71,6 @@ describe('computeCameraMatrix', () => {
 
   it('orthographic: zoom divides the explicit bounds', () => {
     const config: CameraConfig = {
-      type: 'orthographic',
       x: 0, y: 0, z: 10,
       target: { x: 0, y: 0, z: 0 },
       left: -4, right: 4, top: 3, bottom: -3,
@@ -89,7 +82,6 @@ describe('computeCameraMatrix', () => {
 
   it('orthographic: bounds are derived from distance when not given', () => {
     const config: CameraConfig = {
-      type: 'orthographic',
       x: 0, y: 0, z: 10,
       target: { x: 0, y: 0, z: 0 },
     }

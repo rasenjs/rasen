@@ -16,7 +16,7 @@
  * main pass recomputes it from `lightMatrix · worldPos`.
  */
 
-import type { BatchItem } from '../base'
+import type { ShadowCaster } from '../base'
 
 const SHADER = `
 struct Light {
@@ -122,7 +122,7 @@ export class GpuShadowMap {
    * on the CPU here because the pass has a single uniform (the light matrix)
    * and a single draw — per-item model matrices would need dynamic offsets.
    */
-  render(encoder: GPUCommandEncoder, items: BatchItem[], lightMatrix: Float32Array): void {
+  render(encoder: GPUCommandEncoder, items: ShadowCaster[], lightMatrix: Float32Array): void {
     if (items.length === 0) return
 
     let totalVerts = 0

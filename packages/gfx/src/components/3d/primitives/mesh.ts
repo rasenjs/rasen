@@ -51,6 +51,12 @@ export interface MeshProps extends CommonDrawProps, TransformProps {
   fog?: MaybeRef<boolean | undefined>
   /** Cast into the shadow map (default true). Off for particles. */
   castShadow?: MaybeRef<boolean | undefined>
+  /**
+   * World-space surface-grain strength (0 = off). Needs the renderer's
+   * `speckle` texture; the shader samples it at two scales and modulates the
+   * albedo.
+   */
+  speckle?: MaybeRef<number | undefined>
   /** Blend mode for translucent geometry. */
   blendMode?: MaybeRef<BlendMode | undefined>
   /**
@@ -167,6 +173,7 @@ export const mesh: Component3D<MeshProps> = (props: MeshProps) => {
         depthWrite: unref(props.depthWrite),
         fog: unref(props.fog),
         castShadow: unref(props.castShadow),
+        speckleStrength: unref(props.speckle),
         indices: geo.indices,
         // Derived, never declared: a node whose transform and draw props are
         // all plain values, sitting under a branch that is also static, is
@@ -185,6 +192,7 @@ export const mesh: Component3D<MeshProps> = (props: MeshProps) => {
       unref(props.depthWrite),
       unref(props.fog),
       unref(props.castShadow),
+      unref(props.speckle),
       unref(props.blendMode),
       unref(props.unlit),
       unref(props.x),

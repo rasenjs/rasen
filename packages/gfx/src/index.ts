@@ -11,13 +11,7 @@ export {
   hasRenderContext,
   type RenderContextOptions,
 } from './renderer/gl/index'
-export type {
-  CameraConfig,
-  CameraType,
-  Camera2DConfig,
-  PerspectiveCameraConfig,
-  OrthographicCameraConfig,
-} from './camera'
+export type { CameraConfig, CameraType } from './camera'
 
 export { orthoCameraFromTile, transformForTile } from './iso'
 export type { IsoTileSize, IsoModelPlacement } from './iso'

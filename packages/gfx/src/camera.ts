@@ -1,36 +1,38 @@
 /**
  * Camera configuration — intrinsic to the canvas, not a child component.
  *
- * A camera is described by a flat config discriminated on `type`:
+ * A single flat config serves both 2D and 3D. 2D is the degenerate form of
+ * 3D: `z=0`, no target, orthographic. Moving from 2D to 3D only ADDS fields,
+ * never changes the shape. x/y mean the same thing in both modes: "the world
+ * point that lands at the screen center".
  *
- * - `'2d'` (default) — orthographic over the visible world rect
- *   `[x ± W/2zoom] × [y ± H/2zoom]`. `x`/`y` are the world point at the screen
- *   center, `zoom` is the ortho scale.
- * - `'perspective'` — 3D look-at view with a vertical `fov`.
- * - `'orthographic'` — 3D look-at view with an orthographic projection. Bounds
- *   come from `left`/`right`/`top`/`bottom` when given (three.js
- *   OrthographicCamera convention), otherwise from eye-to-target distance and
- *   `zoom`.
+ * ## 2D mode (default)
  *
- * `type` may be omitted for backward compatibility: `fov` implies perspective,
- * `target` implies orthographic, neither implies 2D.
+ * `x`/`y` = pan (the world point at the screen center), `zoom` = ortho scale.
+ * Omitting the camera prop entirely defaults to `{ x: 0, y: 0, zoom: 1 }`.
  *
  * ```tsx
  * <canvas camera={{ x: 100, y: -50, zoom: 1.5 }}>
  *   <spine skeleton={data} />
  * </canvas>
+ * ```
  *
+ * ## 3D look-at mode
+ *
+ * `target` and/or `fov` switch to lookAt view. With `fov` → perspective;
+ * without → orthographic (bounds inferred from eye-to-target distance, or
+ * taken from `left`/`right`/`top`/`bottom` when given).
+ *
+ * ```tsx
  * <canvas camera={{
- *   type: 'perspective',
  *   x: 0, y: 300, z: 500,
  *   target: { x: 0, y: 0, z: 0 },
- *   fov: Math.PI / 3,
+ *   fov: Math.PI / 3
  * }}>
  *   <mesh geometry={...} />
  * </canvas>
  *
  * <canvas camera={{
- *   type: 'orthographic',
  *   x: 0, y: 30, z: 20,
  *   target: { x: 0, y: 0, z: 0 },
  *   left: -8, right: 8, top: 5, bottom: -5,
@@ -55,66 +57,32 @@ function toVec3(v: Vec3Input): Vec3f {
 }
 
 // ---------------------------------------------------------------------------
-// Camera types
+// Flat camera config (shared by 2D and 3D)
 // ---------------------------------------------------------------------------
 
-/** Projection type of a camera config. */
-export type CameraType = '2d' | 'perspective' | 'orthographic'
-
-/** 2D orthographic camera (default). */
-export interface Camera2DConfig {
-  type?: '2d'
-  /** World X at the screen center. */
+export interface CameraConfig {
+  /** Camera world X. 2D: pan (world point at screen center). 3D: eye X. */
   x?: number
-  /** World Y at the screen center. */
+  /** Camera world Y. 2D: pan. 3D: eye Y. */
   y?: number
-  /** Orthographic zoom. Default 1. */
-  zoom?: number
-}
-
-/** 3D perspective camera. */
-export interface PerspectiveCameraConfig {
-  type: 'perspective'
-  /** Eye world X. */
-  x?: number
-  /** Eye world Y. */
-  y?: number
-  /** Eye world Z. */
+  /** Camera world Z. 2D: leave 0. 3D: eye Z (into the screen). Default 0. */
   z?: number
-  /** Look-at target in world space. Default origin. */
+  /** Orthographic zoom. Shared by 2D and 3D-ortho (three.js convention). Default 1. */
+  zoom?: number
+  /** Look-at target in world space. Presence switches to lookAt view. */
   target?: Vec3Input
+  /** Vertical FOV in radians. Presence switches to perspective projection. */
+  fov?: number
   /** Up vector for lookAt. Default (0, 1, 0). */
   up?: Vec3Input
-  /** Vertical FOV in radians. */
-  fov: number
-  /** Near clip plane. Default 0.1. */
+  /** Near clip plane (3D). Default 0.1. */
   near?: number
-  /** Far clip plane. Default 1000. */
+  /** Far clip plane (3D). Default 1000. */
   far?: number
-}
-
-/** 3D orthographic camera. */
-export interface OrthographicCameraConfig {
-  type: 'orthographic'
-  /** Eye world X. */
-  x?: number
-  /** Eye world Y. */
-  y?: number
-  /** Eye world Z. */
-  z?: number
-  /** Look-at target in world space. Default origin. */
-  target?: Vec3Input
-  /** Up vector for lookAt. Default (0, 1, 0). */
-  up?: Vec3Input
-  /** Near clip plane. Default 0.1. */
-  near?: number
-  /** Far clip plane. Default 1000. */
-  far?: number
-  /** Orthographic zoom, applied on top of the bounds. Default 1. */
-  zoom?: number
   /**
    * Explicit orthographic bounds (three.js OrthographicCamera convention).
-   * When omitted, bounds are derived from eye-to-target distance and `zoom`.
+   * Only used by the 3D orthographic camera (target present, no fov); when
+   * omitted, bounds are derived from eye-to-target distance and `zoom`.
    */
   left?: number
   right?: number
@@ -122,20 +90,18 @@ export interface OrthographicCameraConfig {
   bottom?: number
 }
 
-/** Camera configuration — a discriminated union on `type`. */
-export type CameraConfig = Camera2DConfig | PerspectiveCameraConfig | OrthographicCameraConfig
+/** Projection type of a camera config. */
+export type CameraType = '2d' | 'perspective' | 'orthographic'
 
 /**
  * Resolve the projection type of a camera config.
  *
- * Explicit `type` wins; otherwise `fov` implies perspective, `target` implies
- * orthographic, and neither implies 2D.
+ * `fov` implies perspective, `target` implies orthographic, neither implies 2D.
  */
 export function cameraType(c: CameraConfig | undefined): CameraType {
   if (!c) return '2d'
-  if (c.type) return c.type
-  if ('fov' in c && c.fov != null) return 'perspective'
-  if ('target' in c && c.target != null) return 'orthographic'
+  if (c.fov != null) return 'perspective'
+  if (c.target != null) return 'orthographic'
   return '2d'
 }
 
@@ -166,10 +132,9 @@ export function computeCameraMatrix(
   const type = cameraType(config)
 
   if (type === '2d') {
-    const c = (config ?? {}) as Camera2DConfig
-    const x = c.x ?? 0
-    const y = c.y ?? 0
-    const zoom = c.zoom ?? 1
+    const x = config?.x ?? 0
+    const y = config?.y ?? 0
+    const zoom = config?.zoom ?? 1
 
     const halfW = canvasWidth / (2 * zoom)
     const halfH = canvasHeight / (2 * zoom)
@@ -183,7 +148,7 @@ export function computeCameraMatrix(
   }
 
   // 3D look-at mode
-  const c = config as PerspectiveCameraConfig | OrthographicCameraConfig
+  const c = config!
   const eye = vec3f(c.x ?? 0, c.y ?? 0, c.z ?? 0)
   const target = toVec3(c.target ?? { x: 0, y: 0, z: 0 })
   const up = c.up ? toVec3(c.up) : vec3f(0, 1, 0)
@@ -194,18 +159,17 @@ export function computeCameraMatrix(
   const view = Mat4x4f.lookAt(eye, target, up)
 
   if (type === 'perspective') {
-    const projection = Mat4x4f.perspective((c as PerspectiveCameraConfig).fov, aspect, near, far)
+    const projection = Mat4x4f.perspective(c.fov!, aspect, near, far)
     return { projection, view }
   }
 
   // Orthographic
-  const o = c as OrthographicCameraConfig
-  const zoom = o.zoom ?? 1
-  if (o.left != null && o.right != null && o.top != null && o.bottom != null) {
+  const zoom = c.zoom ?? 1
+  if (c.left != null && c.right != null && c.top != null && c.bottom != null) {
     // Explicit bounds (three.js OrthographicCamera convention: zoom divides).
     const projection = Mat4x4f.ortho(
-      o.left / zoom, o.right / zoom,
-      o.bottom / zoom, o.top / zoom,
+      c.left / zoom, c.right / zoom,
+      c.bottom / zoom, c.top / zoom,
       near, far
     )
     return { projection, view }

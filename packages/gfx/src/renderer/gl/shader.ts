@@ -212,8 +212,17 @@ uniform bool u_fogPost;
 
 uniform sampler2D u_shadowMap;
 uniform mat4 u_shadowMatrix;
+/** World-space surface grain (see the speckle block in main). */
+uniform sampler2D u_speckle;
+uniform float u_speckleStrength;
 uniform bool u_useShadow;
 uniform bool u_skipTonemap;
+/**
+ * Apply the ACES filmic curve before the output transfer. Set by the
+ * toneMapping: 'none' render option to match a three.js scene that leaves
+ * tone mapping off (the sRGB output curve still applies).
+ */
+uniform bool u_useTonemap;
 /**
  * Write the standard sRGB transfer curve instead of the historical 1/1.15
  * gamma lift. Set by the colorSpace: 'srgb' render option; the host is then
@@ -236,17 +245,19 @@ void main() {
   float alpha = base.a * v_color.a;
   if (u_alphaCutoff > 0.0 && alpha < u_alphaCutoff) discard;
 
-  if (u_useLighting) {
-    vec3 n = normalize(v_normal);
-    vec3 l = normalize(u_lightDir);
-    float diff = max(dot(n, l), 0.0);
-    // Hemisphere ambient: the sky colour on upward faces, the ground bounce on
-    // downward ones. With ground == ambient and sun == 0.8 this is exactly the
-    // old flat ambient + 0.8 * diff, so existing scenes are unchanged.
-    vec3 hemi = mix(u_ground, u_ambient, 0.5 + 0.5 * n.y);
-    color *= hemi + u_sun * diff;
+  // World-space surface grain: two samples of the speckle texture at
+  // different scales modulate the albedo (the original's Wa material hook).
+  if (u_speckleStrength > 0.0) {
+    vec2 uvStrata = v_worldPos.xz + v_worldPos.y * vec2(0.424, 0.876);
+    vec3 grain = texture2D(u_speckle, uvStrata * 0.34).rgb - 0.5;
+    float worn = texture2D(u_speckle, uvStrata * 0.052).r - 0.5;
+    color *= 1.0 + u_speckleStrength * (0.194 * grain.r + 0.24 * grain.g + 0.58 * grain.b + 0.17 * worn);
   }
 
+  // Shadow factor: 1 = lit, 0 = fully shadowed. Shadows block the sun only —
+  // the hemisphere ambient still reaches the surface (three.js / physically
+  // based shadowing).
+  float shadowFactor = 1.0;
   if (u_useShadow) {
     vec4 sp = u_shadowMatrix * vec4(v_worldPos, 1.0);
     vec3 ndc = sp.xyz / sp.w;
@@ -256,8 +267,6 @@ void main() {
       // Small bias — the ortho depth range is ~200 world units, so a bias of
       // 0.001 in [0,1] depth = ~0.2 units (enough for acne, not hiding shadows).
       float bias = 0.001;
-      // PCF 5x5 soft shadows (Godot uses PCF shadow filtering by default).
-      // Wider tap spacing for softer, less "mosaic" edges.
       float shadow = 0.0;
       // 3x3 taps with a wider spacing: the same penumbra as the old 5x5 for
       // 9 samples instead of 25. The shadow lookup is the single most
@@ -270,10 +279,19 @@ void main() {
           shadow += (sd < cur - bias) ? 0.0 : 1.0;
         }
       }
-      shadow /= 9.0;
-      // Lighter shadow (matches Godot shadow_opacity 0.75 → ~0.72 kept lit).
-      color *= 0.72 + 0.28 * shadow;
+      shadowFactor = shadow / 9.0;
     }
+  }
+
+  if (u_useLighting) {
+    vec3 n = normalize(v_normal);
+    vec3 l = normalize(u_lightDir);
+    float diff = max(dot(n, l), 0.0);
+    // Hemisphere ambient: the sky colour on upward faces, the ground bounce on
+    // downward ones. With ground == ambient and sun == 0.8 this is exactly the
+    // old flat ambient + 0.8 * diff, so existing scenes are unchanged.
+    vec3 hemi = mix(u_ground, u_ambient, 0.5 + 0.5 * n.y);
+    color *= hemi + u_sun * diff * shadowFactor;
   }
 
   // Exponential-squared fog. u_useFog is a per-group uniform so a distant
@@ -292,7 +310,9 @@ void main() {
   // Slight gamma lift after ACES to match the original's bright ground.
   if (!u_skipTonemap) {
     color = clamp(color, 0.0, 1.0);
-    color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+    if (u_useTonemap) {
+      color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+    }
     if (u_srgbOut) {
       color = mix(
         color * 12.92,
@@ -388,8 +408,17 @@ uniform bool u_fogPost;
 
 uniform sampler2D u_shadowMap;
 uniform mat4 u_shadowMatrix;
+/** World-space surface grain (see the speckle block in main). */
+uniform sampler2D u_speckle;
+uniform float u_speckleStrength;
 uniform bool u_useShadow;
 uniform bool u_skipTonemap;
+/**
+ * Apply the ACES filmic curve before the output transfer. Set by the
+ * toneMapping: 'none' render option to match a three.js scene that leaves
+ * tone mapping off (the sRGB output curve still applies).
+ */
+uniform bool u_useTonemap;
 /**
  * Write the standard sRGB transfer curve instead of the historical 1/1.15
  * gamma lift. Set by the colorSpace: 'srgb' render option; the host is then
@@ -424,17 +453,19 @@ void main() {
   float alpha = base.a * v_color.a;
   if (u_alphaCutoff > 0.0 && alpha < u_alphaCutoff) discard;
 
-  if (u_useLighting) {
-    vec3 n = normalize(v_normal);
-    vec3 l = normalize(u_lightDir);
-    float diff = max(dot(n, l), 0.0);
-    // Hemisphere ambient: the sky colour on upward faces, the ground bounce on
-    // downward ones. With ground == ambient and sun == 0.8 this is exactly the
-    // old flat ambient + 0.8 * diff, so existing scenes are unchanged.
-    vec3 hemi = mix(u_ground, u_ambient, 0.5 + 0.5 * n.y);
-    color *= hemi + u_sun * diff;
+  // World-space surface grain: two samples of the speckle texture at
+  // different scales modulate the albedo (the original's Wa material hook).
+  if (u_speckleStrength > 0.0) {
+    vec2 uvStrata = v_worldPos.xz + v_worldPos.y * vec2(0.424, 0.876);
+    vec3 grain = texture(u_speckle, uvStrata * 0.34).rgb - 0.5;
+    float worn = texture(u_speckle, uvStrata * 0.052).r - 0.5;
+    color *= 1.0 + u_speckleStrength * (0.194 * grain.r + 0.24 * grain.g + 0.58 * grain.b + 0.17 * worn);
   }
 
+  // Shadow factor: 1 = lit, 0 = fully shadowed. Shadows block the sun only —
+  // the hemisphere ambient still reaches the surface (three.js / physically
+  // based shadowing).
+  float shadowFactor = 1.0;
   if (u_useShadow) {
     vec4 sp = u_shadowMatrix * vec4(v_worldPos, 1.0);
     vec3 ndc = sp.xyz / sp.w;
@@ -444,8 +475,6 @@ void main() {
       // Small bias — the ortho depth range is ~200 world units, so a bias of
       // 0.001 in [0,1] depth = ~0.2 units (enough for acne, not hiding shadows).
       float bias = 0.001;
-      // PCF 5x5 soft shadows (Godot uses PCF shadow filtering by default).
-      // Wider tap spacing for softer, less "mosaic" edges.
       float shadow = 0.0;
       // 3x3 taps with a wider spacing: the same penumbra as the old 5x5 for
       // 9 samples instead of 25. The shadow lookup is the single most
@@ -458,10 +487,19 @@ void main() {
           shadow += (sd < cur - bias) ? 0.0 : 1.0;
         }
       }
-      shadow /= 9.0;
-      // Lighter shadow (matches Godot shadow_opacity 0.75 → ~0.72 kept lit).
-      color *= 0.72 + 0.28 * shadow;
+      shadowFactor = shadow / 9.0;
     }
+  }
+
+  if (u_useLighting) {
+    vec3 n = normalize(v_normal);
+    vec3 l = normalize(u_lightDir);
+    float diff = max(dot(n, l), 0.0);
+    // Hemisphere ambient: the sky colour on upward faces, the ground bounce on
+    // downward ones. With ground == ambient and sun == 0.8 this is exactly the
+    // old flat ambient + 0.8 * diff, so existing scenes are unchanged.
+    vec3 hemi = mix(u_ground, u_ambient, 0.5 + 0.5 * n.y);
+    color *= hemi + u_sun * diff * shadowFactor;
   }
 
   // Exponential-squared fog. u_useFog is a per-group uniform so a distant
@@ -480,7 +518,9 @@ void main() {
   // Slight gamma lift after ACES to match the original's bright ground.
   if (!u_skipTonemap) {
     color = clamp(color, 0.0, 1.0);
-    color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+    if (u_useTonemap) {
+      color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+    }
     if (u_srgbOut) {
       color = mix(
         color * 12.92,

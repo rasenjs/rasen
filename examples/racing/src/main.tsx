@@ -43,7 +43,6 @@ const camTarget = ref({ x: 0, y: 0, z: 0 })
 // the config reactive (re-evaluated on every dep change) while avoiding the
 // ComputedRef/PropValue structural mismatch.
 const camera = (): CameraConfig => ({
-  type: 'perspective',
   x: camPos.value.x, y: camPos.value.y, z: camPos.value.z,
   target: camTarget.value,
   fov: (40 * Math.PI) / 180,

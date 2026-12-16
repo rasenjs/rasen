@@ -429,6 +429,8 @@ export interface BatchItem {
    * where most of its vertex cost comes from.
    */
   castShadow?: boolean
+  /** World-space surface-grain strength (0 = off; needs the renderer's speckle texture). */
+  speckleStrength?: number
   /** Use premultiplied-alpha blending (ONE, ONE_MINUS_SRC_ALPHA). Required
    *  for atlases exported with premultiplied alpha (pma:true). Default false
    *  uses straight-alpha blending (SRC_ALPHA, ONE_MINUS_SRC_ALPHA). */
@@ -479,6 +481,22 @@ export interface BatchItem {
   staticContent?: boolean
 }
 
+/**
+ * A shadow-casting submission, kept alive until the shadow pass runs.
+ *
+ * The batch flushes mid-traversal once the pending vertex count crosses
+ * `maxBatchSize`, so by the time `drawWorld` runs the shadow pass the large
+ * meshes (a yard, a terrain) have already been drawn and released. The shadow
+ * pass therefore reads this list — every caster submitted this frame — instead
+ * of the remaining `batchItems`.
+ */
+export interface ShadowCaster {
+  vertices: Float32Array
+  transform: Mat4x4f
+  indices?: Uint16Array | Uint32Array | number[]
+  staticContent?: boolean
+}
+
 /** Max textures merged into one draw call (sampler array size in the
  *  fragment shaders). Validated by benchmark/gfx A/B E4. */
 export const MAX_TEXTURES_PER_DRAW = 4
@@ -508,6 +526,9 @@ export function mergedGroupKey(it: BatchItem): number {
     // The cutoff is a shader UNIFORM, so items that disagree cannot share a
     // draw. Eight bits above the flags: two different cutoffs must not merge.
     | (cutoffByteOf(it) << 8)
+    // The speckle strength is a shader UNIFORM too — quantized to a byte
+    // above the fog bit so two strengths never merge into one draw.
+    | (speckleByteOf(it) << 17)
 }
 
 /** The item's cutoff as a byte, so it can live inside the merge key. */
@@ -515,6 +536,13 @@ export function cutoffByteOf(it: BatchItem): number {
   const cutoff = it.alphaCutoff
   if (cutoff === undefined || !(cutoff > 0)) return 0
   return Math.min(255, Math.round(cutoff * 255))
+}
+
+/** The item's speckle strength as a byte (0 = off), for the merge key. */
+export function speckleByteOf(it: BatchItem): number {
+  const s = it.speckleStrength
+  if (s === undefined || !(s > 0)) return 0
+  return Math.min(255, Math.round(s * 100))
 }
 
 
@@ -577,6 +605,8 @@ export interface GroupStreams {
 export abstract class Renderer {
   private batchItems: BatchItem[] = []
   private maxBatchSize = 100000
+  /** Every shadow caster submitted this frame (see {@link ShadowCaster}). */
+  protected shadowCasters: ShadowCaster[] = []
 
   // --- shared CPU staging (the fast lane writes into these directly) --------
   private positionsArray: Float32Array | null = null
@@ -763,6 +793,9 @@ export abstract class Renderer {
       dispatches.length = 0
     }
     this.beginFrame()
+    // Shadow casters are collected during the traversal below (the batch may
+    // flush mid-traversal, so the shadow pass cannot read batchItems).
+    this.shadowCasters.length = 0
     // Pre-order traversal of the scene-tree roots. Group nodes push their
     // transform before recursing children and pop afterwards, so subtree
     // transforms compose naturally.
@@ -1146,6 +1179,7 @@ export abstract class Renderer {
     alphaCutoff?: number,
     fog?: boolean,
     castShadow?: boolean,
+    speckleStrength?: number,
   ) {
     const transformMatrix = transform instanceof Mat4x4f
       ? transform
@@ -1180,6 +1214,7 @@ export abstract class Renderer {
     item.alphaCutoff = alphaCutoff
     item.fog = fog
     item.castShadow = castShadow
+    item.speckleStrength = speckleStrength
     // Culling bounds: computed per submission from the source arrays + the
     // item's transform (the same data drawGroup will read). Only when the
     // option is on — otherwise the O(V) min/max pass is skipped entirely.
@@ -1189,6 +1224,17 @@ export abstract class Renderer {
       item.bounds = undefined
     }
     item.staticContent = staticContent === true
+    // Keep a lightweight record for the shadow pass: the batch may flush this
+    // item mid-traversal (large meshes exceed maxBatchSize on their own), and
+    // the pooled BatchItem is recycled after the flush.
+    if (castShadow !== false && (layer ?? 0) === 0 && depthWrite !== false) {
+      this.shadowCasters.push({
+        vertices,
+        transform: transformMatrix,
+        indices,
+        staticContent: item.staticContent,
+      })
+    }
     this.batchItems.push(item)
     this._pendingVertexCount += vertices.length / 3
 
@@ -1317,6 +1363,8 @@ export abstract class Renderer {
       fog?: boolean
       /** Cast into the shadow map (default true). */
       castShadow?: boolean
+      /** World-space surface-grain strength (0 = off). */
+      speckleStrength?: number
       premultiplied?: boolean
       blendMode?: BlendMode
       indices?: Uint16Array | Uint32Array | number[]
@@ -1353,6 +1401,7 @@ export abstract class Renderer {
       options.alphaCutoff,
       options.fog,
       options.castShadow,
+      options.speckleStrength,
     )
   }
 

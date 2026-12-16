@@ -43,7 +43,7 @@
  * 16, and the block is padded to a multiple of 16.
  */
 export const FRAME_LAYOUT = {
-  byteLength: 288,
+  byteLength: 304,
   view: 0, // mat4x4 (align 16, size 64)
   projection: 64, // mat4x4
   lightDir: 128, // vec3 -> occupies 128..139, next member at 144
@@ -65,7 +65,11 @@ export const FRAME_LAYOUT = {
   /** Hemisphere ground colour (vec3 aligns to 16). */
   ground: 272,
   /** Directional (sun) intensity. */
-  sun: 284, // 288 is 16-aligned
+  sun: 284,
+  /** Apply the ACES curve before the output transfer (0 = NoToneMapping). */
+  useTonemap: 288,
+  /** World-space surface-grain strength (0 = off). */
+  speckleStrength: 292, // 304 is 16-aligned
 } as const
 
 /** Bindings for the engine's pipeline. One group.
@@ -85,6 +89,7 @@ export const ENGINE_BINDINGS = {
   tex3: 4,
   sampler: 5,
   shadowMap: 6,
+  speckle: 7,
 } as const
 
 export const ENGINE_TEXTURE_BINDINGS = [
@@ -115,6 +120,8 @@ export const FRAME_FIELDS = [
   { name: 'u_ground', offset: FRAME_LAYOUT.ground, type: 'vec3' as const },
   { name: 'u_sun', offset: FRAME_LAYOUT.sun, type: 'float' as const },
   { name: 'u_useFog', offset: FRAME_LAYOUT.useFog, type: 'float' as const },
+  { name: 'u_useTonemap', offset: FRAME_LAYOUT.useTonemap, type: 'float' as const },
+  { name: 'u_speckleStrength', offset: FRAME_LAYOUT.speckleStrength, type: 'float' as const },
 ]
 
 /** Byte layout of the quad pair's uniform block (equivalence test only). */
@@ -143,6 +150,8 @@ struct Uniforms {
   srgbOut: f32,
   ground: vec3<f32>,
   sun: f32,
+  useTonemap: f32,
+  speckleStrength: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -152,6 +161,7 @@ struct Uniforms {
 @group(0) @binding(4) var u_tex3: texture_2d<f32>;
 @group(0) @binding(5) var u_sampler: sampler;
 @group(0) @binding(6) var u_shadowMap: texture_2d<f32>;
+@group(0) @binding(7) var u_speckle: texture_2d<f32>;
 `
 
 export const DEFAULT_VERTEX_WGSL = /* wgsl */ `
@@ -227,20 +237,25 @@ fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
 
   var color = base.rgb * input.color.rgb;
   let alpha = base.a * input.color.a;
+
+  // World-space surface grain: two samples of the speckle texture at
+  // different scales modulate the albedo (the original's Wa material hook).
+  if (u.speckleStrength > 0.0) {
+    let uvStrata = input.worldPos.xz + input.worldPos.y * vec2<f32>(0.424, 0.876);
+    let grain = textureSample(u_speckle, u_sampler, uvStrata * 0.34).rgb - 0.5;
+    let worn = textureSample(u_speckle, u_sampler, uvStrata * 0.052).r - 0.5;
+    color = color * (1.0 + u.speckleStrength * (0.194 * grain.r + 0.24 * grain.g + 0.58 * grain.b + 0.17 * worn));
+  }
   // Same cutout as the GLSL path, in the same place: before anything consumes
   // the alpha, so a discarded pixel costs no shading.
   if (u.alphaCutoff > 0.0 && alpha < u.alphaCutoff) {
     discard;
   }
 
-  if (u.useLighting > 0.5) {
-    let n = normalize(input.normal);
-    let l = normalize(u.lightDir);
-    let diff = max(dot(n, l), 0.0);
-    let hemi = mix(u.ground, u.ambient, 0.5 + 0.5 * n.y);
-    color = color * (hemi + u.sun * diff);
-  }
-
+  // Shadow factor: 1 = lit, 0 = fully shadowed. Shadows block the sun only —
+  // the hemisphere ambient still reaches the surface (three.js / physically
+  // based shadowing).
+  var shadowFactor = 1.0;
   if (u.useShadow > 0.5) {
     let sp = u.shadowMatrix * vec4<f32>(input.worldPos, 1.0);
     let ndc = sp.xyz / sp.w;
@@ -263,9 +278,16 @@ fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
           shadow = shadow + select(0.0, 1.0, sd >= cur - bias);
         }
       }
-      shadow = shadow / 9.0;
-      color = color * (0.72 + 0.28 * shadow);
+      shadowFactor = shadow / 9.0;
     }
+  }
+
+  if (u.useLighting > 0.5) {
+    let n = normalize(input.normal);
+    let l = normalize(u.lightDir);
+    let diff = max(dot(n, l), 0.0);
+    let hemi = mix(u.ground, u.ambient, 0.5 + 0.5 * n.y);
+    color = color * (hemi + u.sun * diff * shadowFactor);
   }
 
   var fogFactor = 0.0;
@@ -281,7 +303,9 @@ fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
   } else {
     color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
     // ACES approximation, then the output transfer — identical to GLSL.
-    color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+    if (u.useTonemap > 0.5) {
+      color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
+    }
     if (u.srgbOut > 0.5) {
       let lo = color * 12.92;
       let hi = 1.055 * pow(color, vec3<f32>(1.0 / 2.4)) - 0.055;

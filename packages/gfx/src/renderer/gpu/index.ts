@@ -471,6 +471,12 @@ export class WebGPURenderer extends Renderer {
   private fogEnabled = false
   private fogPost = false
   private srgbOut = false
+  private useTonemap = true
+  /** World-space surface-grain texture (see WebGPURendererOptions.speckle). */
+  private speckleTexture: GPUTexture | null = null
+  /** Per-strength frame-uniform variants (the strength is a per-draw uniform). */
+  private speckleBuffers = new Map<number, GPUBuffer>()
+  private speckleScratch: Float32Array | null = null
   private lightDir: [number, number, number] = [-0.906308, 0.323744, -0.271654]
   private ambient: [number, number, number] = [0.66, 0.7, 0.76]
   private ground: [number, number, number] = [0.66, 0.7, 0.76]
@@ -530,6 +536,15 @@ export class WebGPURenderer extends Renderer {
       this.fogPost = options.fog.afterTonemap === true
     }
     this.srgbOut = options.colorSpace === 'srgb'
+    this.useTonemap = options.toneMapping !== 'none'
+    if (options.speckle) {
+      this.speckleTexture = this.createTexture(options.speckle, {
+        wrapS: 0x2901, // REPEAT
+        wrapT: 0x2901,
+        minFilter: 0x2703, // LINEAR_MIPMAP_LINEAR
+        magFilter: 0x2601, // LINEAR
+      })
+    }
     if (options.lighting?.direction) this.lightDir = options.lighting.direction
     if (options.lighting?.ambient) this.ambient = options.lighting.ambient
     this.ground = options.lighting?.ground ?? this.ambient
@@ -796,7 +811,7 @@ export class WebGPURenderer extends Renderer {
     )
     // Sealed (fast-lane) ranges are opaque meshes; they always write depth.
     this.pass().setPipeline(this.pipeline(b, first.premultiplied, false, true, true))
-    this.pass().setBindGroup(0, this.bindGroup(textures, first.skipTonemap))
+    this.pass().setBindGroup(0, this.bindGroup(textures, first.skipTonemap, items[start].speckleStrength ?? 0))
     this.bindVertexStreams(true, false)
     this.pass().setIndexBuffer(this.indexBuffer!, 'uint32')
     this.pass().drawIndexed(iCount, 1, firstIndex, baseVertex)
@@ -821,7 +836,7 @@ export class WebGPURenderer extends Renderer {
     this.pass().setPipeline(
       this.pipeline(b, premultiplied, s.hasNormals, s.allPackedColor, items[0]?.depthWrite !== false),
     )
-    this.pass().setBindGroup(0, this.bindGroup(textures as (GPUTexture | null)[], skipTonemap))
+    this.pass().setBindGroup(0, this.bindGroup(textures as (GPUTexture | null)[], skipTonemap, items[0]?.speckleStrength ?? 0))
     this.bindVertexStreams(s.allPackedColor, true)
     this.pass().setIndexBuffer(this.indexBuffer!, 'uint32')
     // Indexed groups draw their joined index list; the fallback (index-
@@ -930,12 +945,9 @@ export class WebGPURenderer extends Renderer {
     // be a separate render pass, and once the main pass is open the encoder
     // cannot interleave another one.
     if (this.shadowMap && this.shadowMatrix) {
-      const items = this.getBatchItems().filter(
-        (it) => (it.layer ?? 0) === 0 && it.depthWrite !== false && it.castShadow !== false,
-      )
       const encoder = this.frameEncoder
       if (encoder) {
-        this.shadowMap.render(encoder, items, this.shadowMatrix.source)
+        this.shadowMap.render(encoder, this.shadowCasters, this.shadowMatrix.source)
         this.setShadowMap(this.shadowMap.texture, this.shadowMatrix)
       }
     } else if (this.shadowTexture) {
@@ -1751,6 +1763,7 @@ export class WebGPURenderer extends Renderer {
     p[FRAME_LAYOUT.useFog / 4] = this.fogEnabled ? 1 : 0
     p[FRAME_LAYOUT.fogPost / 4] = this.fogPost ? 1 : 0
     p[FRAME_LAYOUT.srgbOut / 4] = this.srgbOut ? 1 : 0
+    p[FRAME_LAYOUT.useTonemap / 4] = this.useTonemap ? 1 : 0
     this.device.queue.writeBuffer(this.uniforms, 0, p.buffer)
     // The skip-variant shares every field except skipTonemap=1 (GL sets
     // u_skipTonemap per draw; here the bind group picks the buffer).
@@ -1758,6 +1771,16 @@ export class WebGPURenderer extends Renderer {
     q.set(p)
     q[FRAME_LAYOUT.skipTonemap / 4] = 1
     this.device.queue.writeBuffer(this.uniformsSkipTonemap, 0, q.buffer)
+    // Per-strength variants: same frame data with the speckle strength set.
+    if (this.speckleBuffers.size > 0) {
+      if (!this.speckleScratch) this.speckleScratch = new Float32Array(FRAME_LAYOUT.byteLength / 4)
+      const r = this.speckleScratch
+      for (const [key, buf] of this.speckleBuffers) {
+        r.set(p)
+        r[FRAME_LAYOUT.speckleStrength / 4] = key / 100
+        this.device.queue.writeBuffer(buf, 0, r.buffer)
+      }
+    }
   }
 
   /** Seal-path upload: the staging already holds world-space data (packed
@@ -1932,6 +1955,11 @@ export class WebGPURenderer extends Renderer {
             // filtering sampler. Declaring it here is what makes that legal.
             texture: { sampleType: 'unfilterable-float' as const },
           },
+          {
+            binding: ENGINE_BINDINGS.speckle,
+            visibility: GPUShaderStage.FRAGMENT,
+            texture: { sampleType: 'float' as const },
+          },
         ],
       })
     }
@@ -2055,28 +2083,46 @@ export class WebGPURenderer extends Renderer {
     return id
   }
 
-  private bindGroup(textures: (GPUTexture | null)[], skipTonemap: boolean): GPUBindGroup {
-    const key = textures.map((t) => this.textureId(t)).join(',') + (skipTonemap ? '|s' : '')
+  private bindGroup(textures: (GPUTexture | null)[], skipTonemap: boolean, speckleStrength = 0): GPUBindGroup {
+    const speckleKey = speckleStrength > 0 ? Math.round(speckleStrength * 100) : 0
+    const key = textures.map((t) => this.textureId(t)).join(',') + (skipTonemap ? '|s' : '') + (speckleKey ? '|k' + speckleKey : '')
     let g = this.bindGroups.get(key)
     if (!g) {
       const list: GPUTexture[] = []
       for (let i = 0; i < MAX_TEXTURES_PER_DRAW; i++) list.push(textures[i] ?? this.whiteTexture())
       const layout = this.getLayout()
+      const uniformBuffer = speckleKey
+        ? this.speckleBuffer(speckleKey)
+        : skipTonemap ? this.uniformsSkipTonemap : this.uniforms
       g = this.device.createBindGroup({
         layout,
         entries: [
-          { binding: ENGINE_BINDINGS.uniforms, resource: { buffer: skipTonemap ? this.uniformsSkipTonemap : this.uniforms } },
+          { binding: ENGINE_BINDINGS.uniforms, resource: { buffer: uniformBuffer } },
           ...ENGINE_TEXTURE_BINDINGS.map((binding, i) => ({
             binding,
             resource: list[i].createView(),
           })),
           { binding: ENGINE_BINDINGS.sampler, resource: this.samplerFor(textures) },
           { binding: ENGINE_BINDINGS.shadowMap, resource: (this.shadowTexture ?? this.shadowFallbackTexture()).createView() },
+          { binding: ENGINE_BINDINGS.speckle, resource: (this.speckleTexture ?? this.whiteTexture()).createView() },
         ],
       })
       this.bindGroups.set(key, g)
     }
     return g
+  }
+
+  /** Frame-uniform variant carrying a non-zero speckle strength. */
+  private speckleBuffer(speckleKey: number): GPUBuffer {
+    let buf = this.speckleBuffers.get(speckleKey)
+    if (!buf) {
+      buf = this.device.createBuffer({
+        size: FRAME_LAYOUT.byteLength,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      })
+      this.speckleBuffers.set(speckleKey, buf)
+    }
+    return buf
   }
 
   /**
@@ -2172,6 +2218,18 @@ export interface WebGPURendererOptions {
    * (`srgbToLinear`).
    */
   colorSpace?: 'linear' | 'srgb'
+  /**
+   * Tone mapping applied before the output transfer. `'aces'` (default) is the
+   * filmic curve; `'none'` skips it, matching a three.js scene that leaves
+   * `toneMapping` at `NoToneMapping` (the sRGB output curve still applies).
+   */
+  toneMapping?: 'aces' | 'none'
+  /**
+   * World-space surface-grain texture (a tileable noise bitmap). Meshes opt in
+   * with the `speckle` strength prop; the shader samples this texture at two
+   * scales and modulates the albedo.
+   */
+  speckle?: HTMLImageElement | HTMLCanvasElement | ImageBitmap | RawPixelSource
 }
 
 /**
