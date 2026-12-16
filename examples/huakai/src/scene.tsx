@@ -1,5 +1,5 @@
 /**
- * The 3D scene — yard, board, marks, pots, gardener and particles.
+ * The 3D scene — yard, board, marks, pots, gardener, petals and particles.
  *
  * Everything is a Rasen `<mesh>` under one `<canvas>` with an orthographic
  * camera. The board (flagstones + brick walls) is baked into two merged
@@ -17,6 +17,12 @@ import type { Particles } from './particles'
 import type { View } from './actor'
 import type { Level } from './game'
 import type { EnvMesh } from './env'
+import { createBlobTexture, BLOB_QUAD } from './blobs'
+import { PETALS, PETAL_GEO, PETAL_FILL } from './petals'
+import {
+  DOT_PLANE, DOT_RING, DOT_DISC, DOT_END,
+  ROUTE_PLANE_FILL, ROUTE_RING_FILL, PATH_DOT_FILL, PATH_END_FILL,
+} from './dots'
 import { createSpeckleTexture } from './speckle'
 
 /** GLB colour textures are authored in sRGB — decode them on sample. */
@@ -24,6 +30,9 @@ const SRGB_TEXTURE = { srgb: true }
 
 /** The original's world-space surface grain (flagstones 0.87, bricks 1.12, yard base 1.48). */
 const SPECKLE = createSpeckleTexture()
+
+/** The soft contact-shadow texture (radial gradient). */
+const BLOB_TEXTURE = createBlobTexture()
 
 export interface YardNode {
   name: string
@@ -91,6 +100,13 @@ export function buildYard(models: Models, level: Level): YardNode[] {
   return nodes
 }
 
+/** A marker cell for the route / path dots. */
+export interface DotMarker {
+  cell: number
+  x: number
+  z: number
+}
+
 export interface SceneRefs {
   view: View
   pots: Pot[]
@@ -109,10 +125,159 @@ export interface SceneProps {
   scene: () => SceneRefs
   width: () => number
   height: () => number
+  /** Wall clock in seconds — drives the floating petals. */
+  time: () => number
+  /** Reduced motion — hides the floating petals. */
+  reduced: () => boolean
+  /** Reachable cells shown while the route toggle is on. */
+  routeMarkers: () => DotMarker[]
+  /** Path preview cells under the pointer / tap target. */
+  pathMarkers: () => DotMarker[]
+  /** The last cell of the path preview (gets the larger ring). */
+  pathEnd: () => DotMarker | null
+}
+
+/** The 26 floating petals — one `<mesh>` each, driven by the clock. */
+function FloatingPetals(props: {
+  time: () => number
+  level: () => Level
+  visible: () => boolean
+}) {
+  const edge = (): number => (6.95 * Math.max(props.level().cols, 8.5)) / 9
+  const front = (): number => 3.99 * Math.max(1, props.level().rows / 6)
+  return (
+    <>
+      {PETALS.map((petal, i) => {
+        const phase = (): number => (props.time() * 0.175 + petal.p) % 1
+        const size = 0.024 + 0.024 * Math.sin(petal.x + 4)
+        return (
+          <mesh
+            geometry={PETAL_GEO}
+            fill={PETAL_FILL}
+            visible={props.visible}
+            x={() =>
+              (i % 2 ? 1 : -1) * (edge() + 0.74 * petal.x - 0.33) +
+              0.35 * Math.cos(petal.x + phase() * 7)
+            }
+            y={() => 3.4 * (1 - phase())}
+            z={() => front() * petal.z - 0.7 + phase() * 1.23}
+            rotationX={() => 8 * phase() + petal.x}
+            rotationY={() => 6 * phase()}
+            rotationZ={() => petal.x + phase() * 7}
+            scaleX={size}
+            scaleY={0.011}
+            scaleZ={size * 1.45}
+          />
+        )
+      })}
+    </>
+  )
+}
+
+/** Soft contact shadows under the gardener and the pots. */
+function BlobShadows(props: { view: () => View; pots: () => Pot[] }) {
+  return (
+    <>
+      <mesh
+        geometry={BLOB_QUAD}
+        texture={BLOB_TEXTURE}
+        textureOptions={SRGB_TEXTURE}
+        unlit
+        depthWrite={false}
+        x={() => props.view().actor.x - 0.04}
+        y={0.026}
+        z={() => props.view().actor.z}
+        scaleX={0.792}
+        scaleZ={0.52}
+      />
+      {each(props.pots, (pot) => (
+        <mesh
+          geometry={BLOB_QUAD}
+          texture={BLOB_TEXTURE}
+          textureOptions={SRGB_TEXTURE}
+          unlit
+          depthWrite={false}
+          x={() => pot.view.x - 0.029 - pot.view.y * 0.28}
+          y={0.025}
+          z={() => pot.view.z - pot.view.y * 0.22}
+          scaleX={() => 0.651 + pot.view.y * 0.361}
+          scaleZ={() => (0.651 + pot.view.y * 0.361) * 0.86}
+        />
+      ))}
+    </>
+  )
+}
+
+/** Route markers — a yellow plane and a green ring on every reachable cell. */
+function RouteDots(props: { markers: () => DotMarker[] }) {
+  return (
+    <>
+      {each(props.markers, (m) => (
+        <>
+          <mesh
+            geometry={DOT_PLANE}
+            fill={ROUTE_PLANE_FILL}
+            unlit
+            depthWrite={false}
+            opacity={0.32}
+            x={m.x}
+            y={0.023}
+            z={m.z}
+          />
+          <mesh
+            geometry={DOT_RING}
+            fill={ROUTE_RING_FILL}
+            unlit
+            depthWrite={false}
+            opacity={0.94}
+            x={m.x}
+            y={0.025}
+            z={m.z}
+          />
+        </>
+      ))}
+    </>
+  )
+}
+
+/** Path preview — a green disc per cell and a larger ring on the last one. */
+function PathDots(props: { markers: () => DotMarker[]; end: () => DotMarker | null }) {
+  return (
+    <>
+      {each(props.markers, (m) => (
+        <mesh
+          geometry={DOT_DISC}
+          fill={PATH_DOT_FILL}
+          unlit
+          depthWrite={false}
+          x={m.x}
+          y={0.029}
+          z={m.z}
+        />
+      ))}
+      <mesh
+        geometry={DOT_END}
+        fill={PATH_END_FILL}
+        unlit
+        depthWrite={false}
+        visible={() => !!props.end()}
+        x={() => props.end()?.x ?? 0}
+        y={0.03}
+        z={() => props.end()?.z ?? 0}
+      />
+    </>
+  )
 }
 
 export const Scene = com((props: SceneProps): Mountable<HTMLElement> => {
   const s = () => props.scene()
+  // Bind the getter props to identifiers: the compiler wraps member
+  // expressions in `() => …`, which would double-wrap a getter prop.
+  const time = props.time
+  const reduced = props.reduced
+  const routeMarkers = props.routeMarkers
+  const pathMarkers = props.pathMarkers
+  const pathEnd = props.pathEnd
 
   return (
     <canvas
@@ -264,6 +429,20 @@ export const Scene = com((props: SceneProps): Mountable<HTMLElement> => {
           )
         )}
       </group>
+
+      {/* Floating petals — 26 small ellipsoids drifting in the wind */}
+      <FloatingPetals
+        time={time}
+        level={() => s().level}
+        visible={() => !reduced()}
+      />
+
+      {/* Blob shadows — soft contact shadows under the gardener and pots */}
+      <BlobShadows view={() => s().view} pots={() => s().pots} />
+
+      {/* Route / path markers */}
+      <RouteDots markers={routeMarkers} />
+      <PathDots markers={pathMarkers} end={pathEnd} />
 
       {/* Bloom particles */}
       <mesh

@@ -21,7 +21,7 @@ import { buildPotGeos, Pot, Mark } from './pots'
 import { createGardenerRig } from './rig'
 import { createParticles } from './particles'
 import { createActor, cellPos, type View, type Dir } from './actor'
-import { Scene, buildYard, type SceneRefs } from './scene'
+import { Scene, buildYard, type SceneRefs, type DotMarker } from './scene'
 import { Ui, type Guide, type PanelState } from './ui'
 import { CLASSIC_LEVELS, STORY_LEVELS } from './levels'
 import * as G from './game'
@@ -50,7 +50,19 @@ const LEVEL_MAP = new Map(LEVELS.map((l) => [l.id, l]))
 
 const DEG = Math.PI / 180
 
-function computeCamera(level: G.Level, zoom: boolean, B: number, H: number): CameraConfig {
+/** Tile size in CSS px from the last camera solve (used for hit-testing). */
+let tilePixels = 50
+/** Zoom-mode camera follow limits (null when the camera is fixed). */
+let follow: { limitX: number; limitZ: number; y: number; z: number } | null = null
+
+function computeCamera(
+  level: G.Level,
+  zoom: boolean,
+  B: number,
+  H: number,
+  actorX = 0,
+  actorZ = 0
+): CameraConfig {
   const narrow = B < 760 || H < 525
   const portrait = B / H < 0.95
   const dock = document.querySelector('#dock')?.getBoundingClientRect()
@@ -77,17 +89,30 @@ function computeCamera(level: G.Level, zoom: boolean, B: number, H: number): Cam
   if (!zoom && !portrait && B / H > 1.43) Z = Math.min(B / (level.cols + 2), Z * 0.992)
   const it = zoom && (portrait || Z < 43)
   if (it) Z = Math.max(Z, Math.min(B / 6.45, et / 4.8, Math.max(55, B / 10.2)))
+  tilePixels = Z
   const C = B / (2 * Z)
   const E = H / (2 * Z)
   const k = (qe + H - ve) / 2
   const Y = (Xe - le) * 0.5 + (k - H / 2) / Z
+  const camY = 45 * Math.sin(D)
+  const camZ = 45 * Math.cos(D)
+  follow = it
+    ? {
+        limitX: Math.max(0, (level.cols + 0.25 - B / Z) * 0.5),
+        limitZ: Math.max(0, (level.rows + 0.3 - et / (Z * Math.sin(D))) * 0.5),
+        y: camY,
+        z: camZ,
+      }
+    : null
+  const cx = follow ? Math.max(-follow.limitX, Math.min(follow.limitX, actorX)) : 0
+  const cz = follow ? Math.max(-follow.limitZ, Math.min(follow.limitZ, actorZ)) : 0
   void edge
   void back
   return {
-    x: 0,
-    y: 45 * Math.sin(D),
-    z: 45 * Math.cos(D),
-    target: { x: 0, y: 0, z: 0 },
+    x: cx,
+    y: camY,
+    z: camZ + cz,
+    target: { x: cx, y: 0, z: cz },
     left: -C,
     right: C,
     top: E + Y,
@@ -147,7 +172,15 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
   const status = ref('')
   const busy = ref(false)
   const fortune = ref(false)
+  const fortuneAt = ref<{ x: number; z: number } | null>(null)
   const arrow = ref<{ dir: string; x: number; y: number } | null>(null)
+  const hintBusy = ref(false)
+  const canUndo = ref(false)
+  const hoverPath = ref<number[]>([])
+  const time = ref(0)
+  const routeMarkers = ref<DotMarker[]>([])
+  const pathMarkers = ref<DotMarker[]>([])
+  const pathEnd = ref<DotMarker | null>(null)
 
   const view: View = {
     actor: { x: 0, y: 0.005, z: 0, rotationY: 0, pose: {} },
@@ -160,9 +193,54 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
   let undoStack: G.State[] = []
   let statusTimer: ReturnType<typeof setTimeout> | null = null
   let fortuneTimer: ReturnType<typeof setTimeout> | null = null
-  let shadowRenderer: { enableShadows(matrix: Mat4x4f | null): void } | null = null
+  let shadowRenderer: {
+    enableShadows(matrix: Mat4x4f | null): void
+    setCamera(camera: CameraConfig): void
+  } | null = null
   const viewW = ref(window.innerWidth)
   const viewH = ref(window.innerHeight)
+
+  /** Stable marker records, one per board cell — `each` keeps row identity. */
+  let markerPool = new Map<number, DotMarker>()
+  const buildMarkerPool = (lvl: G.Level): void => {
+    markerPool = new Map()
+    for (const cell of lvl.floor) {
+      const [x, z] = cellPos(lvl, cell)
+      markerPool.set(cell, { cell, x, z })
+    }
+  }
+
+  let markerKey = ''
+  const syncMarkers = (): void => {
+    const lv = level.value
+    const st = state.value
+    const key = `${lv.id}|${st.player}|${st.pots.join(',')}|${route.value}|${busy.value}|${hoverPath.value.join(',')}`
+    if (key === markerKey) return
+    markerKey = key
+    const game = document.getElementById('game')
+    if (game) {
+      game.dataset.level = lv.id
+      game.dataset.cell = String(st.player)
+    }
+    const routeList: DotMarker[] = []
+    if (route.value && !busy.value) {
+      const paths = G.reachablePaths(lv, st)
+      for (const cell of paths.keys()) {
+        if (cell !== st.player && !lv.goals.includes(cell)) {
+          const m = markerPool.get(cell)
+          if (m) routeList.push(m)
+        }
+      }
+    }
+    routeMarkers.value = routeList
+    const pathList: DotMarker[] = []
+    for (const cell of hoverPath.value) {
+      const m = markerPool.get(cell)
+      if (m) pathList.push(m)
+    }
+    pathMarkers.value = pathList
+    pathEnd.value = pathList.length ? pathList[pathList.length - 1] : null
+  }
 
   const scene = ref<SceneRefs>({
     view,
@@ -184,6 +262,79 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
     if (text) statusTimer = setTimeout(() => (status.value = ''), ms)
   }
 
+  const setPhase = (phase: string): void => {
+    const game = document.getElementById('game')
+    if (game) game.dataset.phase = phase
+  }
+
+  let warnedSave = false
+  const saveProgress = (): void => {
+    if (!G.saveProgress(progress) && !warnedSave) {
+      warnedSave = true
+      setStatus('浏览器未允许保存进度，本次仍可正常游玩。', 4500)
+    }
+  }
+
+  /** Clear the hint arrow and the fortune banner. */
+  const clearHint = (): void => {
+    hintBusy.value = false
+    arrow.value = null
+  }
+
+  /** Clear the hint arrow, the fortune banner and the status pill. */
+  const clearEffects = (): void => {
+    clearHint()
+    if (fortuneTimer) clearTimeout(fortuneTimer)
+    fortune.value = false
+    fortuneAt.value = null
+    setStatus('')
+  }
+
+  /** Clear held keys, the queued directions and the hover path. */
+  const clearInput = (): void => {
+    held = null
+    queue = []
+    tapMode = false
+    hoverPath.value = []
+    document.querySelectorAll('.held').forEach((el) => el.classList.remove('held'))
+  }
+
+  /** Keep the CSS `--board-h` var in sync with the scoreboard height. */
+  const syncBoardHeight = (): void => {
+    const game = document.getElementById('game')
+    const board = document.querySelector('.scoreboard')
+    if (game && board) game.style.setProperty('--board-h', `${(board as HTMLElement).offsetHeight}px`)
+  }
+
+  /** Project a world point (x, z) at height y to CSS px on the canvas. */
+  const project = (x: number, z: number, y = 0): [number, number] => {
+    const canvas = document.getElementById('garden') as HTMLCanvasElement | null
+    if (!canvas) return [0, 0]
+    const rect = canvas.getBoundingClientRect()
+    const { projection, view: viewM } = computeCameraMatrix(scene.value.camera, rect.width, rect.height)
+    const m = projection.multiply(viewM)
+    const p = m.transformPoint(vec3f(x, y, z))
+    return [(p.x + 1) * rect.width * 0.5, (1 - p.y) * rect.height * 0.5]
+  }
+
+  /** Position the hint arrow and the fortune banner over their world cells. */
+  const positionOverlays = (): void => {
+    const canvas = document.getElementById('garden')
+    if (!canvas) return
+    const arrowEl = document.getElementById('arrow')
+    if (arrowEl && arrow.value) {
+      const [sx, sy] = project(arrow.value.x, arrow.value.y, 0.51)
+      arrowEl.style.left = `${Math.max(42, Math.min(canvas.clientWidth - 42, sx))}px`
+      arrowEl.style.top = `${Math.max(53, sy)}px`
+    }
+    const fortuneEl = document.getElementById('fortune')
+    if (fortuneEl && fortuneAt.value) {
+      const [sx, sy] = project(fortuneAt.value.x, fortuneAt.value.z, 0.93)
+      fortuneEl.style.left = `${Math.max(42, Math.min(canvas.clientWidth - 42, sx))}px`
+      fortuneEl.style.top = `${Math.max(53, sy)}px`
+    }
+  }
+
   const guide = (): Guide | null => {
     const lv = level.value
     const st = state.value
@@ -199,7 +350,19 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
   const refreshCamera = (): void => {
     viewW.value = window.innerWidth
     viewH.value = window.innerHeight
-    scene.value.camera = computeCamera(level.value, zoom.value, viewW.value, viewH.value)
+    const cam = computeCamera(
+      level.value,
+      zoom.value,
+      viewW.value,
+      viewH.value,
+      view.actor.x,
+      view.actor.z
+    )
+    // A new scene object so the canvas' camera watch fires (the ref is a
+    // shallow signal — mutating `.camera` would not notify).
+    scene.value = { ...scene.value, camera: cam }
+    syncBoardHeight()
+    positionOverlays()
   }
 
   const resolveRenderer = (): void => {
@@ -216,17 +379,23 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
   const actor = createActor(view, {
     onStep: () => audio.play('step'),
     onLift: () => audio.play('lift'),
-    onDrop: () => audio.play('drop'),
-    onBloom: () => {
+    onDrop: () => {
+      audio.play('drop')
+      held = null
+    },
+    onBloom: (x, z) => {
       audio.play('bloom')
       if (!reduced.value) {
+        fortuneAt.value = { x, z }
         fortune.value = true
+        positionOverlays()
         if (fortuneTimer) clearTimeout(fortuneTimer)
         fortuneTimer = setTimeout(() => (fortune.value = false), 1150)
       }
     },
     onBump: () => audio.play('bump'),
     onFinished: () => {
+      setPhase(state.value.won ? 'bloom' : 'idle')
       if (state.value.won) return
       setStatus('')
     },
@@ -237,7 +406,9 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
       best.value = { ...progress.best }
       traces.value = { ...progress.traces }
       G.saveProgress(progress)
+      setPhase('won')
       audio.play('win')
+      clearEffects()
       panel.value = { view: 'win', win: { level: lvl, state: st } }
     },
     onBurst: (x, y, z) => particles.burst(x, y, z),
@@ -258,12 +429,20 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
   const loadLevel = (id: string, keep = false): void => {
     const lvl = LEVEL_MAP.get(id)
     if (!lvl) return
+    panel.value = null
+    clearEffects()
+    clearInput()
+    if (keep) delete progress.traces[id]
+    const same = level.value === lvl
     level.value = lvl
-    const st = G.initialState(lvl)
+    const states = G.replay(lvl, progress.traces[id] ?? '')
+    const st = states[states.length - 1]
     state.value = st
-    undoStack = []
+    undoStack = states.slice(0, -1)
+    canUndo.value = undoStack.length > 0
+    progress.traces[id] = states.slice(1).map((s) => s.dir).join('')
     progress.current = id
-    G.saveProgress(progress)
+    saveProgress()
 
     const floorGeo = buildFloor(lvl, models.flagstones)
     const wallGeo = buildWalls(lvl)
@@ -279,11 +458,16 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
     })
     view.pots = pots.map((p) => p.view)
     view.marks = marks.map(() => ({ amount: 0 }))
+    buildMarkerPool(lvl)
+    markerKey = ''
+    syncMarkers()
     actor.reset(lvl, st, view.pots)
+    actor.setReduced(reduced.value)
     particles.clear()
     arrow.value = null
     fortune.value = false
-    if (!keep) panel.value = null
+    fortuneAt.value = null
+    setPhase('idle')
 
     scene.value = {
       view,
@@ -296,19 +480,31 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
       wallGeo,
       yard,
       env,
-      camera: computeCamera(lvl, zoom.value, viewW.value, viewH.value),
+      camera: computeCamera(lvl, zoom.value, viewW.value, viewH.value, view.actor.x, view.actor.z),
     }
     resolveRenderer()
     shadowRenderer?.enableShadows(shadowMatrix(lvl))
+    syncBoardHeight()
+    positionOverlays()
+    document.getElementById('garden')?.focus({ preventScroll: true })
+    void same
   }
 
   /** Held direction (keyboard or D-pad) — auto-repeats after 303ms. */
   let held: { dir: Dir; start: number; push: boolean } | null = null
   /** Directions queued while the actor is busy (max 3). */
   let queue: Dir[] = []
+  /** True while a tap-to-move path is being walked. */
+  let tapMode = false
 
   const heldDir = (): Dir | null =>
     held && performance.now() - held.start > 303 ? held.dir : null
+
+  /** The recorded move trace for the current level (replayed on reload). */
+  const traceOf = (): string => {
+    const states = [...undoStack, state.value]
+    return states.slice(1).map((s) => s.dir).join('')
+  }
 
   const doMove = (dir: Dir, continuous = false, auto = false): boolean => {
     if (state.value.won || panel.value) return false
@@ -322,18 +518,33 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
           1450
         )
       }
-      held = null
+      clearInput()
       return false
     }
     setStatus('')
-    undoStack.push(state.value)
-    state.value = next
+    clearHint()
+    const carry = next.pushes !== state.value.pushes
     actor.start(next, continuous)
+    setPhase(carry ? 'carry' : 'walk')
+    undoStack.push(state.value)
+    canUndo.value = true
+    state.value = next
+    progress.traces[level.value.id] = traceOf()
+    saveProgress()
+    if (hoverPath.value.length) hoverPath.value = hoverPath.value.slice(1)
+    if (next.won) clearInput()
+    syncMarkers()
     return true
   }
 
   const tryMove = (dir: Dir, isHeld = false): void => {
     if (panel.value || state.value.won) return
+    if (tapMode) {
+      queue = []
+      tapMode = false
+    }
+    hoverPath.value = []
+    syncMarkers()
     if (isHeld) {
       held = {
         dir,
@@ -349,21 +560,36 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
   }
 
   const undo = (): void => {
-    if (actor.busy || !undoStack.length) return
+    if (actor.busy) return
+    if (!undoStack.length) {
+      setStatus('已经是最初的摆法了')
+      return
+    }
+    clearEffects()
+    clearInput()
     const prev = undoStack.pop()!
+    canUndo.value = undoStack.length > 0
     state.value = prev
+    progress.traces[level.value.id] = traceOf()
+    saveProgress()
     audio.play('undo')
     actor.reset(level.value, prev, view.pots)
+    setPhase('idle')
+    syncMarkers()
   }
 
   const hint = (): void => {
     if (actor.busy || state.value.won) return
+    clearInput()
+    clearHint()
     if (G.isDeadlocked(level.value, state.value)) {
       setStatus('已经没有通路，先撤销再找方向吧')
       return
     }
+    hintBusy.value = true
     setStatus('正在找下一步…')
     const solution = G.solve(level.value, state.value, { maxMs: 1050, maxNodes: 31000, weight: 2 })
+    hintBusy.value = false
     if (!solution) {
       setStatus('暂时没找到路线，试试先把墙角的路留出来。', 3500)
       return
@@ -373,6 +599,7 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
     if (!next) return
     const [x, z] = cellPos(level.value, next.player)
     arrow.value = { dir, x, y: z }
+    positionOverlays()
     const names: Record<string, string> = { L: '左', R: '右', D: '下', U: '上' }
     setStatus(`向${names[dir]}${state.value.pots.includes(next.player) ? '搬一盆花' : '走一格'}  ${dir}`, 4000)
   }
@@ -433,10 +660,11 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
         sound.value = !sound.value
         progress.sound = sound.value
         audio.setEnabled(sound.value)
-        G.saveProgress(progress)
+        saveProgress()
         break
       case 'route':
         route.value = !route.value
+        syncMarkers()
         setStatus(route.value ? '带绿点的石板都能走到，点一下就能走过去' : '已收起路线', 1900)
         break
       case 'zoom':
@@ -459,7 +687,7 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
     reduced.value = v
     progress.reduced = v
     actor.setReduced(v)
-    G.saveProgress(progress)
+    saveProgress()
   }
 
   // --- input ---------------------------------------------------------------
@@ -497,39 +725,57 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
     if (dir && held?.dir === dir) held = null
   })
 
+  window.addEventListener('blur', () => clearInput())
+  window.addEventListener('pagehide', () => saveProgress())
+  document.addEventListener('visibilitychange', () => {
+    clearInput()
+  })
+
+  // Keyboard activation of the D-pad buttons (click with detail 0).
+  document.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement | null)?.closest?.('button') as HTMLButtonElement | null
+    if (!btn || btn.disabled) return
+    const dir = btn.dataset.dir as Dir | undefined
+    if (dir && e.detail === 0) tryMove(dir)
+  })
+
   window.addEventListener('resize', () => {
     refreshCamera()
   })
 
   // --- game loop -----------------------------------------------------------
 
-  let last = performance.now()
+  let lastCamX = 0
+  let lastCamZ = 0
   runFrames(rafSchedule(), (dtMs) => {
     const dt = Math.min(0.125, dtMs / 1000)
     if (panel.value) return
+    time.value += dt
     actor.tick(dt)
     busy.value = actor.busy
     rig.pose(view.actor.pose)
     particles.update(dt)
-    // Queued direction, then held-direction auto-repeat (after 303ms).
-    if (!actor.busy && !state.value.won) {
-      if (queue.length) {
-        const dir = queue.shift()!
-        doMove(dir)
-      } else {
-        const dir = heldDir()
-        if (dir) {
-          if (!held?.push && state.value.pots.includes(G.cellInDir(level.value, state.value.player, dir))) {
-            held = null
-          } else {
-            doMove(dir, false, true)
-          }
-        }
+    syncMarkers()
+    // Zoom mode: the camera follows the gardener, clamped to the board.
+    if (follow) {
+      const cam = computeCamera(
+        level.value,
+        zoom.value,
+        viewW.value,
+        viewH.value,
+        view.actor.x,
+        view.actor.z
+      )
+      if (cam.x !== lastCamX || cam.z !== lastCamZ) {
+        lastCamX = cam.x ?? 0
+        lastCamZ = cam.z ?? 0
+        scene.value.camera = cam
+        shadowRenderer?.setCamera(cam)
       }
     }
-    last = performance.now()
+    // Queued direction, then held-direction auto-repeat (after 303ms).
+    stepQueue()
   })
-  void last
 
   // --- pointer input on the canvas -----------------------------------------
 
@@ -538,11 +784,22 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
     if (!canvas) return -1
     const rect = canvas.getBoundingClientRect()
     const lvl = level.value
-    const cam = scene.value.camera as Extract<CameraConfig, { type: 'orthographic' }>
-    const { projection, view: viewM } = computeMatrices(cam, rect.width, rect.height)
+    const px = clientX - rect.left
+    const py = clientY - rect.top
+    // Pots are tall — check their screen-space box before the ground plane.
+    for (const pot of pots) {
+      const [sx, sy] = project(pot.view.x, pot.view.z, 0.27)
+      if (Math.abs(px - sx) < tilePixels * 0.31 && Math.abs(py - sy) < tilePixels * 0.32) {
+        return (
+          Math.round(pot.view.x + (lvl.cols - 1) / 2) +
+          lvl.cols * Math.round(pot.view.z + (lvl.rows - 1) / 2)
+        )
+      }
+    }
+    const { projection, view: viewM } = computeCameraMatrix(scene.value.camera, rect.width, rect.height)
     const inv = projection.multiply(viewM).invert()
-    const nx = ((clientX - rect.left) / rect.width) * 2 - 1
-    const ny = 1 - ((clientY - rect.top) / rect.height) * 2
+    const nx = (px / rect.width) * 2 - 1
+    const ny = 1 - (py / rect.height) * 2
     const near = inv.transformPoint(vec3f(nx, ny, -1))
     const far = inv.transformPoint(vec3f(nx, ny, 1))
     const dx = far.x - near.x, dy = far.y - near.y, dz = far.z - near.z
@@ -556,6 +813,31 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
     return row * lvl.cols + col
   }
 
+  /** Convert a direction string into the list of cells it walks through. */
+  const pathCells = (lvl: G.Level, from: number, dirs: string): number[] => {
+    const cells: number[] = []
+    let cur = from
+    for (const ch of dirs) {
+      cur = G.cellInDir(lvl, cur, ch)
+      cells.push(cur)
+    }
+    return cells
+  }
+
+  /** Hover preview: cursor + path dots for the cell under the pointer. */
+  const hoverCell = (clientX: number, clientY: number): void => {
+    if (actor.busy || state.value.won || panel.value) return
+    const lvl = level.value
+    const st = state.value
+    const cell = pick(clientX, clientY)
+    const paths = G.reachablePaths(lvl, st)
+    const dirs = cell >= 0 ? G.pushDirection(lvl, st, paths, cell) : null
+    const canvas = document.getElementById('garden')
+    if (canvas) canvas.style.cursor = dirs ? 'pointer' : 'default'
+    hoverPath.value = dirs ? pathCells(lvl, st.player, dirs) : []
+    syncMarkers()
+  }
+
   let swipe: [number, number] | null = null
 
   const bindCanvas = (): void => {
@@ -566,12 +848,16 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
       swipe = [e.clientX, e.clientY]
       canvas.setPointerCapture(e.pointerId)
     })
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'mouse' || swipe || tapMode || arrow.value) return
+      hoverCell(e.clientX, e.clientY)
+    })
     canvas.addEventListener('pointerup', (e) => {
       if (!swipe || !e.isPrimary) return
       const dx = e.clientX - swipe[0]
       const dy = e.clientY - swipe[1]
       swipe = null
-      if (Math.max(Math.abs(dx), Math.abs(dy)) > 20) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) > Math.min(20, tilePixels * 0.39)) {
         tryMove(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : dy > 0 ? 'D' : 'U')
       } else {
         const cell = pick(e.clientX, e.clientY)
@@ -579,6 +865,19 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
       }
     })
     canvas.addEventListener('pointercancel', () => (swipe = null))
+    canvas.addEventListener('pointerleave', () => {
+      if (tapMode || swipe) return
+      hoverPath.value = []
+      syncMarkers()
+    })
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault()
+      setStatus('画面已暂停，正在恢复…', 10000)
+    })
+    canvas.addEventListener('webglcontextrestored', () => {
+      shadowRenderer?.enableShadows(shadowMatrix(level.value))
+      setStatus('')
+    })
   }
 
   const tapCell = (cell: number): void => {
@@ -586,23 +885,37 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
     const lvl = level.value
     const st = state.value
     const paths = G.reachablePaths(lvl, st)
-    const path = paths.get(cell)
-    if (path === undefined) {
+    const dirs = G.pushDirection(lvl, st, paths, cell)
+    if (dirs === null) {
       if (lvl.walls.includes(cell)) setStatus('红砖是墙，请点浅色地砖', 1350)
       else if (lvl.floor.includes(cell)) setStatus('这条路暂时被花盆挡住了', 1400)
-      else setStatus('点地砖走过去，点身旁的花盆向前搬')
       return
     }
-    if (!path) {
+    if (!dirs) {
       setStatus('点地砖走过去，点身旁的花盆向前搬')
       return
     }
-    for (const ch of path) {
-      const next = G.move(lvl, state.value, ch)
-      if (!next) break
-      undoStack.push(state.value)
-      state.value = next
-      actor.start(next, true)
+    clearHint()
+    hoverPath.value = pathCells(lvl, st.player, dirs)
+    tapMode = true
+    queue = dirs.split('') as Dir[]
+    syncMarkers()
+    stepQueue()
+  }
+
+  /** Walk one queued step (or the held direction) when the actor is idle. */
+  const stepQueue = (): void => {
+    if (actor.busy || state.value.won || panel.value) return
+    if (queue.length) {
+      const dir = queue.shift()!
+      doMove(dir)
+    } else if (heldDir()) {
+      const dir = held!.dir
+      if (!held!.push && state.value.pots.includes(G.cellInDir(level.value, state.value.player, dir))) {
+        clearInput()
+      } else {
+        doMove(dir, false, true)
+      }
     }
   }
 
@@ -616,7 +929,16 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
 
   return (
     <main id="game" aria-label="花开富贵 3D 推箱子">
-      <Scene scene={() => scene.value} width={() => viewW.value} height={() => viewH.value} />
+      <Scene
+        scene={() => scene.value}
+        width={() => viewW.value}
+        height={() => viewH.value}
+        time={() => time.value}
+        reduced={() => reduced.value}
+        routeMarkers={() => routeMarkers.value}
+        pathMarkers={() => pathMarkers.value}
+        pathEnd={() => pathEnd.value}
+      />
       <Ui
         level={() => level.value}
         state={() => state.value}
@@ -631,6 +953,8 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
         guide={() => guide()}
         fortune={() => fortune.value}
         arrow={() => arrow.value}
+        canUndo={() => canUndo.value}
+        hintBusy={() => hintBusy.value}
         onAction={onAction}
         onDir={(d) => tryMove(d)}
         onDirDown={onDirDown}
@@ -640,10 +964,6 @@ const App = com((props: { models: Models }): Mountable<HTMLElement> => {
     </main>
   )
 })
-
-function computeMatrices(cam: Extract<CameraConfig, { type: 'orthographic' }>, w: number, h: number) {
-  return computeCameraMatrix(cam, w, h)
-}
 
 // --- bootstrap --------------------------------------------------------------
 
@@ -661,6 +981,7 @@ loadModels((loaded, total) => {
 })
   .then((models) => {
     mount(App({ models }), container)
+    document.getElementById('game')?.setAttribute('data-ready', 'true')
     const bar = document.getElementById('loadBar')
     if (bar) bar.style.width = '100%'
     const loading = document.getElementById('loading')

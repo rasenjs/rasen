@@ -103,7 +103,7 @@ export interface ActorCallbacks {
   onStep(): void
   onLift(): void
   onDrop(): void
-  onBloom(): void
+  onBloom(x: number, z: number): void
   onBump(): void
   onFinished(): void
   onComplete(): void
@@ -303,7 +303,7 @@ export function createActor(view: View, cb: ActorCallbacks): ActorController {
       if (p.burst && p.amount >= 0.47) {
         p.burst = false
         const [x, z] = cellPos(level, p.cell)
-        cb.onBloom()
+        cb.onBloom(x, z)
         if (!reduced) cb.onBurst(x, 0.76, z)
       }
     }

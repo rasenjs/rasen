@@ -63,7 +63,7 @@ function smoothstep(x: number, min: number, max: number): number {
 
 // --- base geometries (flat shaded, non-indexed) -----------------------------
 
-interface BaseGeo {
+export interface BaseGeo {
   vertices: Float32Array
   normals: Float32Array
 }
@@ -97,7 +97,7 @@ function flat(positions: number[], indices: number[]): BaseGeo {
   return { vertices, normals }
 }
 
-function icosahedron(detail: number): BaseGeo {
+export function icosahedron(detail: number): BaseGeo {
   const t = (1 + Math.sqrt(5)) / 2
   const verts = [
     -1, t, 0, 1, t, 0, -1, -t, 0, 1, -t, 0,

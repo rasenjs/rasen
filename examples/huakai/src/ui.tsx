@@ -5,8 +5,9 @@
  * the markup is Rasen JSX and every value is a reactive getter.
  */
 
-import { com, type Mountable } from '@rasenjs/core'
+import { com, getReactiveRuntime, type Mountable } from '@rasenjs/core'
 import { when } from '@rasenjs/dom'
+import { ref } from '@rasenjs/reactive-signals'
 import { ICONS } from './icons'
 import { CLASSIC_LEVELS, STORY_LEVELS } from './levels'
 import type { Level, State } from './game'
@@ -98,6 +99,8 @@ export interface UiProps {
   guide: () => Guide | null
   fortune: () => boolean
   arrow: () => { dir: string; x: number; y: number } | null
+  canUndo: () => boolean
+  hintBusy: () => boolean
   onAction: (action: string, id?: string) => void
   onDir: (dir: Dir) => void
   onDirDown: (dir: Dir) => void
@@ -132,7 +135,15 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
     )
   }
 
-  const panelBody = () => {
+  interface PanelParts {
+    title: string
+    tabs?: Mountable<HTMLElement>
+    body: Mountable<HTMLElement>
+    note?: string
+    actions?: Mountable<HTMLElement>
+  }
+
+  const panelParts = (): PanelParts | null => {
     const pn = panel()
     if (!pn) return null
     switch (pn.view) {
@@ -142,9 +153,9 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
           ? classicList.filter((_, i) => ui.best()[`c${i + 1}`]).length
           : storyList.filter((l) => ui.best()[l.id]).length
         const total = classic ? classicList.length : storyList.length
-        return (
-          <>
-            <h2 id="panelTitle">选一座小院</h2>
+        return {
+          title: '选一座小院',
+          tabs: (
             <div class="tabs">
               <button class={classic ? '' : 'chosen'} onClick={() => ui.onAction('story-list')}>
                 四季故事 · 9
@@ -153,19 +164,21 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
                 经典挑战 · 103
               </button>
             </div>
+          ),
+          body: (
             <div class={`panel-body levels ${classic ? 'classic' : 'story'}`}>
               {classic
                 ? classicList.map((_, i) => levelButton(`c${i + 1}`, i, `经典 · 第 ${i + 1} 关`, true))
                 : storyList.map((l, i) => levelButton(l.id, i, l.title, false))}
             </div>
-            <p class="small">已完成 {String(done)} / {String(total)}　·　选关时自动保留进度</p>
-          </>
-        )
+          ),
+          note: `已完成 ${done} / ${total}　·　选关时自动保留进度`,
+        }
       }
       case 'album':
-        return (
-          <>
-            <h2 id="panelTitle">小院旧影</h2>
+        return {
+          title: '小院旧影',
+          body: (
             <div class="panel-body album">
               {ALBUM.map((photo, i) => {
                 const unlocked = () => !!ui.best()[photo.id]
@@ -180,37 +193,41 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
                 )
               })}
             </div>
-            <p class="small">四季有花，等你回家。</p>
-          </>
-        )
+          ),
+          note: '四季有花，等你回家。',
+        }
       case 'photo': {
         const photo = ALBUM[pn.photo ?? 0]
         if (!photo) return null
-        return (
-          <>
-            <h2 id="panelTitle">{photo.title}</h2>
+        return {
+          title: photo.title,
+          body: (
             <div class="panel-body">
               <img class="photo" alt={photo.title} src={photo.image} />
               <p class="line">{photo.text}</p>
             </div>
+          ),
+          actions: (
             <footer class="row">
               <button class="plain" onClick={() => ui.onAction('album')}>翻看相册</button>
               <button class="primary" onClick={() => ui.onAction(pn.photo === 4 ? 'classic-list' : 'close')}>
                 {pn.photo === 4 ? '经典挑战' : '回到小院'}
               </button>
             </footer>
-          </>
-        )
+          ),
+        }
       }
       case 'help':
-        return (
-          <>
-            <h2 id="panelTitle">怎么玩</h2>
+        return {
+          title: '怎么玩',
+          body: (
             <div class="panel-body help">
               <p><b>走石板路</b>方向键、WASD 或划动走一格。点浅色地砖就会自动绕路。选“路线”可看到所有能走到的位置。</p>
               <p><b>捧起花盆</b>站在花盆后面，朝花盆移动，或点紧挨着的花盆。前方必须留一格空地。按住方向可连续往前搬，不能拉盆、越墙或同时推两盆。</p>
               <p><b>一推花开</b>对准白底红花印，所有花盆同时盛开即可过关。已开花的盆也能移动。卡住时用 Z 撤销、R 重开、H 提示。</p>
             </div>
+          ),
+          actions: (
             <footer class="row">
               <label class="setting">
                 减少动态效果
@@ -223,19 +240,19 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
               </label>
               <button class="primary" onClick={() => ui.onAction('close')}>回到小院</button>
             </footer>
-          </>
-        )
+          ),
+        }
       case 'restart':
-        return (
-          <>
-            <h2 id="panelTitle">重新开始？</h2>
-            <div class="panel-body"><p>回到本关最初的摆法，已收集的照片会保留。</p></div>
+        return {
+          title: '重新开始？',
+          body: <div class="panel-body"><p>回到本关最初的摆法，已收集的照片会保留。</p></div>,
+          actions: (
             <footer class="row">
               <button class="plain" onClick={() => ui.onAction('close')}>继续玩</button>
               <button class="primary" onClick={() => ui.onAction('again')}>确认重开</button>
             </footer>
-          </>
-        )
+          ),
+        }
       case 'win': {
         const win = pn.win!
         const lvl = win.level
@@ -250,9 +267,9 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
             ? '最后一方院子也开满了花。'
             : '一推花开，富贵自来。'
           : photo?.text || STORY_INTRO[lvl.id] || ''
-        return (
-          <>
-            <h2 id="panelTitle">{lvl.title}</h2>
+        return {
+          title: lvl.title,
+          body: (
             <div class="panel-body">
               <img class="win" src="/assets/level-clear.svg" alt="过关" />
               <p class="result">
@@ -264,6 +281,8 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
               <p class="line">{line}</p>
               {best ? <p class="small">本关最佳　{String(best.steps)} 步 · {String(best.pushes)} 推</p> : null}
             </div>
+          ),
+          actions: (
             <footer class="row">
               <button class="plain" onClick={() => ui.onAction('again')}>再玩一次</button>
               <button class="plain" onClick={() => ui.onAction('levels')}>选关</button>
@@ -275,13 +294,27 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
                 <button class="primary" onClick={() => ui.onAction('next')}>下一关</button>
               )}
             </footer>
-          </>
-        )
+          ),
+        }
       }
       default:
         return null
     }
   }
+
+  const dialogRef = ref<HTMLDialogElement | null>(null)
+  getReactiveRuntime().subscribe(
+    () => !!panel(),
+    (open) => {
+      const el = dialogRef.value
+      if (!el) return
+      if (open) {
+        if (!el.open) el.showModal()
+      } else if (el.open) {
+        el.close()
+      }
+    }
+  )
 
   return (
     <>
@@ -352,7 +385,13 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
           {() => ui.guide()?.tail ?? ''}
         </div>
         <div class="dock-main">
-          <button class="sign" title="撤销一步 (Z)" aria-label="撤销" onClick={() => ui.onAction('undo')}>
+          <button
+            class="sign"
+            title="撤销一步 (Z)"
+            aria-label="撤销"
+            disabled={() => !ui.canUndo()}
+            onClick={() => ui.onAction('undo')}
+          >
             <img src={ICONS.undo} alt="" />
             撤销
             <kbd>Z</kbd>
@@ -366,7 +405,13 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
             <img src={ICONS.levels} alt="" />
             选关
           </button>
-          <button class="sign" title="提示下一步 (H)" aria-label="提示" onClick={() => ui.onAction('hint')}>
+          <button
+            class="sign"
+            title="提示下一步 (H)"
+            aria-label="提示"
+            aria-busy={() => ui.hintBusy()}
+            onClick={() => ui.onAction('hint')}
+          >
             <img src={ICONS.hint} alt="" />
             提示
           </button>
@@ -427,25 +472,49 @@ export const Ui = com((props: UiProps): Mountable<HTMLElement> => {
         </button>
       </div>
 
-      <div id="mapDescription" class="sr" aria-live="polite"></div>
+      <div id="mapDescription" class="sr" aria-live="polite">
+        {() => {
+          const lv = level()
+          const st = state()
+          const bloomed = st.pots.filter((c) => lv.goals.includes(c)).length
+          return `${lv.title}，第${Math.floor(st.player / lv.cols) + 1}行，第${(st.player % lv.cols) + 1}列，开花${bloomed}盆，共${lv.goals.length}盆`
+        }}
+      </div>
 
-      <dialog id="panel" open={() => !!panel()}>
+      <dialog
+        id="panel"
+        ref={dialogRef}
+        onCancel={(e: Event) => {
+          e.preventDefault()
+          if (panel()?.view !== 'win') ui.onAction('close')
+        }}
+        onClick={(e: Event) => {
+          if (e.target === dialogRef.value && panel()?.view !== 'win') ui.onAction('close')
+        }}
+      >
         <div id="sheet" data-view={() => panel()?.view ?? ''}>
           {when({
             condition: () => !!panel(),
-            then: () => (
-              <>
-                {when({
-                  condition: () => panel()?.view !== 'win',
-                  then: () => (
-                    <button aria-label="关闭" class="close" onClick={() => ui.onAction('close')}>
-                      <img alt="" src={ICONS.close} />
-                    </button>
-                  ),
-                })}
-                {panelBody()}
-              </>
-            ),
+            then: () => {
+              const parts = panelParts()!
+              return (
+                <>
+                  {when({
+                    condition: () => panel()?.view !== 'win',
+                    then: () => (
+                      <button aria-label="关闭" class="close" onClick={() => ui.onAction('close')}>
+                        <img alt="" src={ICONS.close} />
+                      </button>
+                    ),
+                  })}
+                  <h2 id="panelTitle">{parts.title}</h2>
+                  {parts.tabs ?? null}
+                  {parts.body}
+                  {parts.note ? <p class="small">{parts.note}</p> : null}
+                  {parts.actions ?? null}
+                </>
+              )
+            },
           })}
         </div>
       </dialog>
