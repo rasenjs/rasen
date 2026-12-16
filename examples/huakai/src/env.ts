@@ -226,8 +226,8 @@ function composeMatrix(
   const m00 = cb * cc
   const m01 = -cb * sc
   const m02 = sb
-  const m10 = ca * sc - sa * sb * cc
-  const m11 = ca * cc + sa * sb * sc
+  const m10 = ca * sc + sa * sb * cc
+  const m11 = ca * cc - sa * sb * sc
   const m12 = -sa * cb
   const m20 = sa * sc - ca * sb * cc
   const m21 = sa * cc + ca * sb * sc

@@ -84,7 +84,6 @@ function computeCamera(level: G.Level, zoom: boolean, B: number, H: number): Cam
   void edge
   void back
   return {
-    type: 'orthographic',
     x: 0,
     y: 45 * Math.sin(D),
     z: 45 * Math.cos(D),

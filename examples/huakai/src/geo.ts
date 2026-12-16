@@ -86,6 +86,63 @@ export function tintGeo(g: Geo, r: number, gr: number, b: number): Geo {
   return { ...g, colors }
 }
 
+/**
+ * Expand an indexed geometry to non-indexed triangles with per-face normals.
+ *
+ * The original renders the flagstones with `flatShading: true`; the GLB's
+ * normals are smooth (averaged across the bevel), which tilts the top face's
+ * normal and darkens it. Flat-shading the geometry reproduces the original's
+ * per-face lighting.
+ */
+export function flatShade(g: Geo): Geo {
+  const idx = g.indices
+  const triCount = idx ? idx.length / 3 : g.vertices.length / 9
+  const vertices = new Float32Array(triCount * 9)
+  const normals = new Float32Array(triCount * 9)
+  const colors = g.colors ? new Float32Array(triCount * 9) : undefined
+  const uv = g.uv ? new Float32Array(triCount * 6) : undefined
+  for (let t = 0; t < triCount; t++) {
+    const i0 = idx ? idx[t * 3] : t * 3
+    const i1 = idx ? idx[t * 3 + 1] : t * 3 + 1
+    const i2 = idx ? idx[t * 3 + 2] : t * 3 + 2
+    const ax = g.vertices[i0 * 3], ay = g.vertices[i0 * 3 + 1], az = g.vertices[i0 * 3 + 2]
+    const bx = g.vertices[i1 * 3], by = g.vertices[i1 * 3 + 1], bz = g.vertices[i1 * 3 + 2]
+    const cx = g.vertices[i2 * 3], cy = g.vertices[i2 * 3 + 1], cz = g.vertices[i2 * 3 + 2]
+    const e1x = bx - ax, e1y = by - ay, e1z = bz - az
+    const e2x = cx - ax, e2y = cy - ay, e2z = cz - az
+    let nx = e1y * e2z - e1z * e2y
+    let ny = e1z * e2x - e1x * e2z
+    let nz = e1x * e2y - e1y * e2x
+    const len = Math.hypot(nx, ny, nz) || 1
+    nx /= len; ny /= len; nz /= len
+    const o = t * 9
+    vertices[o] = ax; vertices[o + 1] = ay; vertices[o + 2] = az
+    vertices[o + 3] = bx; vertices[o + 4] = by; vertices[o + 5] = bz
+    vertices[o + 6] = cx; vertices[o + 7] = cy; vertices[o + 8] = cz
+    for (let k = 0; k < 3; k++) {
+      normals[o + k * 3] = nx
+      normals[o + k * 3 + 1] = ny
+      normals[o + k * 3 + 2] = nz
+    }
+    if (colors && g.colors) {
+      for (let k = 0; k < 3; k++) {
+        const src = (k === 0 ? i0 : k === 1 ? i1 : i2) * 3
+        colors[o + k * 3] = g.colors[src]
+        colors[o + k * 3 + 1] = g.colors[src + 1]
+        colors[o + k * 3 + 2] = g.colors[src + 2]
+      }
+    }
+    if (uv && g.uv) {
+      for (let k = 0; k < 3; k++) {
+        const src = (k === 0 ? i0 : k === 1 ? i1 : i2) * 2
+        uv[t * 6 + k * 2] = g.uv[src]
+        uv[t * 6 + k * 2 + 1] = g.uv[src + 1]
+      }
+    }
+  }
+  return { vertices, normals, colors, uv }
+}
+
 /** Compute smooth vertex normals from positions + indices. */
 export function computeNormals(vertices: Float32Array, indices: Uint32Array): Float32Array {
   const normals = new Float32Array(vertices.length)

@@ -17,9 +17,13 @@ import type { Particles } from './particles'
 import type { View } from './actor'
 import type { Level } from './game'
 import type { EnvMesh } from './env'
+import { createSpeckleTexture } from './speckle'
 
 /** GLB colour textures are authored in sRGB — decode them on sample. */
 const SRGB_TEXTURE = { srgb: true }
+
+/** The original's world-space surface grain (flagstones 0.87, bricks 1.12, yard base 1.48). */
+const SPECKLE = createSpeckleTexture()
 
 export interface YardNode {
   name: string
@@ -122,14 +126,18 @@ export const Scene = com((props: SceneProps): Mountable<HTMLElement> => {
         clearColor: '#c9ce8d',
         continuousRender: true,
         colorSpace: 'srgb',
+        // The original leaves three.js tone mapping at NoToneMapping — ACES
+        // lifts midtones and desaturates, which read as "too bright".
+        toneMapping: 'none',
+        speckle: SPECKLE,
         // Matches the original's three.js rig, divided by π (three.js's Lambert
         // BRDF): sun 2.28 from (8,14,7.5), hemisphere 1.61 (#fff9f0/#ecf7ff),
         // plus the 0.48 fill from (-6,4,-3) folded into the ambient term.
         lighting: {
           ambient: [0.578, 0.569, 0.56],
-          ground: [0.294, 0.308, 0.318],
-          sun: 0.726,
-          direction: [0.45, 0.787, 0.422],
+          ground: [0.474, 0.497, 0.5125],
+          sun: 0.7257,
+          direction: [0.457, 0.8, 0.429],
         },
       }}
     >
@@ -160,6 +168,7 @@ export const Scene = com((props: SceneProps): Mountable<HTMLElement> => {
             scaleX={node.sx}
             scaleY={node.sy}
             scaleZ={node.sz}
+            speckle={node.name === 'Base' ? 1.48 : undefined}
             castShadow
           />
         )
@@ -169,10 +178,12 @@ export const Scene = com((props: SceneProps): Mountable<HTMLElement> => {
       <mesh
         geometry={() => s().floorGeo}
         vertexColors={() => s().floorGeo.colors}
+        speckle={0.87}
       />
       <mesh
         geometry={() => s().wallGeo}
         vertexColors={() => s().wallGeo.colors}
+        speckle={1.12}
         castShadow
       />
 

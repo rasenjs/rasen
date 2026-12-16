@@ -7,7 +7,7 @@
 
 import type { Level } from './game'
 import { srgbToLinearChannel } from '@rasenjs/gfx'
-import { mergeGeos, transformGeo, tintGeo, trs, type Geo } from './geo'
+import { flatShade, mergeGeos, transformGeo, tintGeo, trs, type Geo } from './geo'
 
 /** World position of a cell: the board is centred on the origin. */
 export function cellPos(level: Level, cell: number): [number, number] {
@@ -27,11 +27,14 @@ export function buildFloor(level: Level, flagstones: Geo[]): Geo {
   for (let v = 0; v < flagstones.length; v++) {
     const cells = buckets[v]
     if (!cells.length) continue
+    // The original renders the flagstones with flatShading: true — the GLB's
+    // smooth normals tilt the top face and darken it.
+    const flat = flatShade(flagstones[v])
     for (const cell of cells) {
       const [x, z] = cellPos(level, cell)
       const rot = ((cell * 17) % 4) * (Math.PI / 2)
       const m = trs(x, 0, z, rot, 0.985, 1, 0.985)
-      let g = transformGeo(flagstones[v], m)
+      let g = transformGeo(flat, m)
       const missing = [1, -1, level.cols, -level.cols].filter((d) => !floorSet.has(cell + d)).length
       const tint = 1.12 - 0.033 * missing
       g = tintGeo(g, tint, tint * 0.993, tint * 0.99)
@@ -44,6 +47,9 @@ export function buildFloor(level: Level, flagstones: Geo[]): Geo {
 // --- brick walls ------------------------------------------------------------
 
 const BRICK_COLORS = ['#b95439', '#c26148', '#ba5036', '#b15038', '#d5704e', '#bb5538', '#cc684a', '#c75f40']
+
+/** Per-chapter material tint the original applies to the brick walls. */
+const CHAPTER_TINT = ['#fbf5ec', '#fff8ee', '#f9efdd', '#efe5d5']
 
 function hexToRgb(hex: string): [number, number, number] {
   const h = hex.slice(1)
@@ -69,6 +75,7 @@ export function buildWalls(level: Level): Geo {
     return seed / 4294967296
   }
   const color = [0, 0, 0]
+  const tint = hexToRgb(CHAPTER_TINT[level.chapter] ?? CHAPTER_TINT[0])
 
   const brick = (
     cx: number, cy: number, cz: number,
@@ -91,7 +98,7 @@ export function buildWalls(level: Level): Geo {
       for (const [px, pz] of ring) {
         positions.push(cx + px, cy + [0, h - bevel, h][layer], cz + pz)
         const z = shade * (layer === 0 ? 0.56 : layer === 1 ? 0.89 : 1.03) * (0.92 + rand() * 0.15)
-        colors.push(color[0] * z, color[1] * z, color[2] * z)
+        colors.push(color[0] * z * tint[0], color[1] * z * tint[1], color[2] * z * tint[2])
       }
     }
     for (let i = 0; i < 16; i++) {
