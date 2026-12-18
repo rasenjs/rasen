@@ -1,0 +1,10 @@
+import { Quat, Mat4, quatToEulerXYZ } from '../../src/weapon/math'
+const q = new Quat(0.0006551818809688604, 0.9906862495693156, 0.004769865509421235, -0.13607924911650882)
+const e = quatToEulerXYZ(q)
+console.log('euler', e)
+const m = new Mat4().makeRotationFromEuler(e.x, e.y, e.z)
+const q2 = new Quat().setFromRotationMatrix(m)
+console.log('q2', q2)
+const mq = new Mat4().makeRotationFromQuaternion(q)
+console.log('mq', Array.from(mq.elements).map(x => +x.toFixed(4)))
+console.log('m ', Array.from(m.elements).map(x => +x.toFixed(4)))

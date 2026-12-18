@@ -1,0 +1,27 @@
+{
+  "name": "@rasenjs/examples-saltline",
+  "version": "0.1.0",
+  "description": "Saltline — a procedural port FPS recreated with Rasen.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "deploy": "vite build && npx vercel deploy dist --prod --project saltline --archive=tgz"
+  },
+  "dependencies": {
+    "@rasenjs/animation": "workspace:*",
+    "@rasenjs/compiler": "workspace:*",
+    "@rasenjs/core": "workspace:*",
+    "@rasenjs/dom": "workspace:*",
+    "@rasenjs/gfx": "workspace:*",
+    "@rasenjs/math": "workspace:*",
+    "@rasenjs/reactive-signals": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.3",
+    "vite": "^5.0.7"
+  }
+}
