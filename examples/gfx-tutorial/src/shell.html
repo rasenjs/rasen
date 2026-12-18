@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>@rasenjs/gfx 原理教学 · 从组件到像素</title>
+  <meta name="description" content="Interactive tutorial for the @rasenjs/gfx rendering module and the Saltline procedural FPS: pipeline, matrices, batching, shaders, camera, blending, textures, reactivity, post-processing, procedural worlds, enemies, effects and audio." />
+  <style>
+/*__STYLES__*/
+  </style>
+</head>
+<body>
+  <div class="progress-track"><div class="progress-bar" id="progress-bar"></div></div>
+
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark">R</div>
+      <div class="brand-text">
+        <strong>@rasenjs/gfx</strong>
+        <span>原理教学 · 交互版</span>
+      </div>
+    </div>
+    <nav class="toc" id="toc" aria-label="章节目录"></nav>
+    <div class="sidebar-foot">
+      <div class="foot-line"><span class="dot"></span> 所有演示均为实时 WebGL2</div>
+      <div class="foot-line muted">源码对照：packages/gfx/src</div>
+    </div>
+  </aside>
+
+  <button class="menu-btn" id="menu-btn" aria-label="打开目录">☰ 目录</button>
+
+  <main class="main" id="main">
+    <header class="hero">
+      <div class="hero-bg" aria-hidden="true"></div>
+      <div class="hero-inner">
+        <div class="hero-kicker">RASEN · GFX MODULE</div>
+        <h1>从组件到像素<br /><span>看懂 @rasenjs/gfx</span></h1>
+        <p class="hero-sub">
+          面向有多年编程经验、但图像学基础较薄的开发者。每一章都从一个问题出发，
+          用可拖拽、可调参的实时演示把抽象概念变成看得见的结果，并对照
+          <code>packages/gfx/src</code> 里的真实实现。后半部分新增
+          <strong>Saltline 实战</strong>：拆解一个用 Rasen 写的程序化 FPS。
+        </p>
+        <div class="hero-badges">
+          <span class="badge">WebGL2 优先</span>
+          <span class="badge">2D / 3D 统一</span>
+          <span class="badge">批处理</span>
+          <span class="badge">响应式重绘</span>
+          <span class="badge">WebGPU 后端</span>
+          <span class="badge">Saltline 实战</span>
+        </div>
+        <div class="hero-hint">↓ 向下滚动开始 · 左侧目录可跳转</div>
+      </div>
+    </header>
+
+    <div id="chapters"></div>
+
+    <footer class="page-foot">
+      <div>基于 <code>packages/gfx</code> 当前源码整理 · 交互演示为独立实现，用于解释原理</div>
+      <div class="muted">建议配合 <code>examples/gfx</code> 与源码一起阅读</div>
+    </footer>
+  </main>
+
+  <script>
+/*__CORE__*/
+  </script>
+  <script>
+/*__CHAPTERS__*/
+  </script>
+  <script>
+/*__BOOT__*/
+  </script>
+</body>
+</html>

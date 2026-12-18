@@ -1,0 +1,11 @@
+{
+  "name": "@rasenjs/examples-gfx-tutorial",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Interactive single-page tutorial for the @rasenjs/gfx rendering module",
+  "scripts": {
+    "build": "node build.mjs",
+    "deploy": "node build.mjs && npx vercel deploy dist --prod --project gfx-tutorial --create-if-missing --yes --archive=tgz"
+  }
+}
