@@ -1,5 +1,11 @@
 # Compile-Mode Design (Static Hoisting via vite-plugin-rasen)
 
+> **Scope note.** This document describes the DOM hoisting path as built. The
+> system-level plan — pushing hoisting to every host, reactivity deduction and
+> standard-syntax substitution — is in
+> [LIGHT-RUNTIME-DESIGN.md](./LIGHT-RUNTIME-DESIGN.md), which supersedes this
+> document's scope while keeping it as the DOM backend's reference detail.
+>
 > Status: Design approved, P1 (runtime primitives) implemented.
 > Related: `benchmark/` hoisting experiment measured geo 1.26× → 1.08×.
 
