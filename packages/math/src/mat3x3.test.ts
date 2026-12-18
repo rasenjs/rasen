@@ -171,6 +171,8 @@ describe('Mat3x3f', () => {
     it('should invert matrix', () => {
       const m = Mat3x3f.scale(2, 3)
       const inv = m.invert()
+      expect(inv).not.toBeNull()
+      if (!inv) return
       
       const v = vec2f(10, 15)
       const transformed = m.multiplyVec2(v)
@@ -180,16 +182,34 @@ describe('Mat3x3f', () => {
       expect(back.y).toBeCloseTo(15)
     })
 
-    it('should return identity for non-invertible matrix', () => {
+    it('should return null for singular matrix', () => {
       const m = mat3x3f([
         1, 2, 3,
         4, 5, 6,
         7, 8, 9
       ])
+      expect(m.invert()).toBeNull()
+    })
+
+    it('should invert small but well-conditioned scale (relative criterion)', () => {
+      const m = Mat3x3f.scale(0.01, 0.01)
       const inv = m.invert()
-      expect(inv.get(0, 0)).toBe(1)
-      expect(inv.get(1, 1)).toBe(1)
-      expect(inv.get(2, 2)).toBe(1)
+      expect(inv).not.toBeNull()
+      if (!inv) return
+      const back = inv.multiplyVec2(m.multiplyVec2(vec2f(3, 4)))
+      expect(back.x).toBeCloseTo(3)
+      expect(back.y).toBeCloseTo(4)
+      expect(inv.get(0, 0)).toBeCloseTo(100)
+      expect(inv.get(1, 1)).toBeCloseTo(100)
+    })
+
+    it('should return null for a near-singular matrix', () => {
+      const m = mat3x3f([
+        1, 0, 0,
+        1, 1e-18, 0,
+        0, 0, 1
+      ])
+      expect(m.invert()).toBeNull()
     })
   })
 
@@ -237,6 +257,8 @@ describe('Mat3x3f', () => {
     it('should invert with function', () => {
       const m = Mat3x3f.scale(2, 3)
       const inv = inverse(m)
+      expect(inv).not.toBeNull()
+      if (!inv) return
       
       const v = vec2f(10, 15)
       const transformed = m.multiplyVec2(v)

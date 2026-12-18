@@ -77,12 +77,39 @@ export class Mat3x3f {
     )
   }
 
-  invert(): Mat3x3f {
+  /**
+   * Invert this matrix.
+   *
+   * Returns `null` when the matrix is singular or numerically near-singular.
+   * The determinant is compared against the product of row norms scaled by
+   * machine epsilon, so uniformly small (but well-conditioned) matrices stay
+   * invertible while rank-deficient / nearly dependent matrices report failure
+   * instead of silently returning the identity matrix.
+   */
+  invert(): Mat3x3f | null {
     const m = this.source
     const det = this.determinant()
 
-    if (Math.abs(det) < 0.0001) {
-      return new Mat3x3f()
+    // Hadamard scale: |det| ≤ product of row norms. Comparing against that
+    // product keeps the criterion relative to the matrix's own scale, and
+    // also guards against one axis collapsing below numeric resolution.
+    let rowNormProduct = 1
+    let minRowNorm = Infinity
+    let maxRowNorm = 0
+    for (let row = 0; row < 3; row++) {
+      const r0 = m[row], r1 = m[3 + row], r2 = m[6 + row]
+      const rowNorm = Math.sqrt(r0 * r0 + r1 * r1 + r2 * r2)
+      rowNormProduct *= rowNorm
+      if (rowNorm < minRowNorm) minRowNorm = rowNorm
+      if (rowNorm > maxRowNorm) maxRowNorm = rowNorm
+    }
+    const eps = 8 * Number.EPSILON
+    if (
+      !Number.isFinite(det) ||
+      Math.abs(det) <= eps * rowNormProduct ||
+      minRowNorm <= eps * maxRowNorm
+    ) {
+      return null
     }
 
     const invDet = 1 / det
@@ -193,6 +220,6 @@ export function determinant(m: Mat3x3f): number {
   return m.determinant()
 }
 
-export function inverse(m: Mat3x3f): Mat3x3f {
+export function inverse(m: Mat3x3f): Mat3x3f | null {
   return m.invert()
 }

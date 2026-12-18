@@ -150,14 +150,19 @@ export class Quatf {
     ])
   }
 
+  /**
+   * Extract Euler angles (x, y, z) from this quaternion.
+   *
+   * Uses the same order as {@link Quatf.fromEuler} and `localMatrix`:
+   * `R = Rx · Ry · Rz` (XYZ Euler angles). The three angles are the exact
+   * inverse of `fromEuler` for every non-gimbal-lock rotation.
+   */
   toEuler(): Vec3f {
     const x = this.x, y = this.y, z = this.z, w = this.w
 
-    const sinr_cosp = 2 * (w * x + y * z)
-    const cosr_cosp = 1 - 2 * (x * x + y * y)
-    const roll = Math.atan2(sinr_cosp, cosr_cosp)
+    const roll = Math.atan2(2 * (w * x - y * z), 1 - 2 * (x * x + y * y))
 
-    const sinp = 2 * (w * y - z * x)
+    const sinp = 2 * (w * y + z * x)
     let pitch: number
     if (Math.abs(sinp) >= 1) {
       pitch = Math.sign(sinp) * Math.PI / 2
@@ -165,9 +170,7 @@ export class Quatf {
       pitch = Math.asin(sinp)
     }
 
-    const siny_cosp = 2 * (w * z + x * y)
-    const cosy_cosp = 1 - 2 * (y * y + z * z)
-    const yaw = Math.atan2(siny_cosp, cosy_cosp)
+    const yaw = Math.atan2(2 * (w * z - x * y), 1 - 2 * (y * y + z * z))
 
     return new Vec3f(roll, pitch, yaw)
   }
@@ -217,6 +220,10 @@ export class Quatf {
     )
   }
 
+  /**
+   * Build a quaternion from Euler angles (x, y, z), composing `Rx · Ry · Rz`
+   * — the same order `toEuler` and `localMatrix` use.
+   */
   static fromEuler(x: number, y: number, z: number): Quatf {
     const c1 = Math.cos(x / 2)
     const c2 = Math.cos(y / 2)
@@ -233,40 +240,51 @@ export class Quatf {
     )
   }
 
+  /**
+   * Build a quaternion from a pure rotation matrix (Shepperd's method).
+   *
+   * The resulting quaternion may be the negated equivalent of the original
+   * (q and -q describe the same rotation); `fromMat4(m.toMat4())` rotates
+   * every vector identically to `q`.
+   */
   static fromMat4(m: Mat4x4f): Quatf {
-    const trace = m.get(0, 0) + m.get(1, 1) + m.get(2, 2)
+    const m00 = m.get(0, 0), m11 = m.get(1, 1), m22 = m.get(2, 2)
+    const m01 = m.get(0, 1), m10 = m.get(1, 0)
+    const m02 = m.get(0, 2), m20 = m.get(2, 0)
+    const m12 = m.get(1, 2), m21 = m.get(2, 1)
+    const trace = m00 + m11 + m22
 
     if (trace > 0) {
       const s = 0.5 / Math.sqrt(trace + 1.0)
       return new Quatf(
-        (m.get(1, 2) - m.get(2, 1)) * s,
-        (m.get(2, 0) - m.get(0, 2)) * s,
-        (m.get(0, 1) - m.get(1, 0)) * s,
+        (m21 - m12) * s,
+        (m02 - m20) * s,
+        (m10 - m01) * s,
         0.25 / s
       )
-    } else if (m.get(0, 0) > m.get(1, 1) && m.get(0, 0) > m.get(2, 2)) {
-      const s = 2.0 * Math.sqrt(1.0 + m.get(0, 0) - m.get(1, 1) - m.get(2, 2))
+    } else if (m00 > m11 && m00 > m22) {
+      const s = 2.0 * Math.sqrt(1.0 + m00 - m11 - m22)
       return new Quatf(
         0.25 * s,
-        (m.get(1, 0) + m.get(0, 1)) / s,
-        (m.get(2, 0) + m.get(0, 2)) / s,
-        (m.get(2, 1) - m.get(1, 2)) / s
+        (m10 + m01) / s,
+        (m20 + m02) / s,
+        (m21 - m12) / s
       )
-    } else if (m.get(1, 1) > m.get(2, 2)) {
-      const s = 2.0 * Math.sqrt(1.0 + m.get(1, 1) - m.get(0, 0) - m.get(2, 2))
+    } else if (m11 > m22) {
+      const s = 2.0 * Math.sqrt(1.0 + m11 - m00 - m22)
       return new Quatf(
-        (m.get(1, 0) + m.get(0, 1)) / s,
+        (m10 + m01) / s,
         0.25 * s,
-        (m.get(2, 1) + m.get(1, 2)) / s,
-        (m.get(2, 0) - m.get(0, 2)) / s
+        (m21 + m12) / s,
+        (m02 - m20) / s
       )
     } else {
-      const s = 2.0 * Math.sqrt(1.0 + m.get(2, 2) - m.get(0, 0) - m.get(1, 1))
+      const s = 2.0 * Math.sqrt(1.0 + m22 - m00 - m11)
       return new Quatf(
-        (m.get(2, 0) + m.get(0, 2)) / s,
-        (m.get(2, 1) + m.get(1, 2)) / s,
+        (m20 + m02) / s,
+        (m21 + m12) / s,
         0.25 * s,
-        (m.get(1, 0) - m.get(0, 1)) / s
+        (m10 - m01) / s
       )
     }
   }

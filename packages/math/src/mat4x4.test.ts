@@ -243,6 +243,8 @@ describe('Mat4x4f', () => {
     it('should invert matrix', () => {
       const m = Mat4x4f.translate(10, 20, 30)
       const inv = m.invert()
+      expect(inv).not.toBeNull()
+      if (!inv) return
       
       const v = vec3f(1, 2, 3)
       const transformed = m.transformPoint(v)
@@ -256,6 +258,8 @@ describe('Mat4x4f', () => {
     it('should invert scale matrix', () => {
       const m = Mat4x4f.scale(2, 3, 4)
       const inv = m.invert()
+      expect(inv).not.toBeNull()
+      if (!inv) return
       
       const v = vec3f(6, 9, 12)
       const back = inv.transformPoint(v)
@@ -263,6 +267,36 @@ describe('Mat4x4f', () => {
       expect(back.x).toBeCloseTo(3)
       expect(back.y).toBeCloseTo(3)
       expect(back.z).toBeCloseTo(3)
+    })
+
+    it('should invert small but well-conditioned scale (relative criterion)', () => {
+      const m = Mat4x4f.scale(0.01, 0.01, 0.01)
+      const inv = m.invert()
+      expect(inv).not.toBeNull()
+      if (!inv) return
+      expect(inv.get(0, 0)).toBeCloseTo(100)
+      expect(inv.get(1, 1)).toBeCloseTo(100)
+      expect(inv.get(2, 2)).toBeCloseTo(100)
+      const back = inv.transformPoint(m.transformPoint(vec3f(1, 2, 3)))
+      expect(back.x).toBeCloseTo(1)
+      expect(back.y).toBeCloseTo(2)
+      expect(back.z).toBeCloseTo(3)
+    })
+
+    it('should return null for singular matrix', () => {
+      expect(Mat4x4f.scale(0, 1, 1).invert()).toBeNull()
+      expect(Mat4x4f.zero().invert()).toBeNull()
+    })
+
+    it('should return null for near-singular matrix', () => {
+      // Linear rows become nearly dependent (det ~ 1e-18 vs row-norm product ~ 1).
+      const m = mat4x4f([
+        1, 0, 0, 0,
+        1, 1e-18, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1
+      ])
+      expect(m.invert()).toBeNull()
     })
   })
 
@@ -297,6 +331,8 @@ describe('Mat4x4f', () => {
     it('should invert with function', () => {
       const m = Mat4x4f.translate(10, 20, 30)
       const inv = inverse(m)
+      expect(inv).not.toBeNull()
+      if (!inv) return
       
       const v = vec3f(1, 2, 3)
       const transformed = m.transformPoint(v)

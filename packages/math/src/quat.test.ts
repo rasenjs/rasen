@@ -14,6 +14,7 @@ import {
   slerp 
 } from './quat'
 import { vec3f } from './vec3'
+import { Mat4x4f } from './mat4x4'
 
 describe('Quatf', () => {
   describe('constructor and factory', () => {
@@ -259,6 +260,79 @@ describe('Quatf', () => {
       expect(q.x).toBeCloseTo(0, 1)
       expect(q.y).toBeCloseTo(0, 1)
       expect(q.z).toBeCloseTo(0, 1)
+    })
+  })
+
+  describe('matrix conversion', () => {
+    const sampleVectors = [
+      vec3f(1, 0, 0),
+      vec3f(0, 1, 0),
+      vec3f(0, 0, 1),
+      vec3f(0.3, -0.7, 0.5),
+    ]
+
+    it('round-trips fromMat4(toMat4(q)) across every Shepperd branch', () => {
+      const rotations = [
+        // trace > 0
+        Quatf.fromAxisAngle(vec3f(1, 2, 3), 0.6),
+        // m00 dominant
+        Quatf.fromAxisAngle(vec3f(1, 0, 0), Math.PI * 0.9),
+        // m11 dominant
+        Quatf.fromAxisAngle(vec3f(0, 1, 0), Math.PI * 0.9),
+        // m22 dominant
+        Quatf.fromAxisAngle(vec3f(0, 0, 1), Math.PI * 0.9),
+        // Y rotation 120° (previously returned w = -0.5)
+        Quatf.fromAxisAngle(vec3f(0, 1, 0), (2 * Math.PI) / 3),
+      ]
+
+      for (const q of rotations) {
+        const rebuilt = Quatf.fromMat4(q.toMat4())
+        for (const v of sampleVectors) {
+          const expected = q.rotateVec(v)
+          const actual = rebuilt.rotateVec(v)
+          expect(actual.x).toBeCloseTo(expected.x, 5)
+          expect(actual.y).toBeCloseTo(expected.y, 5)
+          expect(actual.z).toBeCloseTo(expected.z, 5)
+        }
+      }
+    })
+
+    it('gives the correct sign for rotateX(90°) and rotateY(120°)', () => {
+      const qx = Quatf.fromMat4(Mat4x4f.rotateX(Math.PI / 2))
+      expect(qx.x).toBeCloseTo(Math.SQRT1_2, 5)
+      expect(qx.w).toBeCloseTo(Math.SQRT1_2, 5)
+
+      const qy = Quatf.fromMat4(Mat4x4f.rotateY((2 * Math.PI) / 3))
+      expect(qy.y).toBeCloseTo(Math.sqrt(3) / 2, 5)
+      expect(qy.w).toBeCloseTo(0.5, 5)
+    })
+
+    it('round-trips fromEuler through toEuler for multi-axis rotations', () => {
+      const x = 0.3, y = 0.5, z = 0.7
+      const q = Quatf.fromEuler(x, y, z)
+      const euler = q.toEuler()
+
+      expect(euler.x).toBeCloseTo(x, 5)
+      expect(euler.y).toBeCloseTo(y, 5)
+      expect(euler.z).toBeCloseTo(z, 5)
+
+      const rebuilt = Quatf.fromEuler(euler.x, euler.y, euler.z)
+      const expectedMatrix = q.toMat4()
+      const actualMatrix = rebuilt.toMat4()
+      for (let i = 0; i < 16; i++) {
+        expect(actualMatrix.source[i]).toBeCloseTo(expectedMatrix.source[i], 5)
+      }
+    })
+
+    it('matches Rx·Ry·Rz for fromEuler (same order as localMatrix)', () => {
+      const x = 0.3, y = 0.5, z = 0.7
+      const expected = Mat4x4f.rotateX(x)
+        .multiply(Mat4x4f.rotateY(y))
+        .multiply(Mat4x4f.rotateZ(z))
+      const actual = Quatf.fromEuler(x, y, z).toMat4()
+      for (let i = 0; i < 16; i++) {
+        expect(actual.source[i]).toBeCloseTo(expected.source[i], 5)
+      }
     })
   })
 

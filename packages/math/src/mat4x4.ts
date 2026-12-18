@@ -108,7 +108,16 @@ export class Mat4x4f {
     return b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06
   }
 
-  invert(): Mat4x4f {
+  /**
+   * Invert this matrix.
+   *
+   * Returns `null` when the matrix is singular or numerically near-singular.
+   * The determinant is compared against the product of row norms scaled by
+   * machine epsilon, so uniformly small (but well-conditioned) matrices stay
+   * invertible while rank-deficient / nearly dependent matrices report failure
+   * instead of silently returning the identity matrix.
+   */
+  invert(): Mat4x4f | null {
     const m = this.source
 
     const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3]
@@ -131,8 +140,26 @@ export class Mat4x4f {
 
     let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06
 
-    if (Math.abs(det) < 0.0001) {
-      return new Mat4x4f()
+    // Hadamard scale: |det| ≤ product of row norms. Comparing against that
+    // product keeps the criterion relative to the matrix's own scale, and
+    // also guards against one axis collapsing below numeric resolution.
+    let rowNormProduct = 1
+    let minRowNorm = Infinity
+    let maxRowNorm = 0
+    for (let row = 0; row < 4; row++) {
+      const r0 = m[row], r1 = m[4 + row], r2 = m[8 + row], r3 = m[12 + row]
+      const rowNorm = Math.sqrt(r0 * r0 + r1 * r1 + r2 * r2 + r3 * r3)
+      rowNormProduct *= rowNorm
+      if (rowNorm < minRowNorm) minRowNorm = rowNorm
+      if (rowNorm > maxRowNorm) maxRowNorm = rowNorm
+    }
+    const eps = 8 * Number.EPSILON
+    if (
+      !Number.isFinite(det) ||
+      Math.abs(det) <= eps * rowNormProduct ||
+      minRowNorm <= eps * maxRowNorm
+    ) {
+      return null
     }
 
     det = 1.0 / det
@@ -352,6 +379,6 @@ export function determinant(m: Mat4x4f): number {
   return m.determinant()
 }
 
-export function inverse(m: Mat4x4f): Mat4x4f {
+export function inverse(m: Mat4x4f): Mat4x4f | null {
   return m.invert()
 }
