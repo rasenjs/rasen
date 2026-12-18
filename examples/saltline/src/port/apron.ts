@@ -17,9 +17,10 @@ import { surfaceEnv } from '../materials/index.ts'
 import { MARK_RECT, MASK_RECT, CLAMP_TEXTURE_OPTIONS, REPEAT_TEXTURE_OPTIONS } from './ground-geometry.ts'
 import { groundReflection } from './reflection.ts'
 import type { GroundAssets, GroundState } from './ground-types.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 /** GLSL vertex shader for the wet asphalt apron (world position passthrough). */
-export const APRON_VERTEX = `#version 300 es
+export const APRON_VERTEX = glsl`#version 300 es
 precision highp float;
 in vec3 a_position;
 uniform mat4 u_viewProj;
@@ -33,7 +34,7 @@ void main() {
 `
 
 /** GLSL fragment shader for the wet asphalt apron (slabs, puddles, markings, reflections). */
-export const APRON_FRAGMENT = `#version 300 es
+export const APRON_FRAGMENT = glsl`#version 300 es
 precision highp float;
 precision highp int;
 
@@ -466,7 +467,7 @@ export function apronUniformValues(
 
 // --- WGSL twin --------------------------------------------------------------
 
-const APRON_WGSL_UNIFORMS = `
+const APRON_WGSL_UNIFORMS = wgsl`
   uTime: vec4<f32>,
   uRain: vec4<f32>,
   uWetG: vec4<f32>,
@@ -488,7 +489,7 @@ const APRON_WGSL_UNIFORMS = `
   uTonemap: vec4<f32>,
 `
 
-const APRON_WGSL_SAMPLERS = `
+const APRON_WGSL_SAMPLERS = wgsl`
 @group(0) @binding(1) var uMask: texture_2d<f32>;
 @group(0) @binding(2) var sMask: sampler;
 @group(0) @binding(3) var uMarks: texture_2d<f32>;
@@ -503,14 +504,14 @@ const APRON_WGSL_SAMPLERS = `
 @group(0) @binding(12) var sRefl: sampler;
 `
 
-const APRON_WGSL_IO = `
+const APRON_WGSL_IO = wgsl`
 struct ApronIn {
   @builtin(position) fragPos: vec4<f32>,
   @location(0) vGWorld: vec3<f32>,
 }
 `
 
-const APRON_WGSL_VERTEX_BODY = `
+const APRON_WGSL_VERTEX_BODY = wgsl`
 @vertex fn vertexMain(@location(0) a_position: vec3<f32>) -> ApronIn {
   let world = u.u_model * vec4<f32>(a_position, 1.0);
   var out: ApronIn;
@@ -520,7 +521,7 @@ const APRON_WGSL_VERTEX_BODY = `
 }
 `
 
-const APRON_WGSL_FRAGMENT_BODY = `
+const APRON_WGSL_FRAGMENT_BODY = wgsl`
 const PI: f32 = 3.14159265359;
 
 var<private> gRough: f32;

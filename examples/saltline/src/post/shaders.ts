@@ -1,3 +1,4 @@
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 /**
  * Post-processing shaders — the original's `src/render/postprocessing.js`,
  * ported from three.js GLSL ES 1.00 (`varying` / `texture2D` / `gl_FragColor`)
@@ -9,7 +10,7 @@
  * `Js`, `Og`, `SKY_NOISE_GLSL` and `SKY_COLOR_GLSL`.
  */
 
-const HEADER = `#version 300 es
+const HEADER = glsl`#version 300 es
 precision highp float;
 precision highp int;
 in vec2 vUv;
@@ -24,19 +25,19 @@ float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yz
 float luma(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 `
 
-const EXPOSURE_GLSL = `
+const EXPOSURE_GLSL = glsl`
 uniform sampler2D tAdapt; uniform float uExposure, uKey, uMinE, uMaxE, uAuto;
 float slExposure(){ float a = texture(tAdapt, vec2(0.5)).r; return uExposure * mix(1.0, clamp(pow(uKey / max(a, 1e-4), 0.85), uMinE, uMaxE), uAuto); }
 `
 
-const SKY_NOISE_GLSL = `
+const SKY_NOISE_GLSL = glsl`
 uniform sampler2D tNoise;
 float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return texture(tNoise, (i + f + 0.5) / 256.0).r; }
 float fbm5(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; } return s / 0.96875; }
 float fbm3(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++){ s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; } return s / 0.875; }
 `
 
-const SKY_COLOR_GLSL = `
+const SKY_COLOR_GLSL = glsl`
 uniform vec3 uSunDir, uZen, uHor, uHorAway, uSunCol;
 float skyToSun(vec3 d){ return clamp(dot(normalize(d.xz + vec2(1e-5)), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0, 1.0); }
 vec3 horizonColor(vec3 d){
@@ -49,7 +50,7 @@ vec3 horizonColor(vec3 d){
 `
 
 /** Linear view-space depth at half resolution (the original's `depthhalf`). */
-export const DEPTH_HALF_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const DEPTH_HALF_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tDepth; uniform float uNear, uFar;
 void main(){
   // exact texel fetch: sampling at a texel corner would pick rows unpredictably and band the AO on grazing floors
@@ -61,7 +62,7 @@ void main(){
 `
 
 /** Screen-space ambient occlusion from the half-res depth (the original's `ao`). */
-export const AO_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const AO_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tDepthHalf; uniform vec2 uTanHalf, uTexel; uniform float uRadius, uIntensity, uAspect;
 vec3 vpos(vec2 uv, float z){ return vec3((uv * 2.0 - 1.0) * uTanHalf * z, -z); }
 void main(){
@@ -98,7 +99,7 @@ void main(){
 `
 
 /** Volumetric light scattering (the original's `vol`). */
-export const VOL_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const VOL_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tDepthHalf, tShadow;
 uniform mat4 uShadowMatrix, uCamWorld;
 uniform vec3 uCamPos, uSunRad, uAmb;
@@ -163,7 +164,7 @@ void main(){
 `
 
 /** Depth-aware 7-tap blur shared by AO (`BLUR_TOL 0.04`) and volumetric (`0.30`). */
-export const BLUR_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const BLUR_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tSrc, tDepthHalf; uniform vec2 uDir;
 void main(){
   // Depth-aware 7-tap blur: weights fall off with depth difference so edges stay sharp.
@@ -181,7 +182,7 @@ void main(){
 `
 
 /** Composite scene colour + AO + volumetric with joint bilateral upsample. */
-export const COMPOSITE_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const COMPOSITE_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tColor, tDepth, tDepthHalf, tAO, tVol;
 uniform vec2 uHalfRes; uniform float uNear, uFar, uAoOn, uVolOn, uAoStrength;
 ${EXPOSURE_GLSL}
@@ -217,7 +218,7 @@ void main(){
 `
 
 /** Per-pixel motion blur from the previous view-projection. */
-export const MOTION_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const MOTION_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tColor, tDepth; uniform mat4 uInvViewProj, uPrevViewProj; uniform float uShutter; uniform vec2 uRes;
 void main(){
   vec4 c0 = texture(tColor, vUv);
@@ -242,7 +243,7 @@ void main(){
 `
 
 /** 13-tap bloom downsample with a partial Karis average on the first level. */
-export const DOWN_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const DOWN_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uFirst;
 vec3 s(vec2 o){ return min(max(texture(tSrc, vUv + o * uTexel).rgb, vec3(0.0)), vec3(400.0)); }
 float kw(vec3 c){ return 1.0 / (1.0 + luma(c) * 0.08); }
@@ -266,7 +267,7 @@ void main(){
 `
 
 /** 3x3 tent bloom upsample, mixed with the matching downsample level. */
-export const UP_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const UP_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tLow, tHigh; uniform vec2 uTexel; uniform float uMix;
 void main(){
   vec2 o = uTexel;
@@ -279,7 +280,7 @@ void main(){
 `
 
 /** Anamorphic streak (two horizontal passes, thresholded then blurred). */
-export const STREAK_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const STREAK_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tSrc; uniform vec2 uDir; uniform float uThreshold;
 ${EXPOSURE_GLSL}
 void main(){
@@ -296,7 +297,7 @@ void main(){
 `
 
 /** Auto exposure + sun visibility (1x1 ping-pong target). */
-export const ADAPT_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const ADAPT_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tPrev, tLum, tDepth; uniform vec2 uSunUv; uniform float uSunOn, uRate, uVisRate, uAspect;
 void main(){
   float ls = 0.0, ws = 0.0;
@@ -326,7 +327,7 @@ void main(){
 `
 
 /** Procedural lens-dirt texture (rendered once into a 512x288 target). */
-export const DIRT_FRAGMENT = `${HEADER}${COMMON_GLSL}${SKY_NOISE_GLSL}
+export const DIRT_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}${SKY_NOISE_GLSL}
 uniform float uAspect;
 void main(){
   vec2 p = vUv * vec2(uAspect, 1.0);
@@ -348,7 +349,7 @@ void main(){
 `
 
 /** Final grade: CA, bloom, dirt, streak, flare, exposure, ACES/AgX, grade, vignette, damage, fade, sRGB. */
-export const GRADE_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const GRADE_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tScene, tBloom, tBlur, tStreak, tDirt;
 ${EXPOSURE_GLSL}
 uniform vec3 uSunCol;
@@ -458,7 +459,7 @@ void main(){
 `
 
 /** Final pass: FXAA + light unsharp mask + film grain + dither. */
-export const FINAL_FRAGMENT = `${HEADER}${COMMON_GLSL}
+export const FINAL_FRAGMENT = glsl`${HEADER}${COMMON_GLSL}
 uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uTime, uGrain, uSharpen, uFxaa;
 void main(){
   vec4 M = texture(tSrc, vUv);
@@ -496,7 +497,7 @@ void main(){
 // converts bottom-origin GL uv to top-origin WebGPU uv at each sample.
 // ---------------------------------------------------------------------------
 
-const WGSL_COMMON = `
+const WGSL_COMMON = wgsl`
 fn luma(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 fn ign(p: vec2<f32>) -> f32 { return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715)))); }
 fn hash12(p: vec2<f32>) -> f32 {
@@ -507,7 +508,7 @@ fn hash12(p: vec2<f32>) -> f32 {
 fn flipUv(c: vec2<f32>) -> vec2<f32> { return vec2<f32>(c.x, 1.0 - c.y); }
 `
 
-const WGSL_VERTEX = `
+const WGSL_VERTEX = wgsl`
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
   var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
   return vec4<f32>(p[i], 0.0, 1.0);
@@ -515,7 +516,7 @@ const WGSL_VERTEX = `
 `
 
 /** WGSL twin of {@link DEPTH_HALF_FRAGMENT}. */
-export const DEPTH_HALF_WGSL = `
+export const DEPTH_HALF_WGSL = wgsl`
 struct Uniforms {
   uNear: f32,
   uFar: f32,
@@ -534,7 +535,7 @@ ${WGSL_VERTEX}
 `
 
 /** WGSL twin of {@link AO_FRAGMENT}. */
-export const AO_WGSL = `
+export const AO_WGSL = wgsl`
 struct Uniforms {
   uTanHalf: vec2<f32>,
   uTexel: vec2<f32>,
@@ -592,7 +593,7 @@ fn sampleZ(coord: vec2<f32>) -> f32 {
 `
 
 /** WGSL twin of {@link VOL_FRAGMENT}. */
-export const VOL_WGSL = `
+export const VOL_WGSL = wgsl`
 struct Uniforms {
   uShadowMatrix: mat4x4<f32>,
   uCamWorld: mat4x4<f32>,
@@ -693,7 +694,7 @@ fn sunVis(p: vec3<f32>) -> f32 {
 `
 
 /** WGSL twin of {@link BLUR_FRAGMENT}. */
-export const BLUR_WGSL = `
+export const BLUR_WGSL = wgsl`
 struct Uniforms {
   uDir: vec2<f32>,
 };
@@ -729,7 +730,7 @@ fn sampleZ(coord: vec2<f32>) -> f32 {
 `
 
 /** WGSL twin of {@link COMPOSITE_FRAGMENT}. */
-export const COMPOSITE_WGSL = `
+export const COMPOSITE_WGSL = wgsl`
 struct Uniforms {
   uHalfRes: vec2<f32>,
   uNear: f32,
@@ -809,7 +810,7 @@ fn slExposure() -> f32 {
 `
 
 /** WGSL twin of {@link MOTION_FRAGMENT}. */
-export const MOTION_WGSL = `
+export const MOTION_WGSL = wgsl`
 struct Uniforms {
   uInvViewProj: mat4x4<f32>,
   uPrevViewProj: mat4x4<f32>,
@@ -856,7 +857,7 @@ fn sampleDepth(coord: vec2<f32>) -> f32 {
 `
 
 /** WGSL twin of {@link DOWN_FRAGMENT}. */
-export const DOWN_WGSL = `
+export const DOWN_WGSL = wgsl`
 struct Uniforms {
   uTexel: vec2<f32>,
   uFirst: f32,
@@ -911,7 +912,7 @@ fn kw(c: vec3<f32>) -> f32 { return 1.0 / (1.0 + luma(c) * 0.08); }
 `
 
 /** WGSL twin of {@link UP_FRAGMENT}. */
-export const UP_WGSL = `
+export const UP_WGSL = wgsl`
 struct Uniforms {
   uTexel: vec2<f32>,
   uMix: f32,
@@ -947,7 +948,7 @@ fn sampleHigh(coord: vec2<f32>) -> vec4<f32> {
 `
 
 /** WGSL twin of {@link STREAK_FRAGMENT}. */
-export const STREAK_WGSL = `
+export const STREAK_WGSL = wgsl`
 struct Uniforms {
   uDir: vec2<f32>,
   uThreshold: f32,
@@ -988,7 +989,7 @@ fn sampleSrc(coord: vec2<f32>) -> vec4<f32> {
 `
 
 /** WGSL twin of {@link ADAPT_FRAGMENT}. */
-export const ADAPT_WGSL = `
+export const ADAPT_WGSL = wgsl`
 struct Uniforms {
   uSunUv: vec2<f32>,
   uSunOn: f32,
@@ -1045,7 +1046,7 @@ fn sampleDepth(coord: vec2<f32>) -> f32 {
 `
 
 /** WGSL twin of {@link DIRT_FRAGMENT}. */
-export const DIRT_WGSL = `
+export const DIRT_WGSL = wgsl`
 struct Uniforms {
   uAspect: f32,
 };
@@ -1103,7 +1104,7 @@ fn fbm3(pIn: vec2<f32>) -> f32 {
 `
 
 /** WGSL twin of {@link GRADE_FRAGMENT}. */
-export const GRADE_WGSL = `
+export const GRADE_WGSL = wgsl`
 struct Uniforms {
   uExposure: f32,
   uKey: f32,
@@ -1307,7 +1308,7 @@ fn flare(uv: vec2<f32>, sun: vec2<f32>, vis: f32) -> vec3<f32> {
 `
 
 /** WGSL twin of {@link FINAL_FRAGMENT}. */
-export const FINAL_WGSL = `
+export const FINAL_WGSL = wgsl`
 struct Uniforms {
   uTexel: vec2<f32>,
   uTime: f32,

@@ -9,6 +9,7 @@
 
 import { sceneWgsl, type RawPixelSource } from '@rasenjs/gfx'
 import { createNoise } from './particles.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 // ---------------------------------------------------------------------------
 // Decal atlas (the original's `Hb`)
@@ -616,7 +617,7 @@ export const SIMPLE_LIT_UNIFORMS = [
 ]
 
 /** GLSL ES 3.00 vertex shader for debris and shells. */
-export const SIMPLE_LIT_VERTEX = `#version 300 es
+export const SIMPLE_LIT_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec3 a_normal;
 in vec3 a_color;
@@ -632,7 +633,7 @@ void main() {
 }`
 
 /** GLSL ES 3.00 fragment shader for debris and shells. */
-export const SIMPLE_LIT_FRAGMENT = `#version 300 es
+export const SIMPLE_LIT_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec3 vNormal;
 in vec3 vColor;
@@ -669,8 +670,8 @@ void main() {
 }`
 
 /** WGSL twin of the simple-lit shader module. */
-export const SIMPLE_LIT_WGSL = `
-${sceneWgsl(`
+export const SIMPLE_LIT_WGSL = wgsl`
+${sceneWgsl(wgsl`
   uSun: vec4<f32>,
   uSunDir: vec4<f32>,
   uAmbLo: vec4<f32>,
@@ -1420,7 +1421,7 @@ export const DECAL_UNIFORMS = [
 export const DECAL_SAMPLERS = ['tMap', 'tOrm', 'tNrm'] as const
 
 /** GLSL ES 3.00 vertex shader for decals. */
-export const DECAL_VERTEX = `#version 300 es
+export const DECAL_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec3 a_normal;
 in vec2 a_uv;
@@ -1439,7 +1440,7 @@ void main() {
 }`
 
 /** GLSL ES 3.00 fragment shader for decals (lit by sun + ambient). */
-export const DECAL_FRAGMENT = `#version 300 es
+export const DECAL_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -1493,8 +1494,8 @@ void main() {
 }`
 
 /** WGSL twin of the decal shader module. */
-export const DECAL_WGSL = `
-${sceneWgsl(`
+export const DECAL_WGSL = wgsl`
+${sceneWgsl(wgsl`
   uSun: vec4<f32>,
   uSunDir: vec4<f32>,
   uAmbLo: vec4<f32>,

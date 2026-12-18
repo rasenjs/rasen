@@ -8,6 +8,7 @@ import { com, type Mountable } from '@rasenjs/core'
 import { sceneWgsl, type GfxNode } from '@rasenjs/gfx'
 import { triangulate, type MeshGeometry } from '../tools/geometry.ts'
 import { surfaceEnv } from '../materials/index.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 const ATTRIBUTES = [
   { name: 'a_position', components: 3 },
@@ -17,7 +18,7 @@ const ATTRIBUTES = [
 
 const DISC_ATTRIBUTES = [{ name: 'a_position', components: 3 }] as const
 
-const DISC_VERTEX = `#version 300 es
+const DISC_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 uniform mat4 u_viewProj;
 uniform mat4 u_model;
@@ -26,7 +27,7 @@ void main() {
 }
 `
 
-const DISC_FRAGMENT = `#version 300 es
+const DISC_FRAGMENT = glsl`#version 300 es
 precision highp float;
 uniform vec3 u_color;
 uniform float u_opacity;
@@ -50,8 +51,8 @@ const DISC_UNIFORMS = [
 ] as const
 
 /** WGSL twin of the rotor-disc shader for the WebGPU backend. */
-export const DISC_WGSL = `
-${sceneWgsl(`
+export const DISC_WGSL = wgsl`
+${sceneWgsl(wgsl`
   u_color: vec4<f32>,
   u_opacity: vec4<f32>,
   u_exposure: vec4<f32>,
@@ -81,7 +82,7 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
 }
 `
 
-const CONE_VERTEX = `#version 300 es
+const CONE_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec3 a_normal;
 in vec2 a_uv;
@@ -100,7 +101,7 @@ void main() {
 }
 `
 
-const CONE_FRAGMENT = `#version 300 es
+const CONE_FRAGMENT = glsl`#version 300 es
 precision highp float;
 uniform vec3 u_color;
 uniform float u_gain;
@@ -123,8 +124,8 @@ const CONE_UNIFORMS = [
 ] as const
 
 /** WGSL twin of the searchlight-cone shader for the WebGPU backend. */
-export const CONE_WGSL = `
-${sceneWgsl(`
+export const CONE_WGSL = wgsl`
+${sceneWgsl(wgsl`
   u_color: vec4<f32>,
   u_gain: vec4<f32>,
 `)}

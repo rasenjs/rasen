@@ -11,6 +11,7 @@
 
 import { Mat4x4f, Vec3f } from '@rasenjs/math'
 import { SUN_LIGHT } from '../config.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 const SCENE_MIN = new Vec3f(-41, -0.2, -33)
 const SCENE_MAX = new Vec3f(37, 32, 31)
@@ -136,7 +137,7 @@ function initialShadowTaps(): number {
 const SHADOW_TAPS = initialShadowTaps()
 
 /** PCSS soft-shadow GLSL snippet injected into shadow-receiving shaders. */
-export const SCENE_SHADOW_PCSS_GLSL = `
+export const SCENE_SHADOW_PCSS_GLSL = glsl`
 uniform sampler2D u_shadowMap;
 uniform mat4 u_shadowMatrix;
 uniform bool u_useShadow;
@@ -218,7 +219,7 @@ float sceneShadowN(vec3 worldPos, vec3 normal) {
 export function sceneShadowPcssWgsl(samplerCount: number): string {
   const mapBinding = 1 + 2 * samplerCount
   const samplerBinding = 2 + 2 * samplerCount
-  return `
+  return wgsl`
 @group(0) @binding(${mapBinding}) var u_shadowMap: texture_2d<f32>;
 @group(0) @binding(${samplerBinding}) var u_shadowSampler: sampler;
 

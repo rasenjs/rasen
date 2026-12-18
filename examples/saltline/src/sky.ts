@@ -10,6 +10,7 @@
 import { sceneWgsl, type BitmapSource } from '@rasenjs/gfx'
 import { SKY_COLORS, SUN_LIGHT } from './config.ts'
 import type { MeshGeometry } from './tools/geometry.ts'
+import { glsl, wgsl } from './tools/shader-tags.ts'
 
 /** 256×256 RGBA noise texture (the original's `createNoiseTexture`). */
 export function createNoiseTexture(): BitmapSource {
@@ -70,7 +71,7 @@ export const SKY_GEOMETRY: MeshGeometry = (() => {
 })()
 
 /** GLSL vertex shader for the sky shell (rotation-only view transform). */
-export const SKY_VERTEX = `#version 300 es
+export const SKY_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 uniform mat4 u_projection;
 uniform mat4 u_view;
@@ -84,14 +85,14 @@ void main() {
   gl_Position = p.xyww;
 }`
 
-const SKY_NOISE_GLSL = `
+const SKY_NOISE_GLSL = glsl`
 uniform sampler2D tNoise;
 float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return texture(tNoise, (i + f + 0.5) / 256.0).r; }
 float fbm5(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; } return s / 0.96875; }
 float fbm3(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++){ s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; } return s / 0.875; }
 `
 
-const SKY_COLOR_GLSL = `
+const SKY_COLOR_GLSL = glsl`
 uniform vec3 uSunDir, uZen, uHor, uHorAway, uSunCol;
 float skyToSun(vec3 d){ return clamp(dot(normalize(d.xz + vec2(1e-5)), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0, 1.0); }
 vec3 horizonColor(vec3 d){
@@ -104,7 +105,7 @@ vec3 horizonColor(vec3 d){
 `
 
 /** GLSL fragment shader for the procedural sky (cloud deck, sun, horizon). */
-export const SKY_FRAGMENT = `#version 300 es
+export const SKY_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec3 vDir;
 out vec4 fragColor;
@@ -231,8 +232,8 @@ export function skyValues(time: number, exposure = 1, tonemap = 1): Record<strin
 
 // --- WGSL twin (WebGPU path) -----------------------------------------------
 
-const SKY_WGSL_COMMON = `
-${sceneWgsl(`
+const SKY_WGSL_COMMON = wgsl`
+${sceneWgsl(wgsl`
   uTime: vec4<f32>,
   uEnv: vec4<f32>,
   uFlash: vec4<f32>,
@@ -295,7 +296,7 @@ fn horizonColor(d: vec3<f32>) -> vec3<f32> {
 `
 
 /** WGSL vertex shader for the sky shell (WebGPU twin of {@link SKY_VERTEX}). */
-export const SKY_VERTEX_WGSL = `${SKY_WGSL_COMMON}
+export const SKY_VERTEX_WGSL = wgsl`${SKY_WGSL_COMMON}
 struct SkyVaryings {
   @builtin(position) position: vec4<f32>,
   @location(0) vDir: vec3<f32>,
@@ -316,7 +317,7 @@ fn vertexMain(@location(0) a_position: vec3<f32>) -> SkyVaryings {
 `
 
 /** WGSL fragment shader for the sky (WebGPU twin of {@link SKY_FRAGMENT}). */
-export const SKY_FRAGMENT_WGSL = `
+export const SKY_FRAGMENT_WGSL = wgsl`
 struct SkyFragIn {
   @builtin(position) fragPos: vec4<f32>,
   @location(0) vDir: vec3<f32>,

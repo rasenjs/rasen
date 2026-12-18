@@ -19,9 +19,10 @@
 
 import { sceneWgsl, type MaterialAttribute, type TextureOptions } from '@rasenjs/gfx'
 import { SCENE_SHADOW_PCSS_GLSL, sceneShadowPcssWgsl } from '../post/shadows.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 /** GLSL vertex shader shared by all surface variants (world position, normal, UV, object space). */
-export const SURFACE_VERTEX = `#version 300 es
+export const SURFACE_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec3 a_normal;
 in vec2 a_uv;
@@ -47,7 +48,7 @@ void main() {
 `
 
 /** GLSL fragment shader for the base surface material (PBR sun + analytic sky environment). */
-export const SURFACE_FRAGMENT = `#version 300 es
+export const SURFACE_FRAGMENT = glsl`#version 300 es
 precision highp float;
 precision highp int;
 
@@ -571,7 +572,7 @@ export const SURFACE_TEXTURE_OPTIONS: readonly TextureOptions[] = [
 
 // --- WGSL twins (WebGPU path) ----------------------------------------------
 
-const SURFACE_WGSL_UNIFORMS = `
+const SURFACE_WGSL_UNIFORMS = wgsl`
   u_tint: vec4<f32>,
   u_tintMode: vec4<f32>,
   u_roughness: vec4<f32>,
@@ -598,7 +599,7 @@ const SURFACE_WGSL_UNIFORMS = `
   u_tonemap: vec4<f32>,
 `
 
-const SURFACE_WGSL_SAMPLERS = `
+const SURFACE_WGSL_SAMPLERS = wgsl`
 @group(0) @binding(1) var tAlbedo: texture_2d<f32>;
 @group(0) @binding(2) var s_tAlbedo: sampler;
 @group(0) @binding(3) var tOrm: texture_2d<f32>;
@@ -609,7 +610,7 @@ const SURFACE_WGSL_SAMPLERS = `
 @group(0) @binding(8) var s_tNoise: sampler;
 `
 
-const SURFACE_WGSL_FNS = `
+const SURFACE_WGSL_FNS = wgsl`
 ${sceneWgsl(SURFACE_WGSL_UNIFORMS)}
 ${SURFACE_WGSL_SAMPLERS}
 ${sceneShadowPcssWgsl(SURFACE_SAMPLERS.length)}
@@ -773,16 +774,16 @@ function surfaceVertexWgsl(components: 0 | 3 | 4): string {
   const color = components !== 0
   const colorType = components === 4 ? 'vec4<f32>' : 'vec3<f32>'
   const inputs = color
-    ? `  @location(0) a_position: vec3<f32>,
+    ? wgsl`  @location(0) a_position: vec3<f32>,
   @location(1) a_normal: vec3<f32>,
   @location(2) a_uv: vec2<f32>,
   @location(3) a_color: ${colorType}`
-    : `  @location(0) a_position: vec3<f32>,
+    : wgsl`  @location(0) a_position: vec3<f32>,
   @location(1) a_normal: vec3<f32>,
   @location(2) a_uv: vec2<f32>`
-  const vColorOut = color ? `\n  @location(5) vColor: ${colorType},` : ''
+  const vColorOut = color ? wgsl`\n  @location(5) vColor: ${colorType},` : ''
   const vColorSet = color ? '  out.vColor = a_color;\n' : ''
-  return `
+  return wgsl`
 struct SurfaceVaryings {
   @builtin(position) position: vec4<f32>,
   @location(0) vWorldPos: vec3<f32>,
@@ -812,13 +813,13 @@ ${vColorSet}  out.position = u.u_viewProj * world;
 function surfaceFragmentWgsl(components: 0 | 3 | 4): string {
   const color = components !== 0
   const colorType = components === 4 ? 'vec4<f32>' : 'vec3<f32>'
-  const vColorIn = color ? `\n  @location(5) vColor: ${colorType},` : ''
+  const vColorIn = color ? wgsl`\n  @location(5) vColor: ${colorType},` : ''
   const colorMultiply = color
     ? components === 4
       ? '  albedo = albedo * in.vColor.rgb;\n'
       : '  albedo = albedo * in.vColor;\n'
     : ''
-  return `
+  return wgsl`
 struct SurfaceFragIn {
   @builtin(position) fragPos: vec4<f32>,
   @builtin(front_facing) frontFacing: bool,

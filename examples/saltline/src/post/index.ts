@@ -16,6 +16,7 @@ import { SKY_COLORS, SUN_LIGHT } from '../config.ts'
 import { surfaceEnv } from '../materials/index.ts'
 import { createNoiseTexture } from '../sky.ts'
 import * as shaders from './shaders.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 /** The original's `TUNE` table (postprocessing.js). */
 export const TUNE = {
@@ -104,7 +105,7 @@ interface Targets {
 const BLOOM_LEVELS = 6
 const IDENTITY = new Mat4x4f()
 
-const DEBUG_SHADOW_WGSL = `
+const DEBUG_SHADOW_WGSL = wgsl`
 struct Uniforms {
   uInvVP: mat4x4<f32>,
   uShadowMatrix: mat4x4<f32>,
@@ -493,7 +494,7 @@ export function createSaltlinePost(options: SaltlinePostOptions = {}): SaltlineP
       ctx.drawPass({
         name: 'debugshadow',
         wgsl: DEBUG_SHADOW_WGSL,
-        fragment: `#version 300 es
+        fragment: glsl`#version 300 es
 precision highp float;
 in vec2 vUv;
 out vec4 fragColor;

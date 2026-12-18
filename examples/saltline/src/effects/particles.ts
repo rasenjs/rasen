@@ -9,6 +9,7 @@
  */
 
 import { sceneWgsl, type RawPixelSource } from '@rasenjs/gfx'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -891,7 +892,7 @@ export class TracerPool {
 // ---------------------------------------------------------------------------
 
 /** GLSL ES 3.00 vertex shader for particles and tracers. */
-export const PARTICLE_VERTEX = `#version 300 es
+export const PARTICLE_VERTEX = glsl`#version 300 es
 in vec4 a_pos;    // xyz centre, w size (m)
 in vec4 a_axis;   // mode 1: stretch axis (length = streak length); mode 2: plane normal; w = roll (rad)
 in vec4 a_col;    // rgb (HDR), a
@@ -981,7 +982,7 @@ vec3 aces(vec3 x) {
 `
 
 /** GLSL ES 3.00 fragment shader for lit (smoke/fire) particles. */
-export const LIT_FRAGMENT = `#version 300 es
+export const LIT_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec2 vUv;
 in vec4 vCol;
@@ -1035,7 +1036,7 @@ void main() {
 }`
 
 /** GLSL ES 3.00 fragment shader for additive (spark/flash) particles. */
-export const ADD_FRAGMENT = `#version 300 es
+export const ADD_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec2 vUv;
 in vec4 vCol;
@@ -1063,8 +1064,8 @@ void main() {
 }`
 
 /** WGSL twin of the particle shader module. */
-export const PARTICLE_WGSL = `
-${sceneWgsl(`
+export const PARTICLE_WGSL = wgsl`
+${sceneWgsl(wgsl`
   uAtlas: vec4<f32>,
   uPx: vec4<f32>,
   uSun: vec4<f32>,

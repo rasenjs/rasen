@@ -57,6 +57,7 @@ import { SCENE_SHADOW_GLSL, sceneWgsl, type GfxNode } from '@rasenjs/gfx'
 import type { MeshGeometry } from '../tools/geometry.ts'
 import { buildLabelAtlas, decalBitmap, refreshLabelAtlas, type DecalTexture } from './decals.ts'
 import { surfaceEnv } from './index.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 /** Props for the {@link Decal} quad component. */
 export interface DecalProps {
@@ -71,7 +72,7 @@ export interface DecalProps {
   rotationZ?: number
 }
 
-const DECAL_VERTEX = `#version 300 es
+const DECAL_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec3 a_normal;
 in vec2 a_uv;
@@ -92,7 +93,7 @@ void main() {
 }
 `
 
-const DECAL_FRAGMENT = `#version 300 es
+const DECAL_FRAGMENT = glsl`#version 300 es
 precision highp float;
 
 in vec3 vWorldPos;
@@ -266,8 +267,8 @@ const DECAL_TEXTURE_OPTIONS = [
 ]
 
 export /** Combined WGSL module for the decal material (WebGPU twin of the GLSL shaders). */
-const DECAL_WGSL = `
-${sceneWgsl(`
+const DECAL_WGSL = wgsl`
+${sceneWgsl(wgsl`
   u_roughness: vec4<f32>,
   u_metalness: vec4<f32>,
   u_opacity: vec4<f32>,

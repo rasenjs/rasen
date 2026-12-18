@@ -14,8 +14,9 @@ import { sceneWgsl, type GfxNode } from '@rasenjs/gfx'
 import type { BitmapSource, TextureOptions } from '@rasenjs/gfx'
 import { surfaceEnv } from '../materials/index.ts'
 import type { LabelDraw } from './backdrop-geometry.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
-const LABEL_VERTEX = `#version 300 es
+const LABEL_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec3 a_normal;
 in vec2 a_uv;
@@ -32,7 +33,7 @@ void main() {
   gl_Position = u_viewProj * world;
 }`
 
-const LABEL_FRAGMENT = `#version 300 es
+const LABEL_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec2 vUv;
 in vec3 vNormal;
@@ -184,8 +185,8 @@ const LABEL_UNIFORMS = [
 ] as const
 
 /** WGSL module for `LabelMaterial` (matches the GLSL label shader). */
-export const LABEL_WGSL = `
-${sceneWgsl(`
+export const LABEL_WGSL = wgsl`
+${sceneWgsl(wgsl`
   // Declared slots matching LABEL_UNIFORMS. The names that shadow scene
   // built-ins are kept under suffixed aliases so the built-in tail stays
   // authoritative (values() does not supply them).

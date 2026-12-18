@@ -21,6 +21,7 @@ import { triangulate, type MeshGeometry } from '../tools/geometry.ts'
 import { surfaceEnv } from '../materials/index.ts'
 import { CLAMP_TEXTURE_OPTIONS, MASK_RECT, REPEAT_TEXTURE_OPTIONS } from './ground-geometry.ts'
 import type { GroundState } from './ground-types.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 /** A single directional wave component used by the sea shaders. */
 interface Wave {
@@ -96,17 +97,17 @@ const SEA_SLOPE_B_GLSL = DETAIL_WAVES.map(
 
 const SEA_DISPLACE_WGSL = SWELL_WAVES.map(
   (wave) =>
-    `  { let ph = ${formatFloat(wave.frequency)} * dot(vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}), swp.xz) - ${formatFloat(wave.angularFrequency)} * u.uTime.x; sdisp.y = sdisp.y + ${formatFloat(wave.amplitude)} * sin(ph); sdisp.xz = sdisp.xz + vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}) * (${formatFloat(wave.amplitude * 0.6)} * cos(ph)); }`
+    wgsl`  { let ph = ${formatFloat(wave.frequency)} * dot(vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}), swp.xz) - ${formatFloat(wave.angularFrequency)} * u.uTime.x; sdisp.y = sdisp.y + ${formatFloat(wave.amplitude)} * sin(ph); sdisp.xz = sdisp.xz + vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}) * (${formatFloat(wave.amplitude * 0.6)} * cos(ph)); }`
 ).join('\n')
 
 const SEA_SLOPE_A_WGSL = SWELL_WAVES.map(
   (wave) =>
-    `  slopeA = slopeA + vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}) * (${formatFloat(wave.amplitude * wave.frequency)} * cos(${formatFloat(wave.frequency)} * dot(vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}), sxz) - ${formatFloat(wave.angularFrequency)} * u.uTime.x));`
+    wgsl`  slopeA = slopeA + vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}) * (${formatFloat(wave.amplitude * wave.frequency)} * cos(${formatFloat(wave.frequency)} * dot(vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}), sxz) - ${formatFloat(wave.angularFrequency)} * u.uTime.x));`
 ).join('\n')
 
 const SEA_SLOPE_B_WGSL = DETAIL_WAVES.map(
   (wave) =>
-    `  slopeB = slopeB + vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}) * (${formatFloat(wave.amplitude * wave.frequency)} * cos(${formatFloat(wave.frequency)} * dot(vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}), sxz) - ${formatFloat(wave.angularFrequency)} * u.uTime.x));`
+    wgsl`  slopeB = slopeB + vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}) * (${formatFloat(wave.amplitude * wave.frequency)} * cos(${formatFloat(wave.frequency)} * dot(vec2<f32>(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}), sxz) - ${formatFloat(wave.angularFrequency)} * u.uTime.x));`
 ).join('\n')
 
 /** Sea surface height at a world position (the original's `Lb`). */
@@ -125,7 +126,7 @@ export function seaHeight(x: number, z: number, time: number): number {
 }
 
 /** GLSL vertex shader for the sea surface (wave displacement). */
-export const SEA_VERTEX = `#version 300 es
+export const SEA_VERTEX = glsl`#version 300 es
 precision highp float;
 in vec3 a_position;
 uniform mat4 u_viewProj;
@@ -145,7 +146,7 @@ ${SEA_DISPLACE_GLSL}
 `
 
 /** GLSL fragment shader for the sea (foam, wind gusts, sun glitter, reflection). */
-export const SEA_FRAGMENT = `#version 300 es
+export const SEA_FRAGMENT = glsl`#version 300 es
 precision highp float;
 precision highp int;
 
@@ -481,7 +482,7 @@ const RAIN_AMB = [
 ] as const
 
 /** GLSL vertex shader for the camera-wrapped rain streaks. */
-export const RAIN_VERTEX = `#version 300 es
+export const RAIN_VERTEX = glsl`#version 300 es
 precision highp float;
 in vec3 a_position;
 in vec4 a_color;
@@ -519,7 +520,7 @@ void main() {
 `
 
 /** GLSL fragment shader for rain streaks (soft alpha edges). */
-export const RAIN_FRAGMENT = `#version 300 es
+export const RAIN_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec3 vCol;
 in float vA;
@@ -591,7 +592,7 @@ export function rainUniformValues(
 // --- splashes ---------------------------------------------------------------
 
 /** GLSL vertex shader for the rain-splash crown quads. */
-export const SPLASH_VERTEX = `#version 300 es
+export const SPLASH_VERTEX = glsl`#version 300 es
 precision highp float;
 in vec3 a_position;
 in vec4 a_color;
@@ -637,7 +638,7 @@ void main() {
 `
 
 /** GLSL fragment shader for rain splashes (crown arc + droplets). */
-export const SPLASH_FRAGMENT = `#version 300 es
+export const SPLASH_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec3 vCol;
 in float vA;
@@ -772,7 +773,7 @@ export function createSplashGeometry(
 
 // --- WGSL twins -------------------------------------------------------------
 
-const SEA_WGSL_UNIFORMS = `
+const SEA_WGSL_UNIFORMS = wgsl`
   uTime: vec4<f32>,
   uSunColor: vec4<f32>,
   uSunIntensity: vec4<f32>,
@@ -784,7 +785,7 @@ const SEA_WGSL_UNIFORMS = `
   uTonemap: vec4<f32>,
 `
 
-const SEA_WGSL_SAMPLERS = `
+const SEA_WGSL_SAMPLERS = wgsl`
 @group(0) @binding(1) var uDetail: texture_2d<f32>;
 @group(0) @binding(2) var sDetail: sampler;
 @group(0) @binding(3) var uDetailN: texture_2d<f32>;
@@ -793,7 +794,7 @@ const SEA_WGSL_SAMPLERS = `
 @group(0) @binding(6) var sNoise: sampler;
 `
 
-const SEA_WGSL_IO = `
+const SEA_WGSL_IO = wgsl`
 struct SeaIn {
   @builtin(position) fragPos: vec4<f32>,
   @location(0) vGWorld: vec3<f32>,
@@ -801,7 +802,7 @@ struct SeaIn {
 }
 `
 
-const SEA_WGSL_VERTEX_BODY = `
+const SEA_WGSL_VERTEX_BODY = wgsl`
 @vertex fn vertexMain(@location(0) a_position: vec3<f32>) -> SeaIn {
   let swp = (u.u_model * vec4<f32>(a_position, 1.0)).xyz;
   let vSAmp = 1.0 - smoothstep(50.0, 220.0, distance(swp.xz, vec2<f32>(30.0, 0.0)));
@@ -816,7 +817,7 @@ ${SEA_DISPLACE_WGSL}
 }
 `
 
-const SEA_WGSL_FRAGMENT_BODY = `
+const SEA_WGSL_FRAGMENT_BODY = wgsl`
 const PI: f32 = 3.14159265359;
 
 var<private> gRough: f32;
@@ -1030,7 +1031,7 @@ export const SEA_FRAGMENT_WGSL = `${SEA_WGSL_FRAGMENT_PRELUDE}${SEA_WGSL_FRAGMEN
 /** Combined WGSL module for the sea material. */
 export const SEA_WGSL = `${SEA_WGSL_FRAGMENT_PRELUDE}${SEA_WGSL_VERTEX_BODY}${SEA_WGSL_FRAGMENT_BODY}`
 
-const RAIN_WGSL_UNIFORMS = `
+const RAIN_WGSL_UNIFORMS = wgsl`
   uTime: vec4<f32>,
   uRain: vec4<f32>,
   uPix: vec4<f32>,
@@ -1043,7 +1044,7 @@ const RAIN_WGSL_UNIFORMS = `
   uTonemap: vec4<f32>,
 `
 
-const RAIN_WGSL_PRELUDE = `${sceneWgsl(RAIN_WGSL_UNIFORMS)}
+const RAIN_WGSL_PRELUDE = wgsl`${sceneWgsl(RAIN_WGSL_UNIFORMS)}
 struct RainIn {
   @builtin(position) fragPos: vec4<f32>,
   @location(0) vCol: vec3<f32>,
@@ -1052,7 +1053,7 @@ struct RainIn {
 }
 `
 
-const RAIN_WGSL_VERTEX_BODY = `
+const RAIN_WGSL_VERTEX_BODY = wgsl`
 fn slMod(x: vec3<f32>, y: vec3<f32>) -> vec3<f32> {
   return x - y * floor(x / y);
 }
@@ -1091,7 +1092,7 @@ fn wPhase(c: f32) -> f32 {
 }
 `
 
-const RAIN_WGSL_FRAGMENT_BODY = `
+const RAIN_WGSL_FRAGMENT_BODY = wgsl`
 fn aces(x: vec3<f32>) -> vec3<f32> {
   const a = vec3<f32>(2.51);
   const b = vec3<f32>(0.03);
@@ -1124,7 +1125,7 @@ export const RAIN_FRAGMENT_WGSL = `${RAIN_WGSL_PRELUDE}${RAIN_WGSL_FRAGMENT_BODY
 /** Combined WGSL module for the rain material. */
 export const RAIN_WGSL = `${RAIN_WGSL_PRELUDE}${RAIN_WGSL_VERTEX_BODY}${RAIN_WGSL_FRAGMENT_BODY}`
 
-const SPLASH_WGSL_UNIFORMS = `
+const SPLASH_WGSL_UNIFORMS = wgsl`
   uTime: vec4<f32>,
   uRain: vec4<f32>,
   uSunDir: vec4<f32>,
@@ -1135,12 +1136,12 @@ const SPLASH_WGSL_UNIFORMS = `
   uTonemap: vec4<f32>,
 `
 
-const SPLASH_WGSL_SAMPLERS = `
+const SPLASH_WGSL_SAMPLERS = wgsl`
 @group(0) @binding(1) var uMask: texture_2d<f32>;
 @group(0) @binding(2) var sMask: sampler;
 `
 
-const SPLASH_WGSL_IO = `
+const SPLASH_WGSL_IO = wgsl`
 struct SplashIn {
   @builtin(position) fragPos: vec4<f32>,
   @location(0) vCol: vec3<f32>,
@@ -1150,7 +1151,7 @@ struct SplashIn {
 }
 `
 
-const SPLASH_WGSL_VERTEX_BODY = `
+const SPLASH_WGSL_VERTEX_BODY = wgsl`
 fn wPhase(c: f32) -> f32 {
   let g = 0.72;
   return (1.0 - g * g) / (12.566 * pow(1.0 + g * g - 2.0 * g * c, 1.5));
@@ -1200,7 +1201,7 @@ fn sHash(p: vec2<f32>) -> vec2<f32> {
 }
 `
 
-const SPLASH_WGSL_FRAGMENT_BODY = `
+const SPLASH_WGSL_FRAGMENT_BODY = wgsl`
 fn aces(x: vec3<f32>) -> vec3<f32> {
   const a = vec3<f32>(2.51);
   const b = vec3<f32>(0.03);

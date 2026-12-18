@@ -14,6 +14,7 @@
 
 import type { BitmapSource } from '@rasenjs/gfx'
 import { SET_DEFS, type SurfaceSetDef } from './catalog.ts'
+import { glsl } from '../tools/shader-tags.ts'
 
 /** Baked texture set uploaded to the surface shader (albedo, ORM, normal). */
 export interface SurfaceSet {
@@ -196,8 +197,8 @@ export function bakeSurfaceSet(name: string): SurfaceSet {
   const ctx = context()
   const program = link(
     ctx,
-    `#version 300 es\n${SURFACE_VERTEX}`,
-    `#version 300 es\n${SURFACE_PRELUDE}\n${surfaceFn}\n${SURFACE_EPILOGUE}`
+    glsl`#version 300 es\n${SURFACE_VERTEX}`,
+    glsl`#version 300 es\n${SURFACE_PRELUDE}\n${surfaceFn}\n${SURFACE_EPILOGUE}`
   )
 
   const targets = createTargets(ctx, size)

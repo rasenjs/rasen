@@ -9,6 +9,7 @@ import { sceneWgsl } from '@rasenjs/gfx'
 import { SKY_COLORS, SUN_LIGHT } from '../config.ts'
 import { surfaceEnv } from '../materials/index.ts'
 import { triangulateShape, type Geo } from './geometry.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 // ---------------------------------------------------------------------------
 // Markings decal atlas
@@ -219,7 +220,7 @@ export function buildMarkingsGeometry(): Geo {
 }
 
 /** GLSL ES 3.00 vertex shader for the markings decals (unlit, world-space lighting). */
-export const MARKINGS_VERTEX = `#version 300 es
+export const MARKINGS_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec3 a_normal;
 in vec2 a_uv;
@@ -238,7 +239,7 @@ void main() {
 `
 
 /** GLSL ES 3.00 fragment shader for the markings decals (alpha-tested texture + simple sun light). */
-export const MARKINGS_FRAGMENT = `#version 300 es
+export const MARKINGS_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec2 vUv;
 in vec3 vNormal;
@@ -286,8 +287,8 @@ export const MARKINGS_UNIFORMS = [
 export const MARKINGS_SAMPLERS = ['tMap'] as const
 
 /** WGSL twin of the markings shader module. */
-export const MARKINGS_WGSL = `
-${sceneWgsl(`
+export const MARKINGS_WGSL = wgsl`
+${sceneWgsl(wgsl`
   // Declared slots matching MARKINGS_UNIFORMS. The names that shadow scene
   // built-ins are kept under suffixed aliases because values() supplies them
   // and the GL path lets those override the built-ins.
@@ -421,7 +422,7 @@ export function buildLensGeometry(windowPts: [number, number][], lensF: number):
 }
 
 /** GLSL ES 3.00 vertex shader for the reflex lens (view-space basis + world normal). */
-export const LENS_VERTEX = `#version 300 es
+export const LENS_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec2 a_uv;
 uniform mat4 u_viewProj;
@@ -450,7 +451,7 @@ void main() {
 `
 
 /** GLSL ES 3.00 fragment shader for the reflex lens (reticle, reflection and edge mask). */
-export const LENS_FRAGMENT = `#version 300 es
+export const LENS_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec3 vView;
 in vec3 vFwd;
@@ -523,8 +524,8 @@ export const LENS_UNIFORMS = [
 ] as const
 
 /** WGSL twin of the reflex lens shader module. */
-export const LENS_WGSL = `
-${sceneWgsl(`
+export const LENS_WGSL = wgsl`
+${sceneWgsl(wgsl`
   uBright: vec4<f32>,
   uSun: vec4<f32>,
   uSunCol: vec4<f32>,
@@ -698,7 +699,7 @@ export function buildFlashGeometry(): FlashGeometry {
 }
 
 /** GLSL ES 3.00 vertex shader for the muzzle flash. */
-export const FLASH_VERTEX = `#version 300 es
+export const FLASH_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec2 a_uv;
 in float a_color;
@@ -714,7 +715,7 @@ void main() {
 `
 
 /** GLSL ES 3.00 fragment shader for the muzzle flash (procedural bursts, jets and heat). */
-export const FLASH_FRAGMENT = `#version 300 es
+export const FLASH_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec2 vUv;
 in float vType;
@@ -778,8 +779,8 @@ export const FLASH_UNIFORMS = [
 ] as const
 
 /** WGSL twin of the muzzle-flash shader module. */
-export const FLASH_WGSL = `
-${sceneWgsl(`
+export const FLASH_WGSL = wgsl`
+${sceneWgsl(wgsl`
   uSeed: vec4<f32>,
   uInt: vec4<f32>,
   uHeat: vec4<f32>,

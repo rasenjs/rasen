@@ -40,6 +40,7 @@ import { PAC9_SPEC } from './pac9.ts'
 import type { WeaponRig } from './rig.ts'
 import { toNonIndexed, type Geo } from './geometry.ts'
 import { SURFACE_WGSL_COLOR } from '../materials/surface-shader.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
 // ---------------------------------------------------------------------------
 // Weapon material specs
@@ -174,7 +175,7 @@ const WEAPON_VERTEX = SURFACE_VERTEX
  * patches (rig.js): procedural droplets on up-facing surfaces, a wet sheen
  * that halves roughness, and a height bump that perturbs the normal.
  */
-const DROPLET_GLSL = `
+const DROPLET_GLSL = glsl`
 uniform float uKind;
 uniform float uRain;
 float dh3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -235,7 +236,7 @@ const WEAPON_FRAGMENT = SURFACE_FRAGMENT
   .replace('  vec3 N = normalize(vNormal);', '  albedo *= vColor;\n  vec3 N = normalize(vNormal);')
   .replace('  roughness = mix(roughness, roughness * u_wetP.y, wetK);', DROPLET_APPLY + '\n  roughness = mix(roughness, roughness * u_wetP.y, wetK);')
 
-const DROPLET_WGSL_FNS = `
+const DROPLET_WGSL_FNS = wgsl`
 fn dh3(p: vec3<f32>) -> f32 {
   return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
 }
@@ -301,7 +302,7 @@ fn dBump(N: vec3<f32>, h: f32, worldPos: vec3<f32>) -> vec3<f32> {
 }
 `
 
-const DROPLET_APPLY_WGSL = `  if (u.uKind.x > -0.5) {
+const DROPLET_APPLY_WGSL = wgsl`  if (u.uKind.x > -0.5) {
     let dP = in.vObjPos;
     let dAn = abs(in.vObjNormal);
     var dUV = dP.xy;
@@ -355,7 +356,7 @@ export const WEAPON_WGSL = SURFACE_WGSL_COLOR
     '  u_tonemap: vec4<f32>,\n',
     '  u_tonemap: vec4<f32>,\n  uKind: vec4<f32>,\n  uRain: vec4<f32>,\n',
   )
-  .replace('struct SurfaceFragIn {', `${DROPLET_WGSL_FNS}\nstruct SurfaceFragIn {`)
+  .replace('struct SurfaceFragIn {', wgsl`${DROPLET_WGSL_FNS}\nstruct SurfaceFragIn {`)
   .replace(
     '  roughness = mix(roughness, roughness * u.u_wetP.y, wetK);\n',
     `${DROPLET_APPLY_WGSL}  roughness = mix(roughness, roughness * u.u_wetP.y, wetK);\n`,

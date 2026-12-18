@@ -10,8 +10,9 @@ import { com, type Mountable } from '@rasenjs/core'
 import { sceneWgsl, type GfxNode } from '@rasenjs/gfx'
 import type { SignalRef } from '@rasenjs/reactive-signals'
 import type { LampGeometry } from './backdrop-geometry.ts'
+import { glsl, wgsl } from '../tools/shader-tags.ts'
 
-const LAMP_VERTEX = `#version 300 es
+const LAMP_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec3 a_color;
 in vec3 a_normal;
@@ -28,7 +29,7 @@ void main() {
   vColor = a_color;
 }`
 
-const LAMP_FRAGMENT = `#version 300 es
+const LAMP_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec3 vColor;
 in float vBlink;
@@ -47,8 +48,8 @@ const LAMP_ATTRIBUTES = [
 const LAMP_UNIFORMS = [{ name: 'uTime', type: 'float' as const }] as const
 
 /** WGSL module for `LampMaterial` (same blink logic as the GLSL shader). */
-export const LAMP_WGSL = `
-${sceneWgsl(`
+export const LAMP_WGSL = wgsl`
+${sceneWgsl(wgsl`
   uTime: vec4<f32>,
 `)}
 
@@ -112,7 +113,7 @@ export const LampMaterial = com((props: LampMaterialProps): Mountable<GfxNode> =
   )
 })
 
-const GULL_VERTEX = `#version 300 es
+const GULL_VERTEX = glsl`#version 300 es
 in vec3 a_position;
 in vec3 a_normal;
 in vec2 a_uv;
@@ -139,7 +140,7 @@ void main() {
   vColor = vec3(0.2, 0.21, 0.23);
 }`
 
-const GULL_FRAGMENT = `#version 300 es
+const GULL_FRAGMENT = glsl`#version 300 es
 precision highp float;
 in vec3 vColor;
 out vec4 fragColor;
@@ -156,8 +157,8 @@ const GULL_ATTRIBUTES = [
 ] as const
 
 /** WGSL module for `GullMaterial`. */
-export const GULL_WGSL = `
-${sceneWgsl(`
+export const GULL_WGSL = wgsl`
+${sceneWgsl(wgsl`
   uTime: vec4<f32>,
 `)}
 
