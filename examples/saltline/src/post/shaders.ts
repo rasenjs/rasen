@@ -17,7 +17,7 @@ in vec2 vUv;
 out vec4 fragColor;
 `
 
-const COMMON_GLSL = `
+const COMMON_GLSL = glsl`
 // Interleaved gradient noise: cheap per-pixel dither in [0, 1).
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 // 2D -> float hash (Dave Hoskins style) for grain and lens dirt.
