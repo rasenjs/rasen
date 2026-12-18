@@ -238,59 +238,95 @@ void main() {
   var VS_DEMO_GLSL1 = '// Vertex shader\n' + VS_DEMO_VS + '\n\n// ---- fragment shader (separate shader object) ----\n' + VS_DEMO_FS;
 
   // gfx default vertex + fragment pair (simplified teaching version).
-  var GFX_DEFAULT_WGSL = `struct Frame {
+  // Mirrors the current single `Uniforms` block, 4 texture slots with one
+  // sampler each, flat texture index and textureSampleGrad in gpu/shaders.ts.
+  var GFX_DEFAULT_WGSL = `struct Uniforms {
   view: mat4x4<f32>,
   projection: mat4x4<f32>,
+  lightDir: vec3<f32>,
+  ambient: vec3<f32>,
+  useTexture: f32,
+  useLighting: f32,
+  useShadow: f32,
+  skipTonemap: f32,
+  alphaCutoff: f32,
+  shadowMatrix: mat4x4<f32>,
+  fogColor: vec3<f32>,
+  fogDensity: f32,
+  useFog: f32,
+  fogPost: f32,
+  srgbOut: f32,
+  ground: vec3<f32>,
+  sun: f32,
+  useTonemap: f32,
+  speckleStrength: f32,
 };
-struct Material {
-  lightDir: vec4<f32>,   // xyz = direction, w = sun intensity
-  ambient: vec4<f32>,    // rgb = ambient, a = useLighting (0/1)
-  fogColor: vec4<f32>,   // rgb = fog color, a = fog density
-  params: vec4<f32>,     // x = useTexture, y = useFog, z = alphaCutoff
-};
-@group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var<uniform> material: Material;
-@group(0) @binding(2) var u_texture: texture_2d<f32>;
-@group(0) @binding(3) var u_sampler: sampler;
 
-struct VSIn {
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var u_tex0: texture_2d<f32>;
+// ... u_tex1..3 (bindings 2..4), u_sampler0 (5), u_sampler1..3 (8..10)
+@group(0) @binding(5) var u_sampler0: sampler;
+@group(0) @binding(6) var u_shadowMap: texture_2d<f32>;
+@group(0) @binding(7) var u_speckle: texture_2d<f32>;
+// ... u_speckleSampler (11)
+
+struct VsIn {
   @location(0) position: vec3<f32>,
   @location(1) color: vec4<f32>,
-  // ... texCoord / normal
+  @location(2) texCoord: vec2<f32>,
+  @location(3) normal: vec3<f32>,
+  @location(4) texIndex: f32,
 };
-struct VSOut {
-  @builtin(position) clipPos: vec4<f32>,
+struct VsOut {
+  @builtin(position) position: vec4<f32>,
   @location(0) color: vec4<f32>,
-  // ... texCoord / normal / worldPos / fogDepth
+  @location(1) texCoord: vec2<f32>,
+  @location(2) normal: vec3<f32>,
+  @location(3) worldPos: vec3<f32>,
+  @location(4) fogDepth: f32,
+  @location(5) @interpolate(flat) texIdx: i32,
 };
 
 @vertex
-fn vs_main(in: VSIn) -> VSOut {
-  var out: VSOut;
-  let viewPos = frame.view * vec4<f32>(in.position, 1.0);
-  out.clipPos = frame.projection * viewPos;
+fn vs_main(in: VsIn) -> VsOut {
+  var out: VsOut;
+  let viewPos = u.view * vec4<f32>(in.position, 1.0);
+  out.position = u.projection * viewPos;
   out.color = in.color;
-  // ... 其余 varying 赋值
+  out.texCoord = in.texCoord;
+  out.normal = in.normal;
+  out.worldPos = in.position;          // a_position is already world space
+  out.fogDepth = -viewPos.z;
+  out.texIdx = i32(in.texIndex);
   return out;
 }
 
 @fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+  let dx = dpdx(in.texCoord);
+  let dy = dpdy(in.texCoord);
   var base = vec4<f32>(1.0);
-  if (material.params.x > 0.5) {
-    base = textureSampleLevel(u_texture, u_sampler, in.texCoord, 0.0);
+  if (u.useTexture > 0.5) {
+    if (in.texIdx == 0) {
+      base = textureSampleGrad(u_tex0, u_sampler0, in.texCoord, dx, dy);
+    }
+    // ... 1..3: constant-index chain selects u_tex1..3 / u_sampler1..3
   }
   var color = base.rgb * in.color.rgb;
   let alpha = base.a * in.color.a;
-  // ... alpha cutoff / lighting / fog
+  // ... alpha cutoff / speckle / shadow (textureLoad 3x3 PCF) /
+  //     hemisphere lighting / fog (pre or post) /
+  //     ACES (before clamp) + output transfer (srgbOut ? piecewise : 1/1.15)
   return vec4<f32>(color, alpha);
 }`;
 
   var GFX_DEFAULT_GLSL3 = `#version 300 es
 // Vertex shader
-layout(location = 0) in vec3 a_position;
-layout(location = 1) in vec4 a_color;
-// ... texCoord / normal
+in vec3 a_position;
+in vec4 a_color;
+in vec2 a_texCoord;
+in vec3 a_normal;
+in float a_texIndex;
 
 layout(std140) uniform Frame {
   mat4 u_view;
@@ -298,13 +334,21 @@ layout(std140) uniform Frame {
 };
 
 out vec4 v_color;
-// ... 其余 out 声明
+out vec2 v_texCoord;
+out vec3 v_normal;
+out vec3 v_worldPos;
+out float v_fogDepth;
+flat out int v_texIdx;
 
 void main() {
   vec4 viewPos = u_view * vec4(a_position, 1.0);
   gl_Position = u_projection * viewPos;
   v_color = a_color;
-  // ... 其余 varying 赋值
+  v_texCoord = a_texCoord;
+  v_normal = a_normal;
+  v_worldPos = a_position;             // a_position is already world space
+  v_fogDepth = -viewPos.z;
+  v_texIdx = int(a_texIndex);
 }
 
 // ---- fragment shader (separate shader object) ----
@@ -312,57 +356,97 @@ void main() {
 precision mediump float;
 
 in vec4 v_color;
-// ... 其余 in 声明
+in vec2 v_texCoord;
+in vec3 v_normal;
+in vec3 v_worldPos;
+in float v_fogDepth;
+flat in int v_texIdx;
 
-uniform sampler2D u_texture;
+uniform sampler2D u_tex[4];
 uniform bool u_useTexture;
 uniform bool u_useLighting;
-// ... 光照 / 雾 / alpha cutoff uniforms
+uniform vec3 u_lightDir;
+uniform vec3 u_ambient;
+uniform vec3 u_ground;
+uniform float u_sun;
+// ... fog / shadow / speckle uniforms
+uniform int u_useTonemap;              // 0 none, 1 ACES, 2 linear HDR
+uniform bool u_srgbOut;
+uniform float u_alphaCutoff;
 
 out vec4 fragColor;
 
 void main() {
-  vec4 base = u_useTexture ? texture(u_texture, v_texCoord) : vec4(1.0);
+  vec4 base;
+  if (u_useTexture) {
+    // GLSL ES forbids dynamic sampler-array indexing — unrolled chain.
+    if (v_texIdx == 0) base = texture(u_tex[0], v_texCoord);
+    else if (v_texIdx == 1) base = texture(u_tex[1], v_texCoord);
+    else if (v_texIdx == 2) base = texture(u_tex[2], v_texCoord);
+    else base = texture(u_tex[3], v_texCoord);
+  } else {
+    base = vec4(1.0);
+  }
   vec3 color = base.rgb * v_color.rgb;
   float alpha = base.a * v_color.a;
-  // ... alpha cutoff / lighting / fog
+  if (u_alphaCutoff > 0.0 && alpha < u_alphaCutoff) discard;
+  // ... speckle / shadow / hemisphere lighting / fog / tonemap + transfer
   fragColor = vec4(color, alpha);
 }`;
 
   var GFX_DEFAULT_GLSL1 = `// Vertex shader
 attribute vec3 a_position;
 attribute vec4 a_color;
-// ... texCoord / normal
+attribute vec2 a_texCoord;
+attribute vec3 a_normal;
 
 uniform mat4 u_view;
 uniform mat4 u_projection;
 
 varying vec4 v_color;
-// ... 其余 varying 声明
+varying vec2 v_texCoord;
+varying vec3 v_normal;
+varying vec3 v_worldPos;
+varying float v_fogDepth;
 
 void main() {
   vec4 viewPos = u_view * vec4(a_position, 1.0);
   gl_Position = u_projection * viewPos;
   v_color = a_color;
-  // ... 其余 varying 赋值
+  v_texCoord = a_texCoord;
+  v_normal = a_normal;
+  v_worldPos = a_position;             // a_position is already world space
+  v_fogDepth = -viewPos.z;
 }
 
 // ---- fragment shader (separate shader object) ----
 precision mediump float;
 
 varying vec4 v_color;
-// ... 其余 varying 声明
+varying vec2 v_texCoord;
+varying vec3 v_normal;
+varying vec3 v_worldPos;
+varying float v_fogDepth;
 
 uniform sampler2D u_texture;
 uniform bool u_useTexture;
 uniform bool u_useLighting;
-// ... 光照 / 雾 / alpha cutoff uniforms
+uniform vec3 u_lightDir;
+uniform vec3 u_ambient;
+uniform vec3 u_ground;
+uniform float u_sun;
+// ... fog / shadow / speckle uniforms
+uniform bool u_skipTonemap;
+uniform int u_useTonemap;              // 0 none, 1 ACES, 2 linear HDR
+uniform bool u_srgbOut;
+uniform float u_alphaCutoff;
 
 void main() {
   vec4 base = u_useTexture ? texture2D(u_texture, v_texCoord) : vec4(1.0);
   vec3 color = base.rgb * v_color.rgb;
   float alpha = base.a * v_color.a;
-  // ... alpha cutoff / lighting / fog
+  if (u_alphaCutoff > 0.0 && alpha < u_alphaCutoff) discard;
+  // ... speckle / shadow / hemisphere lighting / fog / tonemap + transfer
   gl_FragColor = vec4(color, alpha);
 }`;
 
@@ -677,12 +761,13 @@ void main() {
           webgl2: GFX_DEFAULT_GLSL3,
           webgl1: GFX_DEFAULT_GLSL1,
           note:
-            '<strong>源码对照：</strong>gfx 实际使用的 WebGL1 版本在 <code>packages/gfx/src/renderer/gl/shader.ts</code> 的 <code>DEFAULT_VERTEX_SHADER</code> / <code>DEFAULT_FRAGMENT_SHADER</code>，WebGL2 版本是 <code>DEFAULT_VERTEX_SHADER_ES3</code> / <code>DEFAULT_FRAGMENT_SHADER_ES3</code>。这里为了三后端对照做了简化，省略了真实片元着色器里的阴影、speckle、ACES tonemap 和 sRGB 输出。<br>' +
-            '<strong>WebGL1 回退：</strong>WebGL1 的 GLSL ES 1.00 没有 UBO 和 <code>flat</code> varying，也不支持动态采样器数组索引；gfx 的 WebGL1 路径因此退回“一次 draw 一张纹理 + 普通 uniform”，分组键也退化为按 (纹理, 混合模式) 拆分；顶点/片元逻辑本身可以完整回退。这是 gfx 的实现策略，不是 WebGL 标准规定。<br>' +
-            '<strong>WebGL2：</strong>真实实现把 view/projection 放进 <code>layout(std140) uniform Frame</code> UBO，并用 <code>u_tex[4]</code> + <code>flat out int v_texIdx</code> 让一次 draw 合并最多 4 张纹理（这是 gfx 的实现选择，不是 WebGL2 的固定上限）。<br>' +
-            '<strong>WebGPU：</strong>用 WGSL 的 <code>@vertex</code>/<code>@fragment</code>、<code>@builtin(position)</code>、<code>@location(n)</code> 和显式 bind group（<code>@group(0) @binding(n)</code>）；view/projection 放在 uniform buffer，纹理和采样器是分开的绑定。注意 WebGPU 的纹理坐标原点在左上角（v=0 在顶部），WebGL 在左下角（v=0 在底部），移植带纹理的着色器时通常要翻转 v；WGSL 的 <code>textureSample</code> 要求一致控制流，分支里可用 <code>textureSampleLevel(..., 0.0)</code>。<br>' +
-            '<strong>NDC z：</strong>WebGL / OpenGL 的 NDC z 是 [-1, 1]，WebGPU 是 [0, 1]；gfx 的 GL 后端使用 [-1, 1]，WebGPU 后端按 [0, 1] 适配投影/深度。<br>' +
-            '<strong>颜色输出：</strong>标准 sRGB 输出使用分段传递函数（线性段 <code>c * 12.92</code>，高段 <code>1.055 * c^(1/2.4) - 0.055</code>，分界点约 0.0031308）。gfx 的默认片元着色器在未设置 <code>colorSpace: \'srgb\'</code> 时使用 <code>pow(color, vec3(1.0 / 1.15))</code> 的近似 gamma 提升；设置 <code>colorSpace: \'srgb\'</code> 后走标准分段曲线（<code>u_srgbOut</code> 分支）。',
+            '<strong>源码对照：</strong>gfx 实际使用的 WebGL1 版本在 <code>packages/gfx/src/renderer/gl/shader.ts</code> 的 <code>DEFAULT_VERTEX_SHADER</code> / <code>DEFAULT_FRAGMENT_SHADER</code>，WebGL2 版本是 <code>DEFAULT_VERTEX_SHADER_ES3</code> / <code>DEFAULT_FRAGMENT_SHADER_ES3</code>；WebGPU 版本在 <code>packages/gfx/src/renderer/gpu/shaders.ts</code> 的 <code>DEFAULT_VERTEX_WGSL</code> / <code>DEFAULT_FRAGMENT_WGSL</code>。这里为了三后端对照做了简化，省略了真实的阴影 PCF、speckle、半球光照、雾、ACES tonemap 与输出传递细节（以注释标出）。<br>' +
+            '<strong>WebGL1 回退：</strong>WebGL1 的 GLSL ES 1.00 没有 UBO 和 <code>flat</code> varying，也不支持动态采样器数组索引；gfx 的 WebGL1 路径因此退回“一次 draw 一张纹理 + 普通 uniform”（WebGL1 本身支持多个纹理单元，这是 gfx 的分组策略）。分组键仍是 <code>mergedGroupKey</code>，所以 <code>depthWrite</code> / <code>fog</code> / <code>alphaCutoff</code> / <code>speckle</code> / <code>premultiplied</code> / <code>normals</code> 等状态变化会把连续 run 拆开。这是 gfx 的实现策略，不是 WebGL 标准规定。<br>' +
+            '<strong>WebGL2：</strong>真实实现把 view/projection 放进 <code>layout(std140) uniform Frame</code> UBO，并用 <code>u_tex[4]</code> + <code>flat out int v_texIdx</code> 让一次 draw 合并最多 4 张纹理（这是 gfx 的实现选择，不是 WebGL2 的固定上限）；片元着色器用常量索引的 <code>if/else</code> 链采样（GLSL ES 禁止动态采样器数组索引）。<br>' +
+            '<strong>WebGPU：</strong>用 WGSL 的 <code>@vertex</code>/<code>@fragment</code>、<code>@builtin(position)</code>、<code>@location(n)</code> 和显式 bind group（<code>@group(0) @binding(n)</code>）。默认批量着色器的所有帧 / 逐 draw uniform 合并成单个按 16 字节对齐的 <code>Uniforms</code> 块（<code>FRAME_LAYOUT.byteLength = 304</code>）；4 个纹理槽各自有独立纹理绑定（binding 1..4）和采样器绑定（5、8..11），阴影贴图在 binding 6，speckle 在 binding 7。纹理索引用 <code>@interpolate(flat) i32</code> 传递，导数在统一控制流里用 <code>dpdx</code>/<code>dpdy</code> 取一次，再在分支里调用 <code>textureSampleGrad</code> 选槽位；不可过滤的 <code>r32float</code> 阴影贴图用 <code>textureLoad</code>。注意 WebGPU 的纹理坐标原点在左上角（v=0 在顶部），WebGL 在左下角（v=0 在底部），移植带纹理的着色器时通常要翻转 v。<br>' +
+            '<strong>阴影约定：</strong>WebGPU 阴影 pass 的顶点着色器把 GL 约定的光矩阵 clip y 翻转、z 重映射为 <code>p.z * 0.5 + p.w * 0.5</code>；接收端 WGSL 仍用 <code>ndc * 0.5 + 0.5</code>，因此与 GLSL 的 UV / 深度约定一致。<br>' +
+            '<strong>NDC z：</strong>WebGL / OpenGL 的 NDC z 是 [-1, 1]，WebGPU 是 [0, 1]。gfx 的 GL 后端使用 [-1, 1]；WebGPU 后端在辅助投影（<code>renderMaterialDrawsTo</code> 的 <code>toWebGpuClipProjection</code>）和阴影 pass 上做 z 重映射，主相机投影矩阵仍由 <code>computeCameraMatrix</code> 生成后按 GL 约定上传。<br>' +
+            '<strong>颜色输出：</strong>标准 sRGB 输出使用分段传递函数（线性段 <code>c * 12.92</code>，高段 <code>1.055 * c^(1/2.4) - 0.055</code>，分界点约 0.0031308）。gfx 的默认片元着色器在未设置 <code>colorSpace: \'srgb\'</code> 时使用 <code>pow(color, vec3(1.0 / 1.15))</code> 的近似 gamma 提升；设置 <code>colorSpace: \'srgb\'</code> 后走标准分段曲线（<code>u_srgbOut</code> 分支）。ACES 曲线（<code>u_useTonemap == 1</code>）作用于未 clamp 的非负颜色，随后才 clamp；<code>u_useTonemap == 2</code> 表示线性 HDR 输出，交给后处理管线。',
         }) +
 
         '<div class="prose">' +
@@ -709,19 +794,24 @@ void main() {
           "  vec4 viewPos = u_view * vec4(a_position, 1.0);\n" +
           "  gl_Position = u_projection * viewPos;\n" +
           "  v_color = a_color;\n" +
-          "  // ... 其余 varying 赋值（texCoord / normal / worldPos / fogDepth）\n" +
+          "  v_texCoord = a_texCoord;\n" +
+          "  v_normal = a_normal;\n" +
+          "  // a_position is in WORLD space (batch pre-transforms on CPU)\n" +
+          "  v_worldPos = a_position;\n" +
+          "  // FogExp2 uses view-space depth, exactly like three.js.\n" +
+          "  v_fogDepth = -viewPos.z;\n" +
           "}\n" +
           "`",
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '152-178（节选）', title: 'DEFAULT_VERTEX_SHADER' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '165-191', title: 'DEFAULT_VERTEX_SHADER' }
         ) +
 
         '<div class="prose">' +
-        '<p>默认片元着色器要重得多：它按 uniform 开关决定是否采样纹理、是否做光照、是否应用雾、阴影和 tonemap（色调映射，把高动态范围亮度压进显示器范围），最后输出 <code>gl_FragColor</code>。下面只保留骨架，省略号处是光照 / 雾 / 阴影 / tonemap 的细节。</p>' +
+        '<p>默认片元着色器要重得多：它按 uniform 开关决定是否采样纹理、是否做光照、是否应用雾、阴影和 tonemap（色调映射，把高动态范围亮度压进显示器范围），最后输出 <code>gl_FragColor</code>。下面只保留骨架，省略号处是 speckle / 阴影 / 半球光照 / 雾 / tonemap 的细节。</p>' +
         '<div class="callout tip">' +
         '<div class="callout-title">看懂这段代码</div>' +
-        '<p><strong>输入</strong>：光栅化插值后的 <code>v_color</code> / <code>v_texCoord</code> 等 varying，以及 <code>u_useTexture</code> 等 uniform 开关。<strong>步骤</strong>：① 如果开了纹理，用 <code>texture2D</code> 按 UV 采样，否则用白色；② 纹理颜色乘顶点色得到 <code>color</code>，透明度相乘得到 <code>alpha</code>；③ 省略号处依次做 alpha 裁剪、阴影、光照、雾、tonemap。<strong>输出</strong>：<code>gl_FragColor</code>（这个片元的最终 RGBA）。</p>' +
+        '<p><strong>输入</strong>：光栅化插值后的 <code>v_color</code> / <code>v_texCoord</code> 等 varying，以及 <code>u_useTexture</code> 等 uniform 开关。<strong>步骤</strong>：① 如果开了纹理，用 <code>texture2D</code> 按 UV 采样，否则用白色；② 纹理颜色乘顶点色得到 <code>color</code>，透明度相乘得到 <code>alpha</code>；③ 省略号处依次做 alpha 裁剪、speckle、阴影、光照、雾、tonemap 与输出传递（可选的 post-fog 在输出传递之后）。<strong>输出</strong>：<code>gl_FragColor</code>（这个片元的最终 RGBA）。</p>' +
         '</div>' +
-        '<p><strong>标准与 gfx 的默认值：</strong>标准 sRGB（standard RGB，标准红绿蓝色彩空间）输出使用分段传递函数（线性段 <code>c * 12.92</code>，高段 <code>1.055 * c^(1/2.4) - 0.055</code>，分界点约 0.0031308）。gfx 的默认片元着色器在未设置 <code>colorSpace: \'srgb\'</code> 时使用 <code>pow(color, vec3(1.0 / 1.15))</code> 的近似 gamma（伽马，亮度编码曲线）提升；设置 <code>colorSpace: \'srgb\'</code> 后走标准分段曲线（<code>u_srgbOut</code> 分支）。这是 gfx 的默认实现选择，不是 sRGB 标准本身。</p>' +
+        '<p><strong>标准与 gfx 的默认值：</strong>标准 sRGB（standard RGB，标准红绿蓝色彩空间）输出使用分段传递函数（线性段 <code>c * 12.92</code>，高段 <code>1.055 * c^(1/2.4) - 0.055</code>，分界点约 0.0031308）。gfx 的默认片元着色器在未设置 <code>colorSpace: \'srgb\'</code> 时使用 <code>pow(color, vec3(1.0 / 1.15))</code> 的近似 gamma（伽马，亮度编码曲线）提升；设置 <code>colorSpace: \'srgb\'</code> 后走标准分段曲线（<code>u_srgbOut</code> 分支）。<code>u_useTonemap</code> 现在是三态整数：0 = 不做曲线、1 = ACES（在 clamp 之前作用于未裁剪的非负颜色）、2 = 线性 HDR（post 负责 tonemap 与输出编码）。这是 gfx 的默认实现选择，不是 sRGB 标准本身。</p>' +
         '</div>' +
         T.code(
           "export const DEFAULT_FRAGMENT_SHADER = `\n" +
@@ -732,16 +822,17 @@ void main() {
           "uniform sampler2D u_texture;\n" +
           "uniform bool u_useTexture;\n" +
           "uniform bool u_useLighting;\n" +
-          "// ... lighting / fog / shadow / tonemap uniforms\n\n" +
+          "// ... lighting / fog / shadow / speckle uniforms and u_useTonemap (int)\n\n" +
           "void main() {\n" +
-          "  vec4 base = u_useTexture ? texture2D(u_texture, v_texCoord) : vec4(1.0);\n" +
+          "  vec4 base = u_useTexture ? texture2D(u_texture, v_texCoord) : vec4(1.0, 1.0, 1.0, 1.0);\n" +
           "  vec3 color = base.rgb * v_color.rgb;\n" +
           "  float alpha = base.a * v_color.a;\n" +
-          "  // ... alpha cutoff, speckle, shadow, lighting, fog, tonemap\n" +
+          "  if (u_alphaCutoff > 0.0 && alpha < u_alphaCutoff) discard;\n" +
+          "  // ... speckle, shadow, hemisphere lighting, fog, tonemap + transfer\n" +
           "  gl_FragColor = vec4(color, alpha);\n" +
           "}\n" +
           "`",
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '184-333（节选）', title: 'DEFAULT_FRAGMENT_SHADER（节选）' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '197-349（节选）', title: 'DEFAULT_FRAGMENT_SHADER（节选）' }
         ) +
 
         '<div class="prose">' +
@@ -768,14 +859,14 @@ void main() {
           "    }\n" +
           "  }\n" +
           "}",
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '101-129（节选）', title: 'ShaderProgram.setUniform' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '114-142（节选）', title: 'ShaderProgram.setUniform' }
         ) +
 
         '<div class="prose">' +
         '<p>每帧的 view / projection 矩阵走的是另一条路：WebGL2 把它们写进一个 128 字节的 <code>Frame</code> UBO（Uniform Buffer Object，统一缓冲对象，把多个 uniform 打包成一块缓冲一次上传），每帧只上传一次；WebGL1 则退回普通 uniform，每个 group 设置一次。</p>' +
         '<div class="callout tip">' +
         '<div class="callout-title">看懂这段代码</div>' +
-        '<p><strong>输入</strong>：<code>viewMatrix</code> / <code>projectionMatrix</code> 两个 4×4 矩阵，以及 <code>frameDirty</code> 标记。<strong>步骤</strong>：① WebGL2 路径先检查脏标记，没变就跳过；② 把两个矩阵写进 32 个 float 的 <code>frameData</code>（前 16 个是 view，后 16 个是 projection）；③ 绑定 <code>UNIFORM_BUFFER</code> 并用 <code>bufferSubData</code> 上传；④ WebGL1 路径直接调用两次 <code>setUniform</code>。<strong>输出</strong>：GPU 上的 <code>Frame</code> uniform block 或普通 uniform 被更新。</p>' +
+        '<p><strong>输入</strong>：<code>viewMatrix</code> / <code>projectionMatrix</code> 两个 4×4 矩阵、<code>frameDirty</code> 标记，以及当前是否线性 HDR / sRGB 输出。<strong>步骤</strong>：① 先调用 <code>uploadBatchOutputUniforms()</code> 同步输出传递开关（post 开启时 <code>u_useTonemap = 2</code>、<code>u_srgbOut = 0</code>）；② WebGL2 路径检查脏标记，没变就跳过；③ 把两个矩阵写进 32 个 float 的 <code>frameData</code>（前 16 个是 view，后 16 个是 projection）并上传 <code>UNIFORM_BUFFER</code>；④ WebGL1 路径直接调用两次 <code>setUniform</code>。<strong>输出</strong>：GPU 上的 <code>Frame</code> uniform block 或普通 uniform 被更新。</p>' +
         '</div>' +
         '</div>' +
         T.code(
@@ -783,17 +874,19 @@ void main() {
           "  if (this.gl2) {\n" +
           "    if (!this.frameDirty) return\n" +
           "    this.frameDirty = false\n" +
+          "    this.uploadBatchOutputUniforms()\n" +
           "    this.frameData.set(this.viewMatrix.source, 0)\n" +
           "    this.frameData.set(this.projectionMatrix.source, 16)\n" +
           "    this.gl2.bindBuffer(this.gl2.UNIFORM_BUFFER, this.ubo)\n" +
           "    this.gl2.bufferSubData(this.gl2.UNIFORM_BUFFER, 0, this.frameData)\n" +
           "  } else {\n" +
           "    // WebGL1 没有 UBO：退回普通 uniform\n" +
+          "    this.uploadBatchOutputUniforms()\n" +
           "    this.shader.setUniform('u_view', this.viewMatrix.source)\n" +
           "    this.shader.setUniform('u_projection', this.projectionMatrix.source)\n" +
           "  }\n" +
           "}",
-          { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '2124-2136（节选）', title: 'uploadFrameUniforms' }
+          { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '2281-2295', title: 'uploadFrameUniforms' }
         ) +
 
         '<div class="prose">' +
@@ -842,17 +935,23 @@ void main() {
           "  mat4 u_projection;\n" +
           "};\n\n" +
           "out vec4 v_color;\n" +
-          "// ... 其余 out 声明（texCoord / normal / worldPos / fogDepth）\n" +
+          "out vec2 v_texCoord;\n" +
+          "out vec3 v_normal;\n" +
+          "out vec3 v_worldPos;\n" +
+          "out float v_fogDepth;\n" +
           "flat out int v_texIdx;\n\n" +
           "void main() {\n" +
           "  vec4 viewPos = u_view * vec4(a_position, 1.0);\n" +
           "  gl_Position = u_projection * viewPos;\n" +
           "  v_color = a_color;\n" +
-          "  // ... 其余 varying 赋值\n" +
+          "  v_texCoord = a_texCoord;\n" +
+          "  v_normal = a_normal;\n" +
+          "  v_worldPos = a_position;\n" +
+          "  v_fogDepth = -viewPos.z;\n" +
           "  v_texIdx = int(a_texIndex);\n" +
           "}\n" +
           "`",
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '342-372（节选）', title: 'DEFAULT_VERTEX_SHADER_ES3' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '358-388（节选）', title: 'DEFAULT_VERTEX_SHADER_ES3' }
         ) +
         T.code(
           "export const DEFAULT_FRAGMENT_SHADER_ES3 = `#version 300 es\n" +
@@ -875,11 +974,11 @@ void main() {
           "  } else {\n" +
           "    base = vec4(1.0);\n" +
           "  }\n" +
-          "  // ... lighting, fog, shadow, tonemap\n" +
+          "  // ... speckle, shadow, hemisphere lighting, fog, tonemap + transfer\n" +
           "  fragColor = vec4(color, alpha);\n" +
           "}\n" +
           "`",
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '379-541（节选）', title: 'DEFAULT_FRAGMENT_SHADER_ES3（节选）' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '395-560（节选）', title: 'DEFAULT_FRAGMENT_SHADER_ES3（节选）' }
         ) +
 
         '<div class="prose">' +
@@ -902,7 +1001,7 @@ void main() {
         '<li><code>attribute</code> 逐顶点、<code>uniform</code> 每次 draw 共享、<code>varying</code> 从顶点插值到片元；GLSL ES 1.00 用 <code>attribute</code>/<code>varying</code>，GLSL ES 3.00 用 <code>in</code>/<code>out</code>，WGSL 用 <code>@location(n)</code>。</li>' +
         '<li>片元着色器必须声明浮点精度（GLSL ES）；编译失败时保留上一次成功的 program，画布不会黑屏。</li>' +
         '<li>标准 NDC：WebGL / OpenGL 的 z ∈ [-1, 1]，WebGPU 的 z ∈ [0, 1]；纹理坐标原点：WebGL 左下、WebGPU 左上、图片左上。</li>' +
-        '<li>gfx 的实现：默认顶点着色器接收世界坐标（CPU 批处理预变换），只做 view + projection；默认片元着色器支持纹理、光照、雾、阴影和 tonemap，默认用 1/1.15 gamma 提升，<code>colorSpace: \'srgb\'</code> 时走标准分段曲线。</li>' +
+        '<li>gfx 的实现：默认顶点着色器接收世界坐标（CPU 批处理预变换），只做 view + projection；默认片元着色器支持纹理、speckle、半球光照、雾（可后置）、阴影和 tonemap（ACES 在 clamp 之前），默认用 1/1.15 gamma 提升，<code>colorSpace: \'srgb\'</code> 时走标准分段曲线；post 开启时输出线性 HDR（<code>u_useTonemap = 2</code>）。</li>' +
         '<li>WebGL2 用 ES 3.00：<code>in</code>/<code>out</code>、<code>texture()</code>、<code>Frame</code> UBO、<code>u_tex[4]</code> + <code>v_texIdx</code>；WebGL1 用 ES 1.00 的 <code>attribute</code>/<code>varying</code>/<code>gl_FragColor</code>/<code>texture2D</code>；WebGPU 用 WGSL：<code>@vertex</code>/<code>@fragment</code>、<code>@builtin(position)</code>、<code>@location(n)</code>、<code>@group(0) @binding(n)</code>。</li>' +
         '</ul></div>'
       );

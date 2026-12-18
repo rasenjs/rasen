@@ -12,7 +12,7 @@
   var M4 = T.math.M4;
 
   // ---------------------------------------------------------------------------
-  // Small math helpers (mirroring examples/saltline/src/math.ts and rig.ts)
+  // Small math helpers (mirroring examples/saltline/src/tools/math.ts and src/rifle/rig.ts)
   // ---------------------------------------------------------------------------
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
@@ -275,17 +275,17 @@
 
   function buildLayersSvg() {
     var col1 = [
-      ['基础姿态', 'hip eu / ADS qv · lerp(adsE)'],
-      ['冲刺', 'tu · sprintT'],
-      ['换弹 / 拉栓', 'nu · reloadW / rackW'],
-      ['行走摆动', 'sin(Zo) · sin(2Zo)'],
-      ['视角惯性', 'swY / swP 弹簧'],
+      ['基础姿态', 'HIP_POSE/ADS_POSE · lerp'],
+      ['冲刺', 'SPRINT_POSE · sprintT'],
+      ['换弹 / 拉栓', 'RELOAD_POSE · reloadW / rackW'],
+      ['行走摆动', 'sin(bobPhase)·sin(2·bobPhase)'],
+      ['视角惯性', 'swayYaw / swayPitch 弹簧'],
     ];
     var col2 = [
-      ['后坐力', 'kZ / kP / kY / kR 弹簧'],
-      ['跳跃 / 落地', 'jY / jP 弹簧'],
-      ['待机呼吸', 'sin(t · ω) · te'],
-      ['检视', 'Un / zo / $i'],
+      ['后坐力', 'kickZ/Pitch/Yaw/Roll 弹簧'],
+      ['跳跃 / 落地', 'jumpYaw/jumpPitch 弹簧'],
+      ['待机呼吸', 'sin(t · ω) · idleScale'],
+      ['检视', 'inspectTilt/Turn/Lift'],
     ];
     function box(x, y, w, title, sub) {
       return (
@@ -421,7 +421,7 @@
   // Shader sources for the muzzle flash (three backends)
   // ---------------------------------------------------------------------------
 
-  // Real excerpt from examples/saltline/src/weapons/effects.ts (FLASH_FRAGMENT).
+  // Real excerpt from examples/saltline/src/rifle/accessories.ts (FLASH_FRAGMENT).
   var FLASH_FRAG_GLSL3 = [
     '#version 300 es',
     'precision highp float;',
@@ -471,20 +471,45 @@
   ].join('\n');
 
   var FLASH_FRAG_WGSL = [
-    'struct FlashUniforms {',
-    '  uSeed: f32,',
-    '  uInt: f32,',
-    '  uHeat: f32,',
-    '  uJet: f32,',
-    '  uExposure: f32,',
-    '  _pad0: f32,',
-    '  _pad1: f32,',
-    '  _pad2: f32,',
+    '// sceneWgsl(...) declares the custom slots inside MaterialUniforms and appends',
+    '// the scene built-ins (u_viewProj, u_model, ...):',
+    'struct MaterialUniforms {',
+    '  uSeed: vec4<f32>,',
+    '  uInt: vec4<f32>,',
+    '  uHeat: vec4<f32>,',
+    '  uJet: vec4<f32>,',
+    '  u_exposure: vec4<f32>,',
+    '  // ... scene built-ins injected by sceneWgsl()',
     '};',
-    '@group(0) @binding(0) var<uniform> u: FlashUniforms;',
+    '@group(0) @binding(0) var<uniform> u: MaterialUniforms;',
+    '',
+    'struct FlashIn {',
+    '  @location(0) a_position: vec3<f32>,',
+    '  @location(1) a_uv: vec2<f32>,',
+    '  @location(2) a_color: f32,',
+    '};',
+    '',
+    'struct FlashOut {',
+    '  @builtin(position) position: vec4<f32>,',
+    '  @location(0) vUv: vec2<f32>,',
+    '  @location(1) vType: f32,',
+    '};',
+    '',
+    '@vertex fn vertexMain(input: FlashIn) -> FlashOut {',
+    '  var out: FlashOut;',
+    '  out.vUv = input.a_uv;',
+    '  out.vType = input.a_color;',
+    '  out.position = u.u_viewProj * u.u_model * vec4<f32>(input.a_position, 1.0);',
+    '  return out;',
+    '}',
+    '',
+    'struct FlashFsIn {',
+    '  @location(0) vUv: vec2<f32>,',
+    '  @location(1) vType: f32,',
+    '};',
     '',
     'fn h1(n: f32) -> f32 {',
-    '  return fract(sin(n * 127.1 + u.uSeed * 311.7) * 43758.5453);',
+    '  return fract(sin(n * 127.1 + u.uSeed.x * 311.7) * 43758.5453);',
     '}',
     '',
     '// GLSL smoothstep is undefined when edge0 >= edge1; the original uses',
@@ -494,38 +519,49 @@
     '  return t * t * (3.0 - 2.0 * t);',
     '}',
     '',
-    '@fragment',
-    'fn fs(@location(0) vUv: vec2<f32>, @location(1) vType: f32) -> @location(0) vec4<f32> {',
-    '  let p = vUv * 2.0 - 1.0;',
+    '@fragment fn fragmentMain(input: FlashFsIn) -> @location(0) vec4<f32> {',
+    '  let p = input.vUv * 2.0 - vec2<f32>(1.0, 1.0);',
     '  let r = length(p);',
     '  let a = atan2(p.y, p.x);',
     '  var I = 0.0;',
     '  var tintc = vec3<f32>(1.0, 0.50, 0.16);',
-    '  if (vType < 0.5) {',
+    '  if (input.vType < 0.5) {',
     '    let n1 = 3.0 + floor(h1(1.0) * 3.0);',
     '    let n2 = 5.0 + floor(h1(2.0) * 4.0);',
     '    var pet = pow(abs(cos(a * n1 * 0.5 + h1(3.0) * 6.283)), 5.0) * (0.55 + 0.45 * h1(4.0));',
-    '    pet += pow(abs(cos(a * n2 * 0.5 + h1(5.0) * 6.283)), 14.0) * 0.55;',
+    '    pet = pet + pow(abs(cos(a * n2 * 0.5 + h1(5.0) * 6.283)), 14.0) * 0.55;',
     '    let reach = 0.35 + 0.65 * pet;',
-    '    I = (0.25 + pet) * sstep(reach, reach * 0.15, r) * (0.75 + 0.25 * sin(r * 26.0 + h1(6.0) * 20.0));',
-    '  } else if (vType < 1.5) {',
-    '    let y = vUv.y;',
+    '    I = (0.25 + pet)',
+    '      * sstep(reach, reach * 0.15, r)',
+    '      * (0.75 + 0.25 * sin(r * 26.0 + h1(6.0) * 20.0));',
+    '  } else if (input.vType < 1.5) {',
+    '    let y = input.vUv.y;',
     '    let x = p.x * (1.0 + 0.5 * sin(y * 17.0 + h1(7.0) * 30.0) * y);',
     '    let wdt = mix(0.20, 0.75, smoothstep(0.0, 0.35, y)) * (1.0 - y * 0.75);',
-    '    I = exp(-x * x / (wdt * wdt * 0.35)) * pow(1.0 - y, 1.4) * (0.7 + 0.3 * sin(y * 31.0 + h1(8.0) * 9.0)) * 0.9;',
-    '  } else if (vType < 2.5) {',
+    '    I = exp(-x * x / (wdt * wdt * 0.35))',
+    '      * pow(1.0 - y, 1.4)',
+    '      * (0.7 + 0.3 * sin(y * 31.0 + h1(8.0) * 9.0))',
+    '      * 0.9;',
+    '  } else if (input.vType < 2.5) {',
     '    let uu = abs(p.x);',
     '    let len = 0.55 + 0.45 * h1(9.0 + step(0.0, p.x));',
     '    let wv = p.y * (1.0 + uu * 3.0) + 0.12 * sin(uu * 14.0 + h1(10.0) * 20.0) * uu;',
-    '    I = exp(-wv * wv * 22.0) * sstep(len, 0.06, uu) * sstep(0.02, 0.10, uu) * 0.85 * u.uJet;',
-    '  } else if (vType < 3.5) {',
+    '    I = exp(-wv * wv * 22.0)',
+    '      * sstep(len, 0.06, uu)',
+    '      * sstep(0.02, 0.10, uu)',
+    '      * 0.85',
+    '      * u.uJet.x;',
+    '  } else if (input.vType < 3.5) {',
     '    I = exp(-r * r * 5.0) * 2.4 * sstep(1.0, 0.6, r);',
     '    tintc = vec3<f32>(1.0, 0.82, 0.58);',
     '  } else {',
-    '    let col = vec3<f32>(1.0, 0.28, 0.06) * exp(-r * r * 4.0) * sstep(1.0, 0.5, r) * u.uHeat;',
+    '    let col = vec3<f32>(1.0, 0.28, 0.06)',
+    '      * exp(-r * r * 4.0)',
+    '      * sstep(1.0, 0.5, r)',
+    '      * u.uHeat.x;',
     '    return vec4<f32>(col, 1.0);',
     '  }',
-    '  let col = mix(tintc, vec3<f32>(1.0, 0.90, 0.70), clamp(I * I * 0.7, 0.0, 1.0)) * I * u.uInt;',
+    '  let col = mix(tintc, vec3<f32>(1.0, 0.90, 0.70), clamp(I * I * 0.7, 0.0, 1.0)) * I * u.uInt.x;',
     '  return vec4<f32>(col, 1.0);',
     '}',
   ].join('\n');
@@ -624,12 +660,12 @@
         '<p><strong>视图模型（view model）</strong>：第一人称游戏里“贴在镜头前”的枪和手，它跟着相机走，但通常单独控制大小和动画。<strong>FOV（Field of View，视场角）</strong>：镜头能看到的横向角度，越大越广、越小越“望远”。<strong>ADS（Aim Down Sights，开镜瞄准）</strong>：把枪抬到眼前、通过瞄具瞄准的状态；不开镜射击叫<strong>腰射（hip fire）</strong>。<strong>弹簧-阻尼（spring-damper）</strong>：像弹簧一样被拉回原位、又像减震器一样逐渐停下的运动模型，用来做后坐力和晃动。<strong>状态机（FSM）</strong>：把“现在在做什么”拆成几个互斥状态（待机、开火、换弹……），由条件触发切换。</p></div>' +
         '</div>' +
         '<div class="grid-3">' +
-        '<div class="card"><div class="card-tag">src/weapons/rifle.ts</div><h4>PAC-9 程序化几何</h4><p><code>PAC9_SPEC</code> 尺寸表 + <code>buildPac9Parts()</code>：挤出、车削、倒角盒、管扫掠，按 7 个材质桶合并。</p></div>' +
-        '<div class="card"><div class="card-tag">src/weapons/geo.ts</div><h4>几何原语</h4><p><code>extrudeX/Z</code>、<code>latheGeometry</code>、<code>beveledBox</code>、<code>tubeGeometry</code>、<code>roundedCylinder</code>、<code>mergeGeos</code>、<code>applyWorldUV</code>。</p></div>' +
-        '<div class="card"><div class="card-tag">src/weapons/rig.ts</div><h4>Rig 状态机与动画</h4><p>弹簧-阻尼、姿态层、ADS、冲刺、换弹关键帧、拉栓、扳机手指、枪口焰、后坐力与散布。</p></div>' +
-        '<div class="card"><div class="card-tag">src/weapons/hands.ts</div><h4>程序化手套</h4><p><code>RingLoft</code> 环形放样、手指关节姿态、拇指、手掌、袖口；HDR 顶点色乘到反照率。</p></div>' +
-        '<div class="card"><div class="card-tag">src/weapons/effects.ts</div><h4>贴花 / 镜片 / 枪口焰</h4><p>Canvas 贴花图集、反射镜片片元着色器、5 种四边形类型的程序化枪口焰。</p></div>' +
-        '<div class="card"><div class="card-tag">src/game/weapon-view.tsx</div><h4>相机空间视图模型</h4><p>把武器挂在相机上，用 <code>tan(fov/2)/tan(viewFov/2)</code> 缩放 X/Y，模拟第二台窄 FOV 相机。</p></div>' +
+        '<div class="card"><div class="card-tag">src/rifle/pac9.ts</div><h4>PAC-9 程序化几何</h4><p><code>PAC9_SPEC</code> 尺寸表 + <code>buildPac9Parts()</code>：挤出、车削、倒角盒、管扫掠，按 7 个材质桶合并。</p></div>' +
+        '<div class="card"><div class="card-tag">src/rifle/geometry.ts</div><h4>几何原语</h4><p><code>extrudeX/Z</code>、<code>latheGeometry</code>、<code>beveledBox</code>、<code>tubeGeometry</code>、<code>roundedCylinder</code>、<code>mergeGeos</code>、<code>applyWorldUV</code>。</p></div>' +
+        '<div class="card"><div class="card-tag">src/rifle/rig.ts</div><h4>Rig 状态机与动画</h4><p>弹簧-阻尼、姿态层、ADS、冲刺、换弹关键帧、拉栓、扳机手指、枪口焰、后坐力与散布。</p></div>' +
+        '<div class="card"><div class="card-tag">src/rifle/hands.ts</div><h4>程序化手套</h4><p><code>RingLoft</code> 环形放样、手指关节姿态、拇指、手掌、袖口；HDR 顶点色乘到反照率。</p></div>' +
+        '<div class="card"><div class="card-tag">src/rifle/accessories.ts</div><h4>贴花 / 镜片 / 枪口焰</h4><p>Canvas 贴花图集、反射镜片片元着色器、5 种四边形类型的程序化枪口焰。</p></div>' +
+        '<div class="card"><div class="card-tag">src/rifle/RifleView.tsx</div><h4>相机空间视图模型</h4><p>把武器挂在相机上，用 <code>tan(fov/2)/tan(viewFov/2)</code> 缩放 X/Y，模拟第二台窄 FOV 相机。</p></div>' +
         '</div>'
       );
 
@@ -652,7 +688,7 @@
         '推导：x&prime; / (-z &middot; tan(fov<sub>w</sub>/2)) = x / (-z &middot; tan(fov<sub>v</sub>/2)) &rArr; x&prime; = x &middot; tan(fov<sub>w</sub>/2) / tan(fov<sub>v</sub>/2)<br>' +
         'Saltline：fov<sub>w</sub> = 74°，fov<sub>v</sub> = 54° &rArr; s = tan(37°) / tan(27°) &asymp; 0.7536 / 0.5095 &asymp; <span class="hl2">1.479</span>' +
         '</div>' +
-        '<p><strong>Saltline 的实现：</strong><code>src/config.ts</code> 的 <code>PLAYER_DIMENSIONS</code> 定义 <code>fov: 74</code>、<code>viewFov: 54</code>。在 <code>src/game/weapon-view.tsx</code> 里，<code>WeaponView</code> 把武器组挂在相机位置与朝向上，并在最内层加一个只缩放 X/Y 的组：</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>src/config.ts</code> 的 <code>PLAYER_DIMENSIONS</code> 定义 <code>fov: 74</code>、<code>viewFov: 54</code>。在 <code>src/rifle/RifleView.tsx</code> 里，<code>RifleView</code> 把武器组挂在相机位置与朝向上，并在最内层加一个只缩放 X/Y 的组：</p>' +
         '<p><strong>看懂这段代码：</strong>输入是相机 FOV 和视图 FOV；第一步算出缩放比 <code>scale</code>；第二步把武器放进“相机位置 → 相机朝向 → 只缩放 X/Y”的嵌套组里。输出就是：世界相机用 74° 投影，但武器看起来像被 54° 相机拍到的一样大。</p>' +
         T.code(
           [
@@ -669,36 +705,36 @@
             '    <group rotationX={camPitch}>',
             '      <group rotationZ={camRoll}>',
             '        <group scaleX={scale} scaleY={scale} scaleZ={1}>',
-            '          <WeaponModel rig={rig} />',
+            '          <Rifle rig={rig} />',
             '        </group>',
             '      </group>',
             '    </group>',
             '  </group>',
             ')',
           ].join('\n'),
-          { file: 'examples/saltline/src/game/weapon-view.tsx', lines: '288-312 (trimmed)' }
+          { file: 'examples/saltline/src/rifle/RifleView.tsx', lines: '63-81 (trimmed)' }
         ) +
         '<p>注意相机四元数（quaternion，用 4 个数表示 3D 旋转，避免万向节死锁）是 <code>YXZ</code>（先 yaw、再 pitch、再 roll），而 gfx 的 <code>&lt;group&gt;</code> 按 <code>Rx&middot;Ry&middot;Rz</code> 组合，所以代码用三层嵌套组得到 <code>Ry&middot;Rx&middot;Rz</code>。缩放放在最内层，保证它作用在相机空间（<code>T&middot;R&middot;S</code>），而不是武器局部空间。</p>' +
-        '<p>同一个缩放因子也用在 <code>src/weapons/rig.ts</code> 的 <code>Pe()</code> 里：把枪口、抛壳口等武器局部坐标转成世界坐标时，先缩放 x/y，再乘相机四元数并加相机位置。这样枪口焰、曳光弹、弹壳的起点与屏幕上看到的枪口一致。</p>' +
+        '<p>同一个缩放因子也用在 <code>src/rifle/rig.ts</code> 的 <code>toWorld()</code> 里：把枪口、抛壳口等武器局部坐标转成世界坐标时，先缩放 x/y，再乘相机四元数并加相机位置。这样枪口焰、曳光弹、弹壳的起点与屏幕上看到的枪口一致。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是武器局部坐标 <code>local</code>；先按武器根变换旋转、平移，再乘 FOV 缩放比，最后乘相机旋转并加上相机位置。输出是“屏幕上枪口所在的世界坐标”。</p>' +
         T.code(
           [
-            'function Pe(local: [number, number, number], out: Vec3): Vec3 {',
-            '  const r = root.value',
-            '  const q = new Quat().setFromEuler(r.rx, r.ry, r.rz, \'YXZ\')',
-            '  out.set(local[0], local[1], local[2]).applyQuaternion(q).add(new Vec3(r.x, r.y, r.z))',
+            'function toWorld(local: [number, number, number], out: Vec3): Vec3 {',
+            '  const transform = root.value',
+            '  const quat = new Quat().setFromEuler(transform.rx, transform.ry, transform.rz, \'YXZ\')',
+            '  out.set(local[0], local[1], local[2]).applyQuaternion(quat).add(new Vec3(transform.x, transform.y, transform.z))',
             '  const cam = ctx.camera',
             '  if (cam && ctx.viewCamera) {',
-            '    const Oe =',
+            '    const fovScale =',
             '      Math.tan((cam.fov * Math.PI) / 360) / Math.tan((ctx.viewCamera.fov * Math.PI) / 360)',
-            '    out.x *= Oe',
-            '    out.y *= Oe',
+            '    out.x *= fovScale',
+            '    out.y *= fovScale',
             '    out.applyQuaternion(cam.quaternion).add(cam.position)',
             '  }',
             '  return out',
             '}',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '639-652' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '696-709' }
         ) +
         '</div>' +
         '<div class="diagram">' + buildFovSvg() +
@@ -726,7 +762,7 @@
         '<li><strong>管扫掠（tube sweep）：</strong>沿 Catmull-Rom 样条扫掠圆截面，适合扳机护圈、线缆、弯曲的导气管。</li>' +
         '</ul>' +
         '<p>建模完成后，通常按<strong>材质</strong>把几何合并成少数几个网格，减少 draw call（一次绘制调用，CPU 通知 GPU 画一批三角形）。武器局部空间一般约定：<strong>前方 -Z、上方 +Y、右方 +X</strong>，单位是米。</p>' +
-        '<p><strong>Saltline 的实现：</strong><code>src/weapons/rifle.ts</code> 先用 <code>PAC9_SPEC</code> 集中定义关键尺寸，再在 <code>buildPac9Parts()</code> 里把每个部件推进 7 个材质桶：</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>src/rifle/pac9.ts</code> 先用 <code>PAC9_SPEC</code> 集中定义关键尺寸，再在 <code>buildPac9Parts()</code> 里把每个部件推进 7 个材质桶：</p>' +
         '<p><strong>看懂这段代码：</strong>这是一张“尺寸表”。每个字段都是武器局部空间里的一个坐标或长度（米），后面的建模函数只读这张表，所以改一个数字就能整体调整枪的比例。</p>' +
         T.code(
           [
@@ -736,7 +772,10 @@
             '  eject: [0.023, 0.004, -0.028] as [number, number, number],',
             '  sightY: 0.069,',
             '  lensF: 0.0285,',
-            '  // ... window: 6-point reflex sight outline',
+            '  window: [',
+            '    [-0.016, 0.057], [0.016, 0.057], [0.016, 0.0772],',
+            '    [0.0122, 0.081], [-0.0122, 0.081], [-0.016, 0.0772],',
+            '  ] as [number, number][],',
             '  magPos: [0, -0.02, -0.0665] as [number, number, number],',
             '  boltTravel: 0.062,',
             '  railTop: 0.0435,',
@@ -747,20 +786,20 @@
             '  squeeze: 0.86,',
             '}',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rifle.ts', lines: '24-46 (trimmed)' }
+          { file: 'examples/saltline/src/rifle/pac9.ts', lines: '25-47 (trimmed)' }
         ) +
         T.code(
           [
             'export function buildPac9Parts(): Pac9Parts {',
-            '  const r: Geo[] = [] // anodized',
-            '  const a: Geo[] = [] // gunmetal / phosphate',
-            '  const l: Geo[] = [] // polymer',
-            '  const c: Geo[] = [] // bolt',
-            '  const u: Geo[] = [] // magazine',
-            '  const h: Geo[] = [] // rounds',
-            '  const f: Geo[] = [] // matte / plain',
+            '  const anoParts: Geo[] = [] // anodized',
+            '  const gunParts: Geo[] = [] // gunmetal / phosphate',
+            '  const polyParts: Geo[] = [] // polymer',
+            '  const boltParts: Geo[] = [] // bolt',
+            '  const magParts: Geo[] = [] // magazine',
+            '  const roundParts: Geo[] = [] // rounds',
+            '  const plainParts: Geo[] = [] // matte / plain',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rifle.ts', lines: '58-66' }
+          { file: 'examples/saltline/src/rifle/pac9.ts', lines: '67-75' }
         ) +
         '<p>几个有代表性的部件：</p>' +
         '<ul>' +
@@ -776,20 +815,22 @@
             'for (let F = 0; F < 8; F++) {',
             '  const X: [number, number][][] = []',
             '  // ... build vent-slot outlines with capsuleOutline(...)',
-            '  const ne = extrudeX(E, b - A, b, 9e-4, X, colAno, bumpAno)',
+            '  const panelGeo = extrudeX(E, b - A, b, 9e-4, X, colAno, bumpAno)',
             '  // rotateZ around the weapon axis',
             '  const cos = Math.cos((F * Math.PI) / 4)',
             '  const sin = Math.sin((F * Math.PI) / 4)',
-            '  const v = ne.vertices',
+            '  const v = panelGeo.vertices',
             '  for (let i = 0; i < v.length; i += 3) {',
             '    const px = v[i]',
             '    const py = v[i + 1]',
             '    v[i] = px * cos - py * sin',
             '    v[i + 1] = px * sin + py * cos',
             '  }',
+            '  // ... rotate the panel normals by the same angle',
+            '  anoParts.push(panelGeo)',
             '}',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rifle.ts', lines: '302-322 (trimmed)' }
+          { file: 'examples/saltline/src/rifle/pac9.ts', lines: '301-342 (trimmed)' }
         ) +
         '<p><strong>看懂这段代码：</strong><code>latheGeometry</code> 接收一条 <code>(半径, 轴向)</code> 轮廓和分段数，把轮廓绕轴旋转一圈生成回转体（枪管、制退器、枪机都用它）。</p>' +
         T.code(
@@ -804,7 +845,7 @@
             '  colorFn: ((radius: number, axial: number, base: readonly [number, number, number]) => readonly [number, number, number]) | null = null',
             '): Geo {',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/geo.ts', lines: '778-787' }
+          { file: 'examples/saltline/src/rifle/geometry.ts', lines: '819-827' }
         ) +
         '<p><code>applyWorldUV</code> 按法线的主轴把世界坐标投影成 UV（纹理坐标），这样三平面材质（按法线主轴投影 UV，避免接缝）在不同部件上都能连续平铺。最后 <code>mergeGeos</code> 把每个桶合并成一个 <code>Geo</code>；<code>rig.info.meshes = 13</code> 对应 7 个枪支部件 + 2 只手 + 扳机手指 + 贴花 + 镜片 + 枪口焰。</p>' +
         '</div>' +
@@ -836,65 +877,66 @@
         '<span class="hl">冲量</span>：开火瞬间给速度一个增量 v &larr; v + J，之后弹簧自然回零。<br>' +
         '<span class="hl">子步长</span>（substep）：把一帧拆成几个更小的时间片分别积分，避免帧率低时数值“炸掉”。' +
         '</div>' +
-        '<p><strong>Saltline 的实现：</strong><code>src/weapons/rig.ts</code> 的 <code>Spring</code> 没有显式质量，等价于 <code>m = 1</code>，所以 <code>&omega;<sub>0</sub> = &radic;k</code>、<code>&zeta; = c / (2&radic;k)</code>。积分函数 <code>ma()</code> 把每帧拆成不超过 8ms 的子步，避免大 <code>dt</code> 时显式积分发散：</p>' +
-        '<p><strong>看懂这段代码：</strong>输入是弹簧状态 <code>i</code>、目标值 <code>e</code> 和帧时间 <code>t</code>；先决定要拆成几个子步 <code>n</code>，每个子步里先更新速度 <code>v</code>、再更新位置 <code>x</code>。输出是新的位移 <code>x</code>。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>src/rifle/rig.ts</code> 的 <code>Spring</code> 没有显式质量，等价于 <code>m = 1</code>，所以 <code>&omega;<sub>0</sub> = &radic;k</code>、<code>&zeta; = c / (2&radic;k)</code>。积分函数 <code>stepSpring()</code> 把每帧拆成不超过 8ms 的子步，避免大 <code>dt</code> 时显式积分发散：</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是弹簧状态 <code>spring</code>、目标值 <code>target</code> 和帧时间 <code>dt</code>；先决定要拆成几个子步 <code>steps</code>，每个子步里先更新速度 <code>v</code>、再更新位置 <code>x</code>。输出是新的位移 <code>x</code>。</p>' +
         T.code(
           [
             'interface Spring { x: number; v: number; k: number; c: number }',
-            'const pa = (i: number, e: number): Spring => ({ x: 0, v: 0, k: i, c: e })',
+            'const createSpring = (k: number, c: number): Spring => ({ x: 0, v: 0, k, c })',
             '',
-            'function ma(i: Spring, e: number, t: number): number {',
-            '  const n = t > 0.012 ? Math.ceil(t / 0.008) : 1',
-            '  const s = t / n',
-            '  for (let o = 0; o < n; o++) {',
-            '    i.v += ((e - i.x) * i.k - i.v * i.c) * s',
-            '    i.x += i.v * s',
+            'function stepSpring(spring: Spring, target: number, dt: number): number {',
+            '  const steps = dt > 0.012 ? Math.ceil(dt / 0.008) : 1',
+            '  const step = dt / steps',
+            '  for (let i = 0; i < steps; i++) {',
+            '    spring.v += ((target - spring.x) * spring.k - spring.v * spring.c) * step',
+            '    spring.x += spring.v * step',
             '  }',
-            '  return i.x',
+            '  return spring.x',
             '}',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '178-195 (trimmed)' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '199-223 (trimmed)' }
         ) +
         '<p>Rig 里一共 9 个弹簧，全部是欠阻尼（&zeta; 约 0.55–0.72），所以开火后会有一次轻微过冲再稳定：</p>' +
         '<div class="grid-2">' +
-        '<div class="card"><div class="card-tag">kZ(520, 30) · kP(380, 26)</div><h4>后坐力平移 / 俯仰</h4><p>&zeta; = 30/(2&radic;520) &asymp; 0.658；&zeta; = 26/(2&radic;380) &asymp; 0.667。开火时 <code>kZ.v += 1.5 &middot; lerp(1, 0.6, adsE)</code>，<code>kP.v += 1.5 &middot; bt</code>。</p></div>' +
-        '<div class="card"><div class="card-tag">kY(300, 22) · kR(300, 20)</div><h4>随机偏航 / 滚转</h4><p>&zeta; &asymp; 0.635 / 0.577。开火时给随机冲量 <code>(rng() - 0.5) &middot; 1 &middot; bt</code> 与 <code>(rng() - 0.5) &middot; 1.8 &middot; bt</code>，让每发后坐力略有不同。</p></div>' +
-        '<div class="card"><div class="card-tag">swY(110, 15) · swP(110, 15)</div><h4>视角惯性</h4><p>&zeta; &asymp; 0.715。鼠标/右摇杆的 <code>look.dx/dy</code> 作为速度冲量输入，弹簧让武器“慢半拍”地跟随视角。</p></div>' +
-        '<div class="card"><div class="card-tag">jY(140, 13) · jP(140, 13) · bump(600, 30)</div><h4>跳跃 / 落地 / 换弹碰撞</h4><p>&zeta; &asymp; 0.549 / 0.612。起跳、落地、弹匣插入、拉栓都会给 <code>bump</code> 或 <code>jY/jP</code> 一个冲量。</p></div>' +
+        '<div class="card"><div class="card-tag">kickZ(520, 30) · kickPitch(380, 26)</div><h4>后坐力平移 / 俯仰</h4><p>&zeta; = 30/(2&radic;520) &asymp; 0.658；&zeta; = 26/(2&radic;380) &asymp; 0.667。开火时 <code>anim.kickZ.v += 1.5 &middot; lerp(1, 0.6, anim.adsEased)</code>，<code>anim.kickPitch.v += 1.5 &middot; recoilScale</code>。</p></div>' +
+        '<div class="card"><div class="card-tag">kickYaw(300, 22) · kickRoll(300, 20)</div><h4>随机偏航 / 滚转</h4><p>&zeta; &asymp; 0.635 / 0.577。开火时给随机冲量 <code>(rng() - 0.5) &middot; 1 &middot; recoilScale</code> 与 <code>(rng() - 0.5) &middot; 1.8 &middot; recoilScale</code>，让每发后坐力略有不同。</p></div>' +
+        '<div class="card"><div class="card-tag">swayYaw(110, 15) · swayPitch(110, 15)</div><h4>视角惯性</h4><p>&zeta; &asymp; 0.715。鼠标/右摇杆的 <code>look.dx/dy</code> 作为速度冲量输入，弹簧让武器“慢半拍”地跟随视角。</p></div>' +
+        '<div class="card"><div class="card-tag">jumpYaw(140, 13) · jumpPitch(140, 13) · bump(600, 30)</div><h4>跳跃 / 落地 / 换弹碰撞</h4><p>&zeta; &asymp; 0.549 / 0.612。起跳、落地、弹匣插入、拉栓都会给 <code>anim.bump</code> 或 <code>jumpYaw/jumpPitch</code> 一个冲量。</p></div>' +
         '</div>' +
         T.code(
           [
-            'const bt = lerp(1, 0.55, k.adsE) * (player.crouching ? 0.85 : 1)',
-            'const Os = k.burst',
-            'const pn = Os <= 9 ? 1 : 0.38',
-            'const Ti =',
-            '  (Os < 4',
+            'const recoilScale = lerp(1, 0.55, anim.adsEased) * (player.crouching ? 0.85 : 1)',
+            'const burstCount = anim.burst',
+            'const recoilPenalty = burstCount <= 9 ? 1 : 0.38',
+            'const recoilYaw =',
+            '  (burstCount < 4',
             '    ? (rng() - 0.5) * 0.0022',
-            '    : Math.sin(Os * 0.57 + k.recPhase) * 0.0042 + (rng() - 0.5) * 0.002) * bt',
-            'player.addRecoil?.(0.0068 * pn * bt * (0.85 + rng() * 0.3), Ti)',
-            'player.addShake?.(0.12 * bt)',
-            'k.kZ.v += 1.5 * lerp(1, 0.6, k.adsE)',
-            'k.kP.v += 1.5 * bt',
-            'k.kY.v += (rng() - 0.5) * 1 * bt',
-            'k.kR.v += (rng() - 0.5) * 1.8 * bt',
-            'k.bloom = Math.min(1, k.bloom + 0.17)',
+            '    : Math.sin(burstCount * 0.57 + anim.recPhase) * 0.0042 + (rng() - 0.5) * 0.002) * recoilScale',
+            'player.addRecoil?.(0.0068 * recoilPenalty * recoilScale * (0.85 + rng() * 0.3), recoilYaw)',
+            'player.addShake?.(0.12 * recoilScale)',
+            'anim.kickZ.v += 1.5 * lerp(1, 0.6, anim.adsEased)',
+            'anim.kickPitch.v += 1.5 * recoilScale',
+            'anim.kickYaw.v += (rng() - 0.5) * 1 * recoilScale',
+            'anim.kickRoll.v += (rng() - 0.5) * 1.8 * recoilScale',
+            'anim.bloom = Math.min(1, anim.bloom + 0.17)',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '698-711' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '755-768 (trimmed)' }
         ) +
-        '<p>除了武器自身的弹簧，开火还会调用 <code>player.addRecoil(pitch, yaw)</code> 推动相机：前 9 发 <code>pn = 1</code>，之后降到 0.38；前 4 发偏航随机，之后用 <code>sin(burst &middot; 0.57 + recPhase)</code> 形成可学习的弹道。散布目标值也随 ADS、移动速度、连发 bloom（连续开火时散布逐渐扩大）变化：</p>' +
+        '<p>除了武器自身的弹簧，开火还会调用 <code>player.addRecoil(pitch, yaw)</code> 推动相机：前 9 发 <code>recoilPenalty = 1</code>，之后降到 0.38；前 4 发偏航随机，之后用 <code>sin(burstCount &middot; 0.57 + recPhase)</code> 形成可学习的弹道。散布目标值也随 ADS、移动速度、连发 bloom（连续开火时散布逐渐扩大）变化：</p>' +
         '<p><strong>看懂这段代码：</strong>输入是当前连发数 <code>burst</code>、ADS 程度和随机数；先算每发的后坐力倍率 <code>bt</code> 和连发衰减 <code>pn</code>，再给相机和 4 个弹簧各加一个冲量，最后把散布 <code>bloom</code> 往上推一点。输出是“这一发打出去后，镜头和枪身会怎么抖”。</p>' +
         T.code(
           [
+            'const speedT = saturate(speed / 6)',
             'const spreadTarget =',
-            '  lerp(0.0125, 0.0012, k.adsE) +',
-            '  speedT * lerp(0.013, 0.004, k.adsE) +',
-            '  k.bloom * lerp(0.0065, 0.0022, k.adsE) +',
+            '  lerp(0.0125, 0.0012, anim.adsEased) +',
+            '  speedT * lerp(0.013, 0.004, anim.adsEased) +',
+            '  anim.bloom * lerp(0.0065, 0.0022, anim.adsEased) +',
             '  (player.onGround === false ? 0.022 : 0) -',
-            '  (player.crouching ? 0.002 * (1 - k.adsE) : 0)',
-            'k.spreadS = damp(k.spreadS, spreadTarget, 18, dt)',
-            'rig.spread = k.spreadS',
+            '  (player.crouching ? 0.002 * (1 - anim.adsEased) : 0)',
+            'anim.spreadS = damp(anim.spreadS, spreadTarget, 18, dt)',
+            'rig.spread = anim.spreadS',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '939-946' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '999-1008 (trimmed)' }
         ) +
         '</div>' +
         '<div class="diagram">' + buildSpringSvg() +
@@ -916,82 +958,95 @@
         '<h3>四、程序化动画层：基础姿态 + 叠加偏移</h3>' +
         '<p><strong>行业标准：</strong>现代 FPS 的武器动画很少是单一动画片段，而是<strong>分层叠加（layered additive animation）</strong>：</p>' +
         '<ol>' +
-        '<li><strong>基础姿态：</strong>腰射（hip fire，不开镜射击）与瞄准（ADS，Aim Down Sights，开镜瞄准）两套姿态，按 <code>adsE</code> 插值。</li>' +
+        '<li><strong>基础姿态：</strong>腰射（hip fire，不开镜射击）与瞄准（ADS，Aim Down Sights，开镜瞄准）两套姿态，按 <code>adsEased</code> 插值。</li>' +
         '<li><strong>状态姿态：</strong>冲刺、换弹、检视等关键帧姿态，按各自的权重叠加。</li>' +
         '<li><strong>程序化偏移：</strong>行走摆动（bob）、视角惯性（sway）、后坐力（recoil）、跳跃/落地、待机呼吸。它们不是关键帧，而是由正弦波、弹簧和阻尼实时计算。</li>' +
         '<li><strong>求和：</strong>所有层输出位置/旋转偏移，最后相加得到根变换 <code>root {x, y, z, rx, ry, rz}</code>。</li>' +
         '</ol>' +
-        '<p><strong>数学：</strong>Saltline 用五次平滑阶跃 <code>Yo(i) = i&sup3;(i(6i &minus; 15) + 10)</code>（quintic smootherstep）做姿态过渡：它在 <code>i = 0</code> 和 <code>i = 1</code> 处一阶、二阶导数都为 0，所以起止非常平滑。指数阻尼 <code>damp(cur, target, &lambda;, dt) = target + (cur &minus; target) &middot; e<sup>&minus;&lambda;dt</sup></code> 用于 ADS、冲刺、摆动幅度、手指等连续量。</p>' +
+        '<p><strong>数学：</strong>Saltline 用五次平滑阶跃 <code>smootherstep(i) = i&sup3;(i(6i &minus; 15) + 10)</code>（quintic smootherstep）做姿态过渡：它在 <code>i = 0</code> 和 <code>i = 1</code> 处一阶、二阶导数都为 0，所以起止非常平滑。指数阻尼 <code>damp(cur, target, &lambda;, dt) = target + (cur &minus; target) &middot; e<sup>&minus;&lambda;dt</sup></code> 用于 ADS、冲刺、摆动幅度、手指等连续量。</p>' +
         '<div class="formula">' +
-        '<span class="hl">五次平滑</span>：Yo(i) = i&sup3; &middot; (i &middot; (6i &minus; 15) + 10)，&nbsp; i &isin; [0, 1]<br>' +
+        '<span class="hl">五次平滑</span>：smootherstep(i) = i&sup3; &middot; (i &middot; (6i &minus; 15) + 10)，&nbsp; i &isin; [0, 1]<br>' +
         '<span class="hl">指数阻尼</span>：damp(cur, target, &lambda;, dt) = target + (cur &minus; target) &middot; e<sup>&minus;&lambda;dt</sup><br>' +
-        '<span class="hl">ADS</span>：adsLin &larr; clamp(adsLin &plusmn; dt / 0.18, 0, 1)，&nbsp; adsE = Yo(adsLin)<br>' +
-        '<span class="hl">行走摆动</span>：bobPhase += dt &middot; (5.2 + 1.55 &middot; speed)，&nbsp; yr = bobAmt &middot; lerp(1, 0.12, adsE) &middot; (1 + 1.4 &middot; sprintT)<br>' +
-        '水平：lu = sin(Zo) &middot; 0.006 &middot; yr；&nbsp; 垂直：de = (sin(2Zo) &middot; 0.0042 &minus; (0.5 + 0.5cos(2Zo + 0.6))<sup>4</sup> &middot; 0.0048) &middot; yr<br>' +
+        '<span class="hl">ADS</span>：adsLin &larr; clamp(adsLin &plusmn; dt / 0.18, 0, 1)，&nbsp; adsEased = smootherstep(adsLin)<br>' +
+        '<span class="hl">行走摆动</span>：bobPhase += dt &middot; (5.2 + 1.55 &middot; speed)，&nbsp; bobWeight = bobAmt &middot; lerp(1, 0.12, adsEased) &middot; (1 + 1.4 &middot; sprintT)<br>' +
+        '水平：bobX = sin(bobPhase) &middot; 0.006 &middot; bobWeight；&nbsp; 垂直：bobY = (sin(2&middot;bobPhase) &middot; 0.0042 &minus; (0.5 + 0.5cos(2&middot;bobPhase + 0.6))<sup>4</sup> &middot; 0.0048) &middot; bobWeight<br>' +
         '<span class="hl">枪口焰</span>：flashInt = 9.5 &middot; &radic;(flashT / flashDur)，&nbsp; flashDur = 0.036 + rng() &middot; 0.02' +
         '</div>' +
         '<p><strong>Saltline 的实现：</strong>四套基础姿态定义在 <code>rig.ts</code> 顶部：</p>' +
         T.code(
           [
-            'const eu = { p: [0.118, -0.122, -0.275], r: [0.034, 0.085, -0.03] }',
-            'const qv = { p: [0, -PAC9_SPEC.sightY, -0.135], r: [0, 0, 0] }',
-            'const tu = { p: [-0.035, 0.004, 0.03], r: [-0.04, 0.62, 0.26] }',
-            'const nu = { p: [-0.03, 0.1, -0.02], r: [0.46, 0.22, -0.8] }',
+            'const HIP_POSE = { p: [0.118, -0.122, -0.275], r: [0.034, 0.085, -0.03] }',
+            'const ADS_POSE = { p: [0, -PAC9_SPEC.sightY, -0.135], r: [0, 0, 0] }',
+            'const SPRINT_POSE = { p: [-0.035, 0.004, 0.03], r: [-0.04, 0.62, 0.26] }',
+            'const RELOAD_POSE = { p: [-0.03, 0.1, -0.02], r: [0.46, 0.22, -0.8] }',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '165-168' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '179-186' }
         ) +
-        '<p><code>eu</code> 是腰射，<code>qv</code> 是 ADS（注意 y 用 <code>-sightY</code>，让瞄具正好落在屏幕中心），<code>tu</code> 是冲刺，<code>nu</code> 是换弹。每帧的 <code>update(dt)</code> 先更新 ADS、冲刺、换弹、摆动、惯性、后坐力、跳跃、呼吸等层，再把它们相加：</p>' +
+        '<p><code>HIP_POSE</code> 是腰射，<code>ADS_POSE</code> 是 ADS（注意 y 用 <code>-sightY</code>，让瞄具正好落在屏幕中心），<code>SPRINT_POSE</code> 是冲刺，<code>RELOAD_POSE</code> 是换弹。每帧的 <code>update(dt)</code> 先更新 ADS、冲刺、换弹、摆动、惯性、后坐力、跳跃、呼吸等层，再把它们相加：</p>' +
         T.code(
           [
-            'const ads = !!input.ads && !k.reload && k.sprintT < 0.35',
-            'k.adsLin = clamp(k.adsLin + (ads ? dt : -dt) / 0.18, 0, 1)',
-            'k.adsE = Yo(k.adsLin)',
-            'rig.ads = k.adsE',
+            'const ads = !!input.ads && !anim.reload && anim.sprintT < 0.35',
+            'anim.adsLin = clamp(anim.adsLin + (ads ? dt : -dt) / 0.18, 0, 1)',
+            'anim.adsEased = smootherstep(anim.adsLin)',
+            'rig.ads = anim.adsEased',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '933-936' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '995-998' }
         ) +
-        '<p><strong>看懂这段代码：</strong>输入是移动速度 <code>speed</code>、是否着地、ADS 程度和冲刺程度；先更新摆动幅度 <code>bobAmt</code> 和相位 <code>bobPhase</code>，再用正弦算出水平摆动 <code>lu</code> 和垂直下沉 <code>de</code>。输出是叠加到枪身上的两个小偏移。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是移动速度 <code>speed</code>、是否着地、ADS 程度和冲刺程度；先更新摆动幅度 <code>bobAmt</code> 和相位 <code>bobPhase</code>，再用正弦算出水平摆动 <code>bobX</code> 和垂直下沉 <code>bobY</code>。输出是叠加到枪身上的两个小偏移。</p>' +
         T.code(
           [
-            'k.bobAmt = damp(k.bobAmt, onGround ? saturate(speed / 3.6) : 0, 8, dt)',
-            'k.bobPhase += dt * (speed > 0.3 && onGround ? 5.2 + speed * 1.55 : 0)',
-            'const Zo = k.bobPhase',
-            'const yr = k.bobAmt * lerp(1, 0.12, k.adsE) * (1 + k.sprintT * 1.4)',
-            'const lu = Math.sin(Zo) * 0.006 * yr',
-            'const de =',
-            '  (Math.sin(2 * Zo) * 0.0042 -',
-            '    Math.pow(0.5 + 0.5 * Math.cos(2 * Zo + 0.6), 4) * 0.0048) *',
-            '  yr',
-            '// ... sway springs: look.dx/dy -> swY.v / swP.v, then ma(swY, 0, dt)',
+            'anim.bobAmt = damp(anim.bobAmt, onGround ? saturate(speed / 3.6) : 0, 8, dt)',
+            'anim.bobPhase += dt * (speed > 0.3 && onGround ? 5.2 + speed * 1.55 : 0)',
+            'const bobPhase = anim.bobPhase',
+            'const bobWeight = anim.bobAmt * lerp(1, 0.12, anim.adsEased) * (1 + anim.sprintT * 1.4)',
+            'const bobX = Math.sin(bobPhase) * 0.006 * bobWeight',
+            'const bobY =',
+            '  (Math.sin(2 * bobPhase) * 0.0042 -',
+            '    Math.pow(0.5 + 0.5 * Math.cos(2 * bobPhase + 0.6), 4) * 0.0048) *',
+            '  bobWeight',
+            '// ... sway springs: input.look.dx/dy -> swayYaw.v / swayPitch.v, then stepSpring(swayYaw, 0, dt)',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '1016-1035 (trimmed)' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '1080-1097 (trimmed)' }
         ) +
-        '<p>注意垂直摆动用了 <code>sin(2Zo)</code>（一个步态周期有两次落脚），再减去一个四次方项 <code>(0.5 + 0.5cos(2Zo + 0.6))<sup>4</sup> &middot; 0.0048</code>，在落脚瞬间形成一个更尖锐的下沉。ADS 时摆动幅度降到 12%，冲刺时放大 1.4 倍；视角惯性在 ADS 时降到 40%。</p>' +
-        '<p>换弹用关键帧数组 <code>normalKeys</code> / <code>emptyKeys</code> 描述支撑手的位置与四元数，<code>le()</code> 在相邻关键帧之间用 <code>Yo()</code> 插值位置、用 <code>slerp</code>（球面线性插值，专门用来平滑插值旋转）插值旋转。空仓换弹比战术换弹多出拉栓阶段（2.02s–2.26s），总时长 2.72s；战术换弹 2.1s。</p>' +
+        '<p>注意垂直摆动用了 <code>sin(2&middot;bobPhase)</code>（一个步态周期有两次落脚），再减去一个四次方项 <code>(0.5 + 0.5cos(2&middot;bobPhase + 0.6))<sup>4</sup> &middot; 0.0048</code>，在落脚瞬间形成一个更尖锐的下沉。ADS 时摆动幅度降到 12%，冲刺时放大 1.4 倍；视角惯性在 ADS 时降到 40%。</p>' +
+        '<p>换弹用关键帧数组 <code>normalKeys</code> / <code>emptyKeys</code> 描述支撑手的位置与四元数，<code>sampleKeyframes()</code> 在相邻关键帧之间用 <code>smootherstep()</code> 插值位置、用 <code>slerp</code>（球面线性插值，专门用来平滑插值旋转）插值旋转。空仓换弹比战术换弹多出拉栓阶段（1.96s–2.36s 的关键帧），总时长 2.72s；战术换弹 2.1s。</p>' +
         T.code(
           [
-            'const ss = Yo(Pt / 0.3)',
-            'const Hs = 1 - Yo((Pt - (Je.T - 0.46)) / 0.4)',
-            'k.reloadW = Math.min(ss, Hs)',
-            'k.rackW = Je.empty ? Yo((Pt - 1.62) / 0.3) * Hs : 0',
+            'const reloadIn = smootherstep(reloadTime / 0.3)',
+            'const reloadOut = 1 - smootherstep((reloadTime - (reload.duration - 0.46)) / 0.4)',
+            'anim.reloadW = Math.min(reloadIn, reloadOut)',
+            'anim.rackW = reload.empty ? smootherstep((reloadTime - 1.62) / 0.3) * reloadOut : 0',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '871-874' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '933-936' }
         ) +
-        '<p>最后，所有层在 <code>root.value</code> 处相加。下面是位置 x 与旋转 rx 的完整表达式（其余分量同理）：</p>' +
-        '<p><strong>看懂这段代码：</strong>每一行都是“基础姿态 + 状态姿态 + 程序化偏移”的和。比如 <code>it</code> 是位置 x：腰射/ADS 插值 + 冲刺偏移 + 换弹偏移 + 行走摆动 + 呼吸 + 视角惯性；<code>xn</code> 是俯仰旋转，同理。输出是最终写进 <code>root</code> 的 6 个分量。</p>' +
+        '<p>最后，所有层在 <code>root.value</code> 处相加。下面是位置 x 与旋转 rx 的表达式（其余分量同理）：</p>' +
+        '<p><strong>看懂这段代码：</strong>每一行都是“基础姿态 + 状态姿态 + 程序化偏移”的和。比如 <code>posX</code> 是位置 x：腰射/ADS 插值 + 冲刺偏移 + 换弹偏移 + 行走摆动 + 呼吸 + 视角惯性 + 移动/检视；<code>rotX</code> 是俯仰旋转，同理。输出是最终写进 <code>root.value</code> 的 6 个分量。</p>' +
         T.code(
           [
-            'const it =',
-            '  lerp(eu.p[0], qv.p[0], ke) + tu.p[0] * Ue + nu.p[0] * ct +',
-            '  lu + Math.sin(he * 0.85 + 1) * 0.0012 * te - k.swY.x * 0.06',
-            'const xn =',
-            '  eu.r[0] * Le + tu.r[0] * Ue + nu.r[0] * ct - 0.16 * De +',
-            '  Math.sin(he * 1.7 + 0.8) * 0.0035 * te +',
-            '  Math.sin(2 * Zo + 0.5) * 0.008 * yr +',
-            '  k.swP.x + k.jP.x + k.kP.x + k.bump.x * 1.5 + 0.3 * $i',
+            'const posX =',
+            '  lerp(HIP_POSE.p[0], ADS_POSE.p[0], adsWeight) +',
+            '  SPRINT_POSE.p[0] * sprintWeight +',
+            '  RELOAD_POSE.p[0] * reloadWeight +',
+            '  bobX +',
+            '  Math.sin(time * 0.85 + 1) * 0.0012 * idleScale -',
+            '  anim.swayYaw.x * 0.06 -',
+            '  moveX * 0.004 * hipWeight -',
+            '  0.035 * inspectLift',
+            'const rotX =',
+            '  HIP_POSE.r[0] * hipWeight +',
+            '  SPRINT_POSE.r[0] * sprintWeight +',
+            '  RELOAD_POSE.r[0] * reloadWeight -',
+            '  0.16 * rackWeight +',
+            '  Math.sin(time * 1.7 + 0.8) * 0.0035 * idleScale +',
+            '  Math.sin(2 * bobPhase + 0.5) * 0.008 * bobWeight +',
+            '  anim.swayPitch.x +',
+            '  anim.jumpPitch.x +',
+            '  anim.kickPitch.x +',
+            '  anim.bump.x * 1.5 +',
+            '  0.3 * inspectLift',
             '// ... y / z / ry / rz follow the same pattern',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '1060-1068, 1085-1096 (trimmed)' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '1124-1160 (trimmed)' }
         ) +
         '</div>' +
         '<div class="diagram">' + buildLayersSvg() +
@@ -1006,7 +1061,7 @@
         '<div class="readout" id="ch21-rig-readout"></div>' +
         '</div>' +
         '<div class="prose">' +
-        '<p><strong>动画演示：ADS 过渡。</strong>下面把腰射姿态到 ADS 姿态的过渡单独拿出来看：<code>adsLin</code> 以固定速度从 0 走到 1，<code>adsE</code> 再经过平滑曲线映射。切换“线性 / smoothstep / smootherstep”可以直观看到为什么 Saltline 选五次平滑——它在起点和终点都没有“突然起步/突然刹车”的感觉。</p>' +
+        '<p><strong>动画演示：ADS 过渡。</strong>下面把腰射姿态到 ADS 姿态的过渡单独拿出来看：<code>adsLin</code> 以固定速度从 0 走到 1，<code>adsEased</code> 再经过平滑曲线映射。切换“线性 / smoothstep / smootherstep”可以直观看到为什么 Saltline 选五次平滑——它在起点和终点都没有“突然起步/突然刹车”的感觉。</p>' +
         '</div>' +
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">动画</span><h3>ADS 过渡：腰射 → 开镜的平滑曲线</h3><span class="demo-hint">Canvas2D · 实时插值</span></div>' +
@@ -1028,58 +1083,58 @@
         '<p><strong>看懂这段代码：</strong>输入是“是否在换弹 / 是否在检视 / 冲刺程度 / 距上次开火多久”；按从上到下的优先级判断，第一个满足条件的状态就是输出。所以换弹永远盖过开火，冲刺盖过开火。</p>' +
         T.code(
           [
-            'rig.state = k.reload',
+            'rig.state = anim.reload',
             '  ? \'reloading\'',
-            '  : k.inspect >= 0',
+            '  : anim.inspect >= 0',
             '    ? \'inspect\'',
-            '    : k.sprintT > 0.5',
+            '    : anim.sprintT > 0.5',
             '      ? \'sprinting\'',
-            '      : k.t - k.lastShot < 0.14',
+            '      : anim.t - anim.lastShot < 0.14',
             '        ? \'firing\'',
             '        : \'idle\'',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '974-982' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '1037-1045' }
         ) +
-        '<p>换弹入口 <code>reloadNow()</code> 检查三个条件：没有正在换弹、弹匣未满、有备弹。空仓换弹用更长的 <code>G_ = 2.72s</code>，战术换弹用 <code>W_ = 2.1s</code>：</p>' +
+        '<p>换弹入口 <code>reloadNow()</code> 检查三个条件：没有正在换弹、弹匣未满、有备弹。空仓换弹用更长的 <code>RELOAD_EMPTY_TIME = 2.72s</code>，战术换弹用 <code>RELOAD_TIME = 2.1s</code>：</p>' +
         '<p><strong>看懂这段代码：</strong>输入是当前弹药和备弹；先做三个“能不能换”的检查，再根据弹匣是否为空选择时长，最后发出 <code>weapon:reload</code> 事件。输出是“换弹是否成功开始”。</p>' +
         T.code(
           [
             'function reloadNow(): boolean {',
-            '  if (k.reload || rig.ammo >= rig.magSize || rig.reserve <= 0) return false',
+            '  if (anim.reload || rig.ammo >= rig.magSize || rig.reserve <= 0) return false',
             '  const empty = rig.ammo <= 0',
-            '  k.reload = { t: 0, T: empty ? G_ : W_, empty, f: {} }',
-            '  k.autoReload = -1',
+            '  anim.reload = { t: 0, duration: empty ? RELOAD_EMPTY_TIME : RELOAD_TIME, empty, phases: {} }',
+            '  anim.autoReload = -1',
             '  ctx.events?.emit(\'weapon:reload\', { phase: \'start\', empty })',
             '  return true',
             '}',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '654-662' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '711-718' }
         ) +
-        '<p>换弹过程中按时间触发事件：<code>magout</code>（0.47s，弹匣弹出，<code>bump.v -= 0.25</code>）、<code>fresh</code>（0.86s，新弹匣出现）、<code>magin</code>（1.345s，弹匣插入，<code>bump.v += 0.55</code>，补弹）、<code>tap</code>（1.5s，拍一下弹匣，<code>bump.v += 0.4</code>）、<code>bolt</code>（仅空仓，2.19s，拉栓释放，<code>boltLocked = false</code>，<code>kZ.v -= 0.5</code>）、<code>done</code>（<code>t &ge; T</code>）。</p>' +
-        '<p>开火循环用 <code>cooldown</code> 控制射速：<code>O_ = 720</code> rpm（每分钟发数），所以每发间隔 <code>60 / 720 &asymp; 0.0833s</code>。一帧内最多补发 3 发，避免卡顿后一次性倾泻：</p>' +
+        '<p>换弹过程中按时间触发事件：<code>magout</code>（0.47s，弹匣弹出，<code>anim.bump.v -= 0.25</code>）、<code>fresh</code>（0.86s，新弹匣出现）、<code>magin</code>（1.345s，弹匣插入，<code>anim.bump.v += 0.55</code>，按缺口补弹）、<code>tap</code>（1.5s，拍一下弹匣，<code>anim.bump.v += 0.4</code>）、<code>bolt</code>（仅空仓，2.19s，拉栓释放，<code>anim.boltLocked = false</code>，<code>anim.bump.v += 0.3</code>，<code>anim.kickZ.v -= 0.5</code>）、<code>done</code>（<code>reloadTime &ge; duration</code>）。</p>' +
+        '<p>开火循环用 <code>anim.cooldown</code> 控制射速：<code>FIRE_RPM = 720</code> rpm（每分钟发数），所以每发间隔 <code>60 / 720 &asymp; 0.0833s</code>。一帧内最多补发 3 发，避免卡顿后一次性倾泻：</p>' +
         '<p><strong>看懂这段代码：</strong>输入是“是否按住开火键”和当前冷却；如果弹匣有弹，就在冷却归零时循环开火（最多 3 发）并累加冷却；如果弹匣空了，就触发一次干响并预约 0.32s 后自动换弹。输出是这一帧实际打出的子弹和状态变化。</p>' +
         T.code(
           [
-            'const canFire = !k.reload && k.sprintT < 0.45',
+            'const canFire = !anim.reload && anim.sprintT < 0.45',
             'if (fire && canFire) {',
             '  if (rig.ammo > 0) {',
-            '    let Je = 0',
-            '    while (k.cooldown <= 0 && rig.ammo > 0 && Je < 3) {',
+            '    let shots = 0',
+            '    while (anim.cooldown <= 0 && rig.ammo > 0 && shots < 3) {',
             '      fireShot()',
-            '      k.cooldown += 60 / O_',
-            '      Je++',
+            '      anim.cooldown += 60 / FIRE_RPM',
+            '      shots++',
             '    }',
-            '  } else if (!k.dryDone) {',
-            '    k.dryDone = true',
+            '  } else if (!anim.dryDone) {',
+            '    anim.dryDone = true',
             '    ctx.events?.emit(\'weapon:dry\', {})',
-            '    k.bump.v -= 0.08',
-            '    if (rig.reserve > 0) k.autoReload = 0.32',
+            '    anim.bump.v -= 0.08',
+            '    if (rig.reserve > 0) anim.autoReload = 0.32',
             '  }',
             '}',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '892-907' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '953-969' }
         ) +
-        '<p>其他细节：连发超过 0.24s 没有开火就重置 <code>burst</code> 并随机化 <code>recPhase</code>；空仓干响后 0.32s 自动换弹；连续 24s 完全静止（不开火、不 ADS、不换弹、速度 &le; 0.2、无视角输入、未冲刺）会触发 3.5s 的检视动画。枪机拉柄用 72ms 的正弦脉冲 <code>sin(&pi; &middot; boltT / 0.072)</code> 往复；空仓时枪机停在后方（<code>ba = max(ba, 0.86)</code>），直到换弹拉栓才释放。</p>' +
+        '<p>其他细节：连发超过 0.24s 没有开火就重置 <code>anim.burst</code> 并随机化 <code>anim.recPhase</code>；空仓干响后 0.32s 自动换弹；连续 24s 完全静止（不开火、不 ADS、不换弹、速度 &le; 0.2、无视角输入、未冲刺）会触发 3.5s 的检视动画。枪机拉柄用 72ms 的正弦脉冲 <code>sin(&pi; &middot; boltT / 0.072)</code> 往复；空仓时枪机停在后方（<code>boltEase = Math.max(boltEase, 0.86)</code>），直到换弹拉栓才释放。</p>' +
         '</div>' +
         '<div class="diagram">' + buildStateSvg() +
         '<div class="diagram-caption">Rig 状态机：reloading / inspect / sprinting / firing / idle 的优先级与转换条件</div></div>'
@@ -1091,23 +1146,31 @@
         '<h3>六、手部、贴花、反射镜片与枪口焰</h3>' +
         '<h4>程序化手套与扳机手指</h4>' +
         '<p><strong>行业标准：</strong>程序化手通常由手掌、手指、拇指、袖口组成；手指用一串关节角度描述姿态，网格沿骨骼放样（loft）成环。扳机手指可以在“放松”和“扣扳机”两套姿态之间做顶点插值（morph target），比骨骼蒙皮更简单。</p>' +
-        '<p><strong>Saltline 的实现：</strong><code>src/weapons/hands.ts</code> 的 <code>RingLoft</code> 把每一圈顶点推进数组，<code>geo()</code> 生成四边形索引并计算法线，再对 <code>collapse()</code> 标记的环做法线平均（焊接）。<code>buildHand()</code> 接收 <code>fingers</code>、<code>indexPoses</code>、<code>thumb</code>、<code>forearm</code>、<code>sleeve</code> 等参数；<code>rig.ts</code> 用 <code>yDir()</code> 把武器空间方向转到手部局部空间，左手再镜像 x。扳机手指的形变在 <code>rig.ts</code> 的 <code>morphFinger()</code> 里完成：</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>src/rifle/hands.ts</code> 的 <code>RingLoft</code> 把每一圈顶点推进数组，<code>build()</code> 生成四边形索引并计算法线，再对 <code>weldLastRing()</code> 标记的环做法线平均（焊接）。<code>buildHand()</code> 接收 <code>fingers</code>、<code>indexPoses</code>、<code>thumb</code>、<code>forearm</code>、<code>sleeve</code> 等参数；<code>rig.ts</code> 用 <code>toHandDirection()</code> 把武器空间方向转到手部局部空间，左手再镜像 x。扳机手指的形变在 <code>rig.ts</code> 的 <code>morphFinger()</code> 里完成：</p>' +
         '<p><strong>看懂这段代码：</strong>输入是“放松”网格 <code>a</code>、“扣扳机”网格 <code>b</code> 和混合系数 <code>t</code>（0 到 1）；对每个顶点做线性插值 <code>a + (b - a) &middot; t</code>，法线同理。输出是一个新的手指网格，<code>t = 0</code> 完全放松、<code>t = 1</code> 完全扣下。</p>' +
         T.code(
           [
-            'function morphFinger(a: Geo, b: Geo, t: number): Geo {',
-            '  const av = a.vertices, bv = b.vertices',
+            'function morphFinger(from: Geo, to: Geo, t: number): Geo {',
+            '  const av = from.vertices',
+            '  const bv = to.vertices',
+            '  const an = from.normals',
+            '  const bn = to.normals',
             '  const vertices = new Float32Array(av.length)',
+            '  const normals = an && bn ? new Float32Array(an.length) : undefined',
             '  for (let i = 0; i < av.length; i++) {',
             '    vertices[i] = av[i] + (bv[i] - av[i]) * t',
             '  }',
-            '  // ... normals are interpolated the same way when both meshes have them',
-            '  return { vertices, normals, uv: a.uv }',
+            '  if (normals && an && bn) {',
+            '    for (let i = 0; i < an.length; i++) {',
+            '      normals[i] = an[i] + (bn[i] - an[i]) * t',
+            '    }',
+            '  }',
+            '  return { vertices, normals, uv: from.uv }',
             '}',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/rig.ts', lines: '281-301 (trimmed)' }
+          { file: 'examples/saltline/src/rifle/rig.ts', lines: '315-336' }
         ) +
-        '<p>每帧 <code>k.finger = damp(k.finger, fire ? 1 : 0, 30, dt)</code>，只有变化超过 0.004 才重新生成几何，避免每帧分配新数组。手部使用 HDR（High Dynamic Range，高动态范围：颜色分量可以超过 1）顶点色（棕褐色手套、蓝色袖子、橙色条纹），在 <code>src/weapons/surface.tsx</code> 的 <code>WeaponSurface</code> 里通过额外的 <code>a_color</code> 属性乘到反照率上。</p>' +
+        '<p>每帧 <code>anim.finger = damp(anim.finger, (fire &amp;&amp; canFire) || debug.flash ? 1 : 0, 30, dt)</code>，只有变化达到 0.004 才重新生成几何，避免每帧分配新数组。手部使用 HDR（High Dynamic Range，高动态范围：颜色分量可以超过 1）顶点色（棕褐色手套、蓝色袖子、橙色条纹），在 <code>src/rifle/Rifle.tsx</code> 的 <code>RifleSurface</code> 里通过额外的 <code>a_color</code> 属性乘到反照率上。</p>' +
         '</div>' +
         '<div class="prose">' +
         '<p><strong>动画演示：扳机手指。</strong>下面把 <code>morphFinger</code> 的混合过程画成侧视示意图：手指三个关节从“放松”角度插值到“扣下”角度，扳机也跟着转动。点“开火”或打开“自动连发”，观察 <code>finger</code> 如何用指数阻尼追向目标。</p>' +
@@ -1124,7 +1187,7 @@
         '<div class="prose">' +
         '<h4>贴花（markings）</h4>' +
         '<p><strong>行业标准：</strong>枪身文字、编号、警示语通常用贴花（decal）：在模型表面稍微偏移一点的位置画一个带透明通道的四边形，采样一张图集（atlas），用 alpha discard 裁掉透明像素，再按法线做简单光照。</p>' +
-        '<p><strong>Saltline 的实现：</strong><code>effects.ts</code> 的 <code>createMarkingsCanvas()</code> 在 1024×512 的 Canvas 2D 上绘制 <code>PAC-9</code>、<code>LONGSHORE ARMS WORKS</code>、<code>CAL 5.8×40</code>、<code>B4-07</code> 等文字，再用 <code>destination-out</code>（Canvas 合成模式：只擦除已有像素）随机擦出 2600 个磨损点。<code>DECALS</code> 表列出 23 个四边形的贴图区域、位置、尺寸、朝向（L/R/T）和旋转；<code>buildMarkingsGeometry()</code> 把它们展开成带 UV 的三角形。片元着色器 <code>MARKINGS_FRAGMENT</code> 采样 <code>tMap</code>，<code>if (tex.a &lt; 0.02) discard;</code>（alpha 低于阈值就丢弃像素），再用 <code>u_ambient + u_sunColor * u_sunIntensity * ndl / &pi;</code> 做 Lambert 光照（按法线与光线夹角计算漫反射）。材质状态是 <code>blend="normal"</code>、<code>depthWrite={false}</code>、<code>cull="none"</code>。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>src/rifle/accessories.ts</code> 的 <code>createMarkingsCanvas()</code> 在 1024×512 的 Canvas 2D 上绘制 <code>PAC-9</code>、<code>LONGSHORE ARMS WORKS · SALTLINE</code>、<code>CAL 5.8×40</code>、<code>B4-07</code>、警示语与瞄具刻度等文字，再用 <code>destination-out</code>（Canvas 合成模式：只擦除已有像素）配合带种子的 PRNG 随机擦出 2600 个磨损点。<code>DECALS</code> 表列出 23 个四边形的贴图区域、位置、尺寸、朝向（L/R/T）和旋转；<code>buildMarkingsGeometry()</code> 把它们展开成带 UV 的三角形。片元着色器 <code>MARKINGS_FRAGMENT</code> 采样 <code>tMap</code>，<code>if (tex.a &lt; 0.02) discard;</code>（alpha 低于阈值就丢弃像素），再用 <code>u_ambient + u_sunColor * u_sunIntensity * ndl / &pi;</code> 做 Lambert 光照（按法线与光线夹角计算漫反射），并对背面翻转法线。材质状态是 <code>blend="normal"</code>、<code>depthWrite={false}</code>、<code>cull="none"</code>。</p>' +
         '<h4>反射镜片（reflex lens）</h4>' +
         '<p><strong>行业标准：</strong>反射式瞄具的镜片是一块半透明玻璃：中心有一个发光的红点/准星，玻璃本身有菲涅尔反射（Fresnel：视线越斜，反射越强）和环境反射。准星通常直接在片元着色器里用屏幕空间/视图空间坐标程序化绘制，并用 <code>fwidth</code>（屏幕空间导数：相邻像素间某个值的变化量，用来做抗锯齿）做抗锯齿。</p>' +
         '<p><strong>Saltline 的实现：</strong><code>buildLensGeometry()</code> 把 <code>PAC9_SPEC.window</code> 的六边形窗口三角化，UV 归一化到 [0,1]。<code>LENS_FRAGMENT</code> 把视图空间方向 <code>d</code> 投影到镜片平面：</p>' +
@@ -1144,7 +1207,7 @@
             'ret += 0.05 * exp(-r * r / 0.00002);',
             'vec3 retCol = vec3(1.0, 0.11, 0.045) * ret * uBright;',
           ].join('\n'),
-          { file: 'examples/saltline/src/weapons/effects.ts', lines: '369-381' }
+          { file: 'examples/saltline/src/rifle/accessories.ts', lines: '476-487' }
         ) +
         '<p>这里 <code>a</code> 是透视校正后的镜片平面坐标（除以 <code>dot(d, fw)</code>），<code>r = length(a)</code> 是到准星中心的距离；<code>px = fwidth(r)</code> 给出一个像素对应的 <code>r</code> 变化量，用它作为 <code>smoothstep</code> 的过渡宽度，准星边缘就不会锯齿。玻璃反射部分用 <code>fres = pow(1 - |dot(wv, n)|, 3)</code> 做菲涅尔，<code>reflect(wv, n)</code> 反射天空渐变与太阳高光；最后 <code>fragColor = vec4(col / max(alpha, 1e-3), alpha)</code>，在普通混合下让颜色贡献与 alpha 解耦，alpha 只控制遮挡。</p>' +
         '<h4>枪口焰（muzzle flash）</h4>' +
@@ -1160,17 +1223,17 @@
         '<p>每次开火随机 <code>uSeed</code>、<code>uJet</code>（0.6–1.2）、<code>rotZ</code>（&plusmn;0.2）和缩放；<code>uInt</code> 按 <code>9.5 &middot; &radic;(flashT / flashDur)</code> 衰减，<code>uHeat</code> 由 <code>saturate((heat - 0.45) / 0.8) &middot; 2.2</code> 得到。材质状态是 <code>blend="additive"</code>、<code>depthWrite={false}</code>、<code>cull="none"</code>。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是开火后经过的时间 <code>flashT</code> 和本次闪光总时长 <code>flashDur</code>；<code>flashT / flashDur</code> 从 1 衰减到 0，开平方后乘 9.5 得到亮度 <code>uInt</code>。所以闪光一开始最亮，然后快速变暗，大约 36–56ms 后消失；余热 <code>uHeat</code> 则慢慢衰减。</p>' +
         '<h4>材质：1×1 中性贴图 + 顶点色</h4>' +
-        '<p><code>src/weapons/materials.ts</code> 用 <code>flatSpec()</code> 为阳极氧化、磷化、聚合物、哑光等材质创建 1×1 中性贴图集，只靠 <code>tint</code>、<code>roughness</code>、<code>metalness</code> 区分；<code>WEAPON_KINDS</code> 把材质名映射到雨滴补丁类型（0 阳极氧化、1 磷化、2 聚合物、-1 无）。<code>surface.tsx</code> 在共享表面着色器上追加 <code>a_color</code> 顶点色乘法与程序化雨滴/粗糙度/法线扰动。</p>' +
+        '<p><code>src/rifle/Rifle.tsx</code> 用 <code>flatSpec()</code> 为阳极氧化、磷化、聚合物、哑光等材质创建 1×1 中性贴图集，只靠 <code>tint</code>、<code>roughness</code>、<code>metalness</code> 区分；<code>WEAPON_KINDS</code> 把材质名映射到雨滴补丁类型（0 阳极氧化、1 磷化、2 聚合物、-1 无）。<code>RifleSurface</code> 在共享表面着色器上追加 <code>a_color</code> 顶点色乘法与程序化雨滴/粗糙度/法线扰动，并用三平面材质复用世界表面细节。</p>' +
         '</div>' +
         '<div class="diagram">' + buildRenderStackSvg() +
         '<div class="diagram-caption">武器渲染栈：不透明部件 → 贴花 → 镜片 → 枪口焰；右侧是枪口焰的 5 种四边形类型</div></div>' +
         T.shaderTabs({
           title: '枪口焰片元着色器 · 三种后端写法',
-          file: 'examples/saltline/src/weapons/effects.ts',
+          file: 'examples/saltline/src/rifle/accessories.ts',
           webgpu: FLASH_FRAG_WGSL,
           webgl2: FLASH_FRAG_GLSL3,
           webgl1: FLASH_FRAG_GLSL1,
-          note: '<strong>Saltline 使用 GLSL ES 3.00（WebGL2）</strong>：<code>#version 300 es</code>、<code>in/out</code>、<code>fragColor</code>。WGSL 版本把 uniform 放进 16 字节对齐的 <code>FlashUniforms</code> 结构体（5 个 float + 3 个 padding），片元入口从顶点阶段接收 <code>@location(0) vUv</code> 与 <code>@location(1) vType</code>，并用 <code>atan2(y, x)</code> 代替 GLSL 的 <code>atan(y, x)</code>。注意原着色器里有 <code>smoothstep(reach, reach * 0.15, r)</code> 这种 <code>edge0 &gt; edge1</code> 的反向调用：GLSL ES 规范规定此时结果未定义，WGSL 也要求 <code>low &lt; high</code>，所以 WGSL 与 WebGL1 版本改用显式的 <code>sstep(a, b, x)</code> 保留“反向斜坡”的意图。WebGL1 版本用 <code>varying</code>、<code>gl_FragColor</code>、<code>atan(y, x)</code>，并用 <code>GL_FRAGMENT_PRECISION_HIGH</code> 保护 <code>highp</code>。原着色器声明了 <code>u_exposure</code> 但未使用，这是为了保持材质 pass 的 uniform 契约。',
+          note: '<strong>Saltline 使用 GLSL ES 3.00（WebGL2）</strong>：<code>#version 300 es</code>、<code>in/out</code>、<code>fragColor</code>。WGSL 版本由 <code>sceneWgsl()</code> 生成 <code>MaterialUniforms</code> 与 <code>u</code> uniform 块：自定义 uniform 按 <code>vec4&lt;f32&gt;</code> 槽位声明（<code>u.uSeed.x</code>、<code>u.uInt.x</code> …），场景内建（<code>u.u_viewProj</code>、<code>u.u_model</code> 等）自动追加；顶点属性 <code>a_color</code> 传入 <code>vType</code>，片元入口通过 <code>FlashFsIn</code> 接收 <code>@location(0) vUv</code> 与 <code>@location(1) vType</code>，并用 <code>atan2(y, x)</code> 代替 GLSL 的 <code>atan(y, x)</code>。注意原着色器里有 <code>smoothstep(reach, reach * 0.15, r)</code> 这种 <code>edge0 &gt; edge1</code> 的反向调用：GLSL ES 规范规定此时结果未定义，WGSL 也要求 <code>low &lt; high</code>，所以 WGSL 与 WebGL1 版本改用显式的 <code>sstep(a, b, x)</code> 保留“反向斜坡”的意图。WebGL1 版本用 <code>varying</code>、<code>gl_FragColor</code>、<code>atan(y, x)</code>，并用 <code>GL_FRAGMENT_PRECISION_HIGH</code> 保护 <code>highp</code>。原着色器声明了 <code>u_exposure</code> 但未使用，这是为了保持材质 pass 的 uniform 契约。',
         }) +
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">Shader</span><h3>程序化枪口焰：5 种四边形类型</h3><span class="demo-hint">WebGL · GLSL ES 1.00 · 实时</span></div>' +
@@ -2274,12 +2337,12 @@
           var z = lerp(HIP.p[2], ADS.p[2], e);
           readoutEl.innerHTML =
             '<span class="kv"><span class="k">adsLin</span><span class="v">' + T.fmt(sim.lin, 3) + '</span></span>' +
-            '<span class="kv"><span class="k">adsE</span><span class="v good">' + T.fmt(e, 3) + '</span></span>' +
+            '<span class="kv"><span class="k">adsEased</span><span class="v good">' + T.fmt(e, 3) + '</span></span>' +
             '<span class="kv"><span class="k">曲线</span><span class="v">' + state.curve + '</span></span>' +
             '<span class="kv"><span class="k">过渡时长</span><span class="v">' + T.fmt(state.duration, 2) + ' s</span></span>' +
             '<span class="kv"><span class="k">root x / y / z</span><span class="v">' + T.fmt(x, 3) + ' / ' + T.fmt(y, 3) + ' / ' + T.fmt(z, 3) + '</span></span>' +
             '<span class="kv"><span class="k">root rx / ry / rz</span><span class="v">' + T.fmt(lerp(HIP.r[0], ADS.r[0], e), 3) + ' / ' + T.fmt(lerp(HIP.r[1], ADS.r[1], e), 3) + ' / ' + T.fmt(lerp(HIP.r[2], ADS.r[2], e), 3) + '</span></span>';
-          if (captionEl) captionEl.textContent = 'adsE = ' + T.fmt(e, 2) + ' · ' + (state.ads ? 'ADS' : '腰射');
+          if (captionEl) captionEl.textContent = 'adsEased = ' + T.fmt(e, 2) + ' · ' + (state.ads ? 'ADS' : '腰射');
         }
         function project(p, w, h) {
           var f = 1 / Math.tan(FOV_W / 2);
@@ -2378,9 +2441,9 @@
           ctx.fillStyle = '#ffb703';
           ctx.beginPath(); ctx.arc(px0 + sim.lin * pw, py0 - e * ph, 4, 0, Math.PI * 2); ctx.fill();
           ctx.font = '10px ui-monospace, monospace'; ctx.textAlign = 'left';
-          ctx.fillStyle = '#93a4c3'; ctx.fillText('adsE vs adsLin', gx + 10, gy + 14);
+          ctx.fillStyle = '#93a4c3'; ctx.fillText('adsEased vs adsLin', gx + 10, gy + 14);
           ctx.fillStyle = '#e8eefb'; ctx.textAlign = 'right';
-          ctx.fillText('adsE ' + T.fmt(e, 2), w - 12, h - 12);
+          ctx.fillText('adsEased ' + T.fmt(e, 2), w - 12, h - 12);
           ctx.textAlign = 'left';
           sim.frame++;
           if (sim.frame % 5 === 0) updateReadout();

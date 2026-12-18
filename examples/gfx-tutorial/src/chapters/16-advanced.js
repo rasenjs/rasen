@@ -10,38 +10,38 @@
     {
       tag: 'materials/',
       title: '材质通道：自定义着色器',
-      body: '<strong>通用做法：</strong>用自定义顶点/片元着色器描述材质，自己声明顶点属性与 uniform；PBR 通常采用 Cook-Torrance 微表面模型（GGX 法线分布、Smith 几何项、Schlick 菲涅尔）。<strong>gfx 的实现：</strong><code>createMaterial</code> 编译着色器并声明交错属性/uniform，渲染器自动补上 14 个内置 uniform（相机、光照、雾、sRGB 输出等）和 4 个阴影 uniform；<code>drawMaterial</code> 提交绘制，<code>releaseMaterial</code> / <code>destroyMaterial</code> 释放。组件层用 <code>&lt;material&gt;</code>（<code>components/3d/primitives/material.ts</code>）声明式提交，首次绘制编译一次，之后每帧更新 <code>values</code>/<code>textures</code>；<code>castShadow</code> 让材质进入阴影 Pass。PBR 在 <code>materials/pbr.ts</code>，场景光照/输出/阴影片段在 <code>materials/scene.ts</code>。',
+      body: '<strong>通用做法：</strong>用自定义顶点/片元着色器描述材质，自己声明顶点属性与 uniform；PBR 通常采用 Cook-Torrance 微表面模型（GGX 法线分布、Smith 几何项、Schlick 菲涅尔）。<strong>gfx 的实现：</strong><code>createMaterial</code> 编译着色器并声明交错属性/uniform，渲染器自动补上 16 个内置 uniform（相机、光照、地面/太阳、雾、<code>u_useTonemap</code>/<code>u_skipTonemap</code>、<code>u_srgbOut</code>、相机位置等）和 4 个按需填充的阴影 uniform；<code>drawMaterial</code> 提交绘制，<code>releaseMaterial</code> / <code>destroyMaterial</code> 释放。<code>MaterialOptions</code> 支持 <code>transparent</code>、<code>premultiplied</code>、<code>skipTonemap</code>、depth/cull 开关，GL 材质 Pass 每次 draw 复位混合/剔除状态。组件层用 <code>&lt;material&gt;</code>（<code>components/3d/primitives/material.ts</code>）声明式提交，首次绘制编译一次，之后每帧更新 <code>values</code>/<code>textures</code>/<code>textureOptions</code>；<code>castShadow</code> 让材质进入阴影 Pass，<code>reflectionHidden</code>/<code>reflectionSource</code> 参与平面反射 pre-pass。PBR 在 <code>materials/pbr.ts</code>（能量守恒 BRDF、逆转置法线矩阵、输出管理变体），场景光照/输出/阴影片段在 <code>materials/scene.ts</code>。',
       src: 'renderer/base.ts · components/3d/primitives/material.ts · materials/pbr.ts · materials/scene.ts',
     },
     {
-      tag: 'renderer/gl/post.ts',
+      tag: 'renderer/post-types.ts · gl/post.ts · gpu/post.ts',
       title: '后处理：HDR 目标 + 全屏 Pass',
-      body: '<strong>通用做法：</strong>先把场景渲染到离屏 HDR 颜色目标（常带深度纹理），再用全屏三角形依次执行亮部提取、可分离高斯模糊、色调映射（如 ACES）、FXAA 等屏幕空间 Pass，最后合成到屏幕。<strong>gfx 的实现：</strong><code>PostPipeline</code> 通过 <code>PostContext</code> 创建目标、编译并执行全屏 Pass；<code>PostFrameInfo</code> 提供尺寸、视图/投影、相机、<code>time</code>/<code>dt</code> 以及本帧的 <code>shadowMap</code>/<code>shadowMatrix</code>；<code>PostPassOptions</code> 支持 <code>fragment</code>/<code>defines</code>/<code>uniforms</code>/<code>textures</code>/<code>target</code>/<code>depthTest</code>/<code>depthWrite</code>/<code>blend</code>/<code>clear</code>。通过 <code>RenderContextOptions.post</code> 或 <code>setPost()</code> 显式开启，<code>getPost()</code> 取回当前管线；不装 pipeline 时走直画路径。gfx 的 GL 后处理要求 WebGL2，HDR 目标优先 <code>RGBA16F</code>，不支持浮点渲染目标时回退 <code>RGBA8</code>。',
-      src: 'renderer/gl/post.ts',
+      body: '<strong>通用做法：</strong>先把场景渲染到离屏 HDR 颜色目标（常带深度纹理），再用全屏三角形依次执行亮部提取、可分离高斯模糊、色调映射（如 ACES）、FXAA 等屏幕空间 Pass，最后合成到屏幕。<strong>gfx 的实现：</strong>后端无关的 <code>PostPipeline</code>/<code>PostContext</code>/<code>PostTarget</code> 契约在 <code>renderer/post-types.ts</code>；GL 实现 <code>PostRuntime</code>/<code>PostContext</code>（<code>renderer/gl/post.ts</code>），WebGPU 实现 <code>GpuPostRuntime</code>/<code>GpuPostContext</code>/<code>GpuPostTarget</code>（<code>renderer/gpu/post.ts</code>），同一份 pipeline（同时提供 <code>fragment</code> 与 <code>wgsl</code>）可跑在两个后端。管线通过 <code>PostContext</code> 创建目标、编译并执行全屏 Pass；<code>PostFrameInfo</code> 提供尺寸、视图/投影、相机、<code>time</code>/<code>dt</code> 以及本帧的 <code>shadowMap</code>/<code>shadowMatrix</code>；<code>PostPassOptions</code> 支持 <code>fragment</code>（WebGL GLSL ES 3.00）/ <code>wgsl</code>（WebGPU）/ <code>defines</code> / <code>uniforms</code> / <code>textures</code> / <code>target</code> / <code>depthTest</code> / <code>depthWrite</code> / <code>blend</code> / <code>clear</code>，<code>PostTargetOptions</code> 还支持 <code>mipmaps</code>。通过 <code>RenderContextOptions.post</code> 或 <code>setPost()</code> 显式开启，<code>getPost()</code> 取回当前管线，<code>createPostTarget()</code>/<code>generateMipmap()</code> 供宿主反射等前置 Pass 使用；不装 pipeline 时走直画路径。GL 后处理要求 WebGL2，HDR 目标优先 <code>RGBA16F</code>，不支持浮点渲染目标时回退 <code>RGBA8</code>；WebGPU 支持 <code>rgba16float</code>/<code>r16float</code>/<code>r8unorm</code> 等目标格式。<code>readPixel()</code> 在 GL 上同步返回；WebGPU 没有同步 readPixels，返回最近一次异步解析的像素（落后一帧），首次解析前返回 <code>null</code>。',
+      src: 'renderer/post-types.ts · renderer/gl/post.ts · renderer/gpu/post.ts · renderer/gpu/mipmap.ts',
     },
     {
-      tag: 'renderer/gl/shadow.ts',
+      tag: 'renderer/gl/shadow.ts · renderer/gpu/shadow.ts',
       title: '阴影贴图：光源视角的深度',
-      body: '<strong>通用做法：</strong>从光源视角渲染一张深度图（light-space depth），主 Pass 把世界坐标变换到光源裁剪空间，比较当前深度与深度图，并用 PCF（Percentage-Closer Filtering）在邻域采样来软化阴影边缘；bias 用来避免自阴影（shadow acne）。<strong>gfx 的实现：</strong><code>ShadowRenderer</code> 用正交投影渲染平行光深度到 2048² 深度纹理（<code>setShadowMapSize()</code> 可调 256..4096），主着色器用 <code>u_shadowMatrix</code> 做 3×3 PCF；默认每两帧更新一次阴影图（<code>setShadowUpdateEveryFrame(true)</code> 强制每帧）；材质 draw 可用 <code>castShadow</code> 加入阴影 Pass，<code>SCENE_SHADOW_GLSL</code> 提供 3×3 PCF 片段。WebGL1 依赖 <code>WEBGL_depth_texture</code> 扩展，WebGL2 原生支持。',
-      src: 'renderer/gl/shadow.ts · renderer/gl/shader.ts',
+      body: '<strong>通用做法：</strong>从光源视角渲染一张深度图（light-space depth），主 Pass 把世界坐标变换到光源裁剪空间，比较当前深度与深度图，并用 PCF（Percentage-Closer Filtering）在邻域采样来软化阴影边缘；bias 用来避免自阴影（shadow acne）。<strong>gfx 的实现：</strong>GL 的 <code>ShadowRenderer</code> 用正交投影渲染平行光深度到 2048² 深度纹理（<code>setShadowMapSize()</code> 可调 256..4096），支持交错的材质顶点缓冲（<code>stride</code>/<code>positionOffset</code>）与静态投影体（<code>staticContent</code>，变换后的世界坐标缓冲常驻 GPU）；WebGPU 的 <code>GpuShadowMap</code>（<code>renderer/gpu/shadow.ts</code>）把深度写进 <code>r32float</code> 颜色目标，并在光源顶点着色器里翻转 clip Y、把 z 重映射到 [0,1]，使主着色器沿用与 GL 相同的 <code>ndc * 0.5 + 0.5</code> 约定。两个后端主着色器都用 <code>u_shadowMatrix</code> 做 3×3 PCF（间隔 8/2048 并按阴影图尺寸缩放；WebGPU 用 <code>textureLoad</code> 读取不可过滤的 <code>r32float</code>）；默认每两帧更新一次阴影图（<code>setShadowUpdateEveryFrame(true)</code> 强制每帧）；材质 draw 可用 <code>castShadow</code> 加入阴影 Pass，<code>SCENE_SHADOW_GLSL</code> / <code>SCENE_SHADOW_WGSL_MEMBERS</code> 提供材质侧接入。WebGL1 依赖 <code>WEBGL_depth_texture</code> 扩展，WebGL2 原生支持。',
+      src: 'renderer/gl/shadow.ts · renderer/gl/shader.ts · renderer/gpu/shadow.ts · renderer/gpu/shaders.ts',
     },
     {
       tag: 'renderer/gl/instanced.ts',
       title: '实例化：一次画 N 个实例',
-      body: '<strong>通用做法：</strong>基础几何只上传一次，每个实例的变换/颜色等属性放在独立缓冲区，用 <code>vertexAttribDivisor(loc, 1)</code> 标记为“每实例前进一次”，再用 <code>drawArraysInstanced</code> / <code>drawElementsInstanced</code> 一次画完。WebGL2、WebGPU、OpenGL 3.3+ 原生支持；WebGL1 需要 <code>ANGLE_instanced_arrays</code> 扩展。<strong>gfx 的实现：</strong><code>InstancedRenderer</code> 为平移、旋转、缩放、颜色各建一个实例缓冲区，目前只在 WebGL2 后端启用。',
+      body: '<strong>通用做法：</strong>基础几何只上传一次，每个实例的变换/颜色等属性放在独立缓冲区，用 <code>vertexAttribDivisor(loc, 1)</code> 标记为“每实例前进一次”，再用 <code>drawArraysInstanced</code> / <code>drawElementsInstanced</code> 一次画完。WebGL2、WebGPU、OpenGL 3.3+ 原生支持；WebGL1 需要 <code>ANGLE_instanced_arrays</code> 扩展。<strong>gfx 的实现：</strong><code>InstancedRenderer</code> 为平移、旋转、缩放、颜色各建一个实例缓冲区，<code>setBaseGeometry()</code> 记录 <code>baseVertexCount</code>，<code>drawArraysInstanced</code> 的顶点数取自它（不再从 <code>colorBuffer</code> 的字节大小反推），目前只在 WebGL2 后端启用。',
       src: 'renderer/gl/instanced.ts',
     },
     {
       tag: 'renderer/base.ts',
       title: '密封快车道：beginMesh / endMesh',
-      body: '<strong>通用做法：</strong>骨骼蒙皮、粒子系统这类每帧生成大量动态顶点的生产者，通常直接写入持久化/暂存顶点缓冲，避免“组件缓冲 → 中间数组 → GPU 上传”的多次拷贝。<strong>gfx 的实现：</strong><code>beginMesh</code> 返回共享暂存数组的切片，生产者直接写世界坐标/颜色/UV/索引，<code>endMesh</code> 把这段范围封存成一个可绘制组（sealed mesh），flush 时直接上传。',
+      body: '<strong>通用做法：</strong>骨骼蒙皮、粒子系统这类每帧生成大量动态顶点的生产者，通常直接写入持久化/暂存顶点缓冲，避免“组件缓冲 → 中间数组 → GPU 上传”的多次拷贝。<strong>gfx 的实现：</strong><code>beginMesh</code> 返回共享暂存数组的切片，生产者直接写世界坐标/颜色/UV/索引，<code>endMesh</code> 把这段范围封存成一个可绘制组（sealed mesh），flush 时直接上传；sealed payload 会回收复用，后端对 clean-stream 声明（<code>unchangedUv</code>/<code>unchangedColor</code>/<code>unchangedIndices</code>）跳过未变化的 GPU 上传。',
       src: 'renderer/base.ts',
     },
     {
       tag: 'renderer/gpu/',
       title: 'WebGPU 后端：WGSL + Frame UBO',
-      body: '<strong>通用做法：</strong>WebGPU 使用 WGSL 着色器、显式 <code>GPURenderPipeline</code> / <code>GPUBindGroup</code>、uniform buffer 和 command encoder；NDC z 范围是 [0,1]，纹理坐标原点在左上角。<strong>gfx 的实现：</strong>复用同一个 <code>Renderer</code> 基类（批处理、分组、暂存、变换栈），只把 GL 调用换成 WebGPU pipeline / bind group / command buffer；着色器是手写 WGSL 孪生版，整帧 uniform 打包进一个 304 字节的 <code>Frame</code> 块。',
-      src: 'renderer/gpu/index.ts · renderer/gpu/shaders.ts',
+      body: '<strong>通用做法：</strong>WebGPU 使用 WGSL 着色器、显式 <code>GPURenderPipeline</code> / <code>GPUBindGroup</code>、uniform buffer 和 command encoder；NDC z 范围是 [0,1]，纹理坐标原点在左上角。<strong>gfx 的实现：</strong>复用同一个 <code>Renderer</code> 基类（批处理、分组、暂存、变换栈），只把 GL 调用换成 WebGPU pipeline / bind group / command buffer；着色器是手写 WGSL 孪生版，整帧 uniform 打包进一个 304 字节的 <code>Frame</code> 块。后端还实现了材质 pass（索引、纹理/采样器、<code>castShadow</code>、per-draw arena 避免多次 draw 互相覆盖）、阴影、后处理、mipmap 链（<code>gpu/mipmap.ts</code>）与显式资源追踪（<code>gpu/resources.ts</code>）；纹理的 wrap/filter/mipmap 与 sRGB 格式都来自 <code>TextureOptions</code>。WebGPU 主 Pass 目前不支持 MSAA（依赖画布/平台抗锯齿），这是后端的已知限制。',
+      src: 'renderer/gpu/index.ts · renderer/gpu/shaders.ts · renderer/gpu/post.ts · renderer/gpu/shadow.ts',
     },
   ];
 
@@ -59,7 +59,7 @@
     {
       tag: 'PostPipeline',
       title: '要屏幕空间效果 → 后处理',
-      body: 'bloom、tonemap、FXAA、景深、暗角。通用做法是场景先渲染到离屏目标，再用全屏 pass 处理。gfx 的 <code>PostPipeline</code> 是 opt-in，且 GL 后端要求 WebGL2。',
+      body: 'bloom、tonemap、FXAA、景深、暗角。通用做法是场景先渲染到离屏目标，再用全屏 pass 处理。gfx 的 <code>PostPipeline</code> 是 opt-in，GL 与 WebGPU 都有对应实现（GL 要求 WebGL2）；WebGPU 的 <code>readPixel()</code> 是异步的，返回最近一次解析值。',
     },
     {
       tag: 'InstancedRenderer',
@@ -82,12 +82,12 @@
     {
       tag: 'clip space',
       title: 'NDC z：OpenGL/WebGL [-1,1]，WebGPU [0,1]',
-      body: '<strong>标准：</strong>WebGL/OpenGL 的 NDC z 范围是 [-1,1]；WebGPU 是 [0,1]。投影矩阵必须按后端把 near/far 映射到对应范围。<strong>gfx 的实现：</strong>GL 后端使用 [-1,1]；WebGPU 后端在投影/深度处理上做适配。',
+      body: '<strong>标准：</strong>WebGL/OpenGL 的 NDC z 范围是 [-1,1]；WebGPU 是 [0,1]。投影矩阵必须按后端把 near/far 映射到对应范围。<strong>gfx 的实现：</strong>GL 后端使用 [-1,1]；WebGPU 后端在阴影 Pass 和材质前置 Pass（<code>toWebGpuClipProjection</code>）中把 z 重映射到 [0,1]（主相机投影仍由共享的 <code>computeCameraMatrix</code> 生成）。',
     },
     {
       tag: 'texture origin',
       title: '纹理坐标：WebGL 左下，WebGPU 左上',
-      body: '<strong>标准：</strong>WebGL 纹理坐标 (0,0) 在左下角；WebGPU 纹理坐标 (0,0) 在左上角；图片文件通常以左上角为原点。<strong>gfx 的实现：</strong>GL 后端按 WebGL 约定上传/采样；WebGPU 后端在采样和全屏 Pass 中处理 y 方向差异（例如翻转 v）。',
+      body: '<strong>标准：</strong>WebGL 纹理坐标 (0,0) 在左下角；WebGPU 纹理坐标 (0,0) 在左上角；图片文件通常以左上角为原点。<strong>gfx 的实现：</strong>GL 后端的 <code>createTexture</code> 不翻转 Y（显式 <code>UNPACK_FLIP_Y_WEBGL = false</code>），所以 gfx 的 UV 约定 <code>v=0</code> 对应图片顶部，与 WebGPU 一致；WebGPU 的全屏后处理顶点着色器在 NDC y 向上与纹理行方向之间翻转 v。',
     },
     {
       tag: '2D camera',
@@ -171,7 +171,7 @@
     '<text x="670" y="68" fill="#93a4c3" font-size="10">提交绘制</text>' +
     '<text x="670" y="84" fill="#93a4c3" font-size="10">→ GPU</text>' +
     '<rect x="150" y="132" width="430" height="58" rx="10" fill="rgba(124,92,255,0.08)" stroke="#7c5cff" stroke-opacity="0.45" stroke-dasharray="5 4"/>' +
-    '<text x="365" y="148" fill="#c9b8ff" font-size="11">gfx 自动追加内置 uniform（14 项）</text>' +
+    '<text x="365" y="148" fill="#c9b8ff" font-size="11">gfx 自动追加内置 uniform（16 项）</text>' +
     '<text x="365" y="163" fill="#93a4c3" font-size="9.5">u_viewProj · u_model · 光照 · 雾 · sRGB 输出 · 相机位置</text>' +
     '<text x="365" y="178" fill="#93a4c3" font-size="9.5">阴影：u_shadowMap · u_shadowMatrix · u_useShadow · u_shadowMapSize</text>' +
     '</g>' +
@@ -664,19 +664,17 @@
     "  wgsl?: MaterialWgslSource",
     "  /** The interleaved layout of the buffers passed to `drawMaterial`. */",
     "  attributes: readonly MaterialAttribute[]",
-    "  /**",
-    "   * Uniforms the host may bind, in the order they appear in the uniform buffer.",
-    "   * `u_viewProj` and `u_model` are appendend by the renderer after these, so a",
-    "   * material does not have to be handed the camera.",
-    "   */",
+    "  /** Uniforms the host may bind, in the order they appear in the uniform buffer. */",
     "  uniforms?: readonly MaterialUniformDeclaration[]",
     "  /** Sampler uniform names, bound from `MaterialDraw.textures` in order. */",
     "  samplers?: readonly string[]",
     "  blend?: BlendMode",
     "  transparent?: boolean",
+    "  premultiplied?: boolean",
     "  depthTest?: boolean",
     "  depthWrite?: boolean",
     "  cull?: 'none' | 'back'",
+    "  skipTonemap?: boolean",
     "}",
   ].join('\n');
 
@@ -704,17 +702,22 @@
 
   var POST_PIPELINE_SRC = [
     "export interface PostContext {",
-    "  readonly gl: GlContext",
+    "  /** WebGL only; undefined on WebGPU. */",
+    "  readonly gl?: GlContext",
     "  /** The offscreen target the scene was rendered into. */",
     "  readonly sceneColor: PostTarget",
-    "  /** The scene target's depth texture. */",
-    "  readonly sceneDepth: WebGLTexture",
-    "  /** True when float render targets are available (HDR scene target). */",
+    "  /** The scene target's depth texture handle. */",
+    "  readonly sceneDepth: PostTextureHandle",
+    "  /** True when floating-point render targets are available (HDR scene target). */",
     "  readonly floatTargets: boolean",
     "  createTarget(options?: PostTargetOptions): PostTarget",
-    "  createTexture(source: BitmapSource, options?: TextureOptions): WebGLTexture",
+    "  createTexture(source: BitmapSource, options?: TextureOptions): PostTextureHandle",
     "  drawPass(options: PostPassOptions): void",
-    "  /** Read one RGBA pixel from a target (used for auto-exposure stats). */",
+    "  /**",
+    "   * Read one RGBA pixel from a target.",
+    "   * WebGL returns synchronously. WebGPU cannot: it returns the last resolved",
+    "   * value (async copy + mapAsync), one frame behind, or null before the first resolve.",
+    "   */",
     "  readPixel(target: PostTarget, x?: number, y?: number): [number, number, number, number] | null",
     "}",
     "",
@@ -723,6 +726,8 @@
     "  resize?(width: number, height: number): void",
     "  dispose?(): void",
     "}",
+    "",
+    "export type PostOption = PostPipeline | ((ctx: PostContext) => PostPipeline)",
   ].join('\n');
 
   var POST_FRAME_SRC = [
@@ -739,12 +744,57 @@
     "  /** Frame delta in seconds. */",
     "  dt: number",
     "  /**",
-    "   * The shadow map rendered this frame (depth texture, sampled as `.r`), or",
-    "   * null when shadows are disabled or no caster was submitted. The matrix is",
-    "   * the light view-projection (world → light clip; apply `ndc * 0.5 + 0.5`).",
+    "   * The shadow map rendered this frame (sampled as depth), or null when",
+    "   * shadows are disabled or no caster was submitted. The matrix is the light",
+    "   * view-projection (world → light clip; apply `ndc * 0.5 + 0.5`).",
     "   */",
-    "  shadowMap: WebGLTexture | null",
+    "  shadowMap: PostTextureHandle | null",
     "  shadowMatrix: Mat4x4f | null",
+    "}",
+  ].join('\n');
+
+  var GPU_POST_SRC = [
+    "export class GpuPostRuntime {",
+    "  readonly sceneColor: GpuPostTarget",
+    "  readonly context: GpuPostContext",
+    "  readonly pipeline: PostPipeline",
+    "  constructor(device, host, option, mipmaps) {",
+    "    this.sceneColor = new GpuPostTarget(device, {",
+    "      width: Math.max(1, host.canvasWidth()),",
+    "      height: Math.max(1, host.canvasHeight()),",
+    "      format: 'rgba16f', filter: 'linear', depth: true,",
+    "    }, mipmaps)",
+    "    this.context = new GpuPostContext(device, host, this.sceneColor, mipmaps)",
+    "    this.pipeline = typeof option === 'function' ? option(this.context) : option",
+    "  }",
+    "  render(encoder: GPUCommandEncoder, frame: PostFrameInfo): void {",
+    "    this.context.beginFrame(encoder, frame)",
+    "    try { this.pipeline.render(this.context, frame) }",
+    "    finally { this.context.endFrame() }",
+    "  }",
+    "}",
+    "",
+    "// GpuPostContext.readPixel(): WebGPU schedules an async copy; the call",
+    "// returns the LAST resolved pixel (one frame behind), null before the first.",
+  ].join('\n');
+
+  var GPU_SHADOW_SRC = [
+    "export const SHADOW_FORMAT: GPUTextureFormat = 'r32float'",
+    "",
+    "@vertex",
+    "fn vs(@location(0) position: vec3<f32>) -> VsOut {",
+    "  var out: VsOut;",
+    "  let p = u_light.matrix * vec4<f32>(position, 1.0);",
+    "  // Flip clip Y so the shadow map matches the GL convention (v=0 at the",
+    "  // bottom). Remap the GL light matrix's z from [-1,1] to WebGPU clip",
+    "  // space [0,w], so position.z is the same [0,1] depth the receivers",
+    "  // compute as ndc.z * 0.5 + 0.5.",
+    "  out.position = vec4<f32>(p.x, -p.y, p.z * 0.5 + p.w * 0.5, p.w);",
+    "  return out;",
+    "}",
+    "@fragment",
+    "fn fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {",
+    "  return vec4<f32>(position.z, 0.0, 0.0, 1.0);",
     "}",
   ].join('\n');
 
@@ -880,8 +930,9 @@
     "    gl.vertexAttribPointer(this.colorLoc, 4, gl.FLOAT, false, 0, 0)",
     "    gl.vertexAttribDivisor!(this.colorLoc, 1)",
     "",
-    "    const vertexCount = (gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE) as number) / 12",
-    "    gl.drawArraysInstanced!(gl.TRIANGLES, 0, vertexCount, count)",
+    "    // Vertex count of the base geometry (set by setBaseGeometry) -- NOT",
+    "    // colorBuffer's byte size, which is per-instance data.",
+    "    gl.drawArraysInstanced!(gl.TRIANGLES, 0, this.baseVertexCount, count)",
   ].join('\n');
 
   var FRAME_LAYOUT_SRC = [
@@ -997,8 +1048,8 @@
 
         '<div class="prose">' +
         '<h3>材质通道：自定义着色器与内置 uniform</h3>' +
-        '<p><strong>通用做法：</strong>材质（material）本质上是“着色器程序 + 属性/uniform 布局”。顶点着色器负责把顶点变换到裁剪空间，片元着色器负责计算每个像素的颜色；PBR 材质通常用 Cook-Torrance 微表面模型：GGX 法线分布 D、Smith 几何项 G、Schlick 菲涅尔 F，再配合 metallic/roughness 参数和能量守恒。<strong>gfx 的实现：</strong><code>createMaterial</code> 编译你的着色器并记录属性/uniform，渲染器在绘制时自动补上 14 个内置 uniform（<code>u_viewProj</code>、<code>u_view</code>、<code>u_projection</code>、<code>u_model</code>、<code>u_lightDir</code>、<code>u_ambient</code>、<code>u_ground</code>、<code>u_sun</code>、<code>u_fogColor</code>、<code>u_fogDensity</code>、<code>u_useFog</code>、<code>u_fogPost</code>、<code>u_srgbOut</code>、<code>u_cameraPos</code>），以及材质声明时才会填充的 4 个阴影 uniform（<code>u_shadowMap</code>、<code>u_shadowMatrix</code>、<code>u_useShadow</code>、<code>u_shadowMapSize</code>）；<code>drawMaterial</code> 提交绘制，<code>releaseMaterial</code> / <code>destroyMaterial</code> 释放。</p>' +
-        '<p>gfx 按 <code>(vertex, fragment)</code> 源码共享编译好的 program，WebGL2 下每个材质记录缓存 VAO；<code>MaterialOptions.transparent</code> 控制 <code>blend: \'normal\'</code> 时是否开启混合；<code>MaterialDraw</code> 新增 <code>castShadow</code>（加入阴影 Pass）、<code>staticContent</code>（静态阴影缓存）、<code>reflectionHidden</code> / <code>reflectionSource</code>（平面反射 pre-pass）。组件层用 <code>&lt;material&gt;</code>（<code>components/3d/primitives/material.ts</code>）声明式提交：<code>geometry</code> + <code>vertex</code>/<code>fragment</code> + <code>attributes</code>/<code>uniforms</code>/<code>values</code>/<code>textures</code>，首次绘制编译一次，之后每帧只更新 uniform/纹理；<code>wgsl</code> 供 WebGPU 后端使用。</p>' +
+        '<p><strong>通用做法：</strong>材质（material）本质上是“着色器程序 + 属性/uniform 布局”。顶点着色器负责把顶点变换到裁剪空间，片元着色器负责计算每个像素的颜色；PBR 材质通常用 Cook-Torrance 微表面模型：GGX 法线分布 D、Smith 几何项 G、Schlick 菲涅尔 F，再配合 metallic/roughness 参数和能量守恒。<strong>gfx 的实现：</strong><code>createMaterial</code> 编译你的着色器并记录属性/uniform，渲染器在绘制时自动补上 16 个内置 uniform（<code>u_viewProj</code>、<code>u_view</code>、<code>u_projection</code>、<code>u_model</code>、<code>u_lightDir</code>、<code>u_ambient</code>、<code>u_ground</code>、<code>u_sun</code>、<code>u_fogColor</code>、<code>u_fogDensity</code>、<code>u_useFog</code>、<code>u_fogPost</code>、<code>u_srgbOut</code>、<code>u_cameraPos</code>、<code>u_useTonemap</code>、<code>u_skipTonemap</code>），以及材质声明时才会填充的 4 个阴影 uniform（<code>u_shadowMap</code>、<code>u_shadowMatrix</code>、<code>u_useShadow</code>、<code>u_shadowMapSize</code>）；<code>drawMaterial</code> 提交绘制，<code>releaseMaterial</code> / <code>destroyMaterial</code> 释放。</p>' +
+        '<p>gfx 按 <code>(vertex, fragment)</code> 源码共享编译好的 program，WebGL2 下每个材质记录缓存 VAO；<code>MaterialOptions.transparent</code> 控制 <code>blend: \'normal\'</code> 时是否开启混合（非 normal 混合模式始终混合；GL 材质 Pass 每次 draw 复位 blend/cull 状态）；<code>premultiplied</code> 切换源 alpha 因子，<code>skipTonemap</code> 跳过色调映射与输出传递；<code>MaterialDraw</code> 支持 <code>castShadow</code>（加入阴影 Pass）、<code>staticContent</code>（静态阴影缓存）、<code>reflectionHidden</code> / <code>reflectionSource</code>（平面反射 pre-pass）。组件层用 <code>&lt;material&gt;</code>（<code>components/3d/primitives/material.ts</code>）声明式提交：<code>geometry</code> + <code>vertex</code>/<code>fragment</code> + <code>attributes</code>/<code>uniforms</code>/<code>values</code>/<code>textures</code>/<code>textureOptions</code>，首次绘制编译一次，之后每帧只更新 uniform/纹理；<code>wgsl</code> 供 WebGPU 后端使用。PBR 模块（<code>materials/pbr.ts</code>）使用能量守恒的 BRDF（<code>kD = (1-F)(1-metallic)</code>）、逆转置法线矩阵，并提供带 <code>sceneOutput</code> 的输出管理变体；<code>materials/scene.ts</code> 提供场景光照/输出/阴影片段。</p>' +
         '<p>uniform 布局故意保持简单：每个声明的 uniform 占一个 16 字节槽，<code>mat4</code> 占四个；WebGPU 侧用对应的 struct（每个声明一个 <code>vec4&lt;f32&gt;</code>，两个内置 <code>mat4x4&lt;f32&gt;</code>）保持同步。</p>' +
         '<p>下面的图把材质通道的数据流摊开：几何数据 + 你的着色器 + 你的 uniform 一起进入 <code>drawMaterial()</code>，而 gfx 在背后追加一组内置 uniform，所以材质不需要自己接相机和光照。</p>' +
         '<p>演示里的 PBR 球没有环境贴图（IBL），所以把 metallic 拉高后只有直接光的高光、暗部偏黑——这正是 PBR 金属需要环境光照的原因。</p>' +
@@ -1038,8 +1089,8 @@
         '<li><strong>可分离高斯模糊（separable blur）</strong>：对亮部做水平 + 垂直两次一维高斯卷积（每次 9 次采样），等价于一次二维高斯模糊但采样数少得多。</li>' +
         '<li><strong>合成（composite）</strong>：把模糊后的亮部按强度加回原场景；HDR 管线通常还会做色调映射（如 ACES）和 sRGB 编码，再输出到屏幕。</li>' +
         '</ol>' +
-        '<p><strong>gfx 的实现：</strong><code>PostPipeline</code> / <code>PostRuntime</code>（<code>renderer/gl/post.ts</code>）把场景画进 <code>RGBA16F</code> 场景目标（不支持浮点渲染目标时回退 <code>RGBA8</code>），再通过 <code>PostContext.drawPass()</code> 执行全屏 Pass；它是 opt-in 的，GL 后端要求 WebGL2。</p>' +
-        '<p><code>PostContext</code> 提供 <code>createTarget()</code>（<code>PostTargetOptions</code>：<code>width</code>/<code>height</code>/<code>format</code>/<code>filter</code>/<code>depth</code>，格式支持 <code>rgba16f</code>/<code>rgba8</code>/<code>r16f</code>/<code>r8</code>）、<code>createTexture()</code>、<code>drawPass()</code> 和 <code>readPixel()</code>；<code>drawPass()</code> 的 <code>PostPassOptions</code> 支持 <code>fragment</code>（必须是 GLSL ES 3.00，声明 <code>in vec2 vUv; out vec4 fragColor;</code>）、<code>defines</code>、<code>uniforms</code>、<code>textures</code>、<code>target</code>、<code>depthTest</code>/<code>depthWrite</code>、<code>blend</code>、<code>clear</code>。<code>PostPipeline.render(ctx, frame)</code> 的 <code>frame</code> 是 <code>PostFrameInfo</code>：尺寸、视图/投影矩阵、相机位置、near/far、time/dt，以及本帧的 <code>shadowMap</code>/<code>shadowMatrix</code>（阴影关闭时为 null）。gfx 内置的 <code>COPY_FRAGMENT</code> 做 ACES 色调映射 + 2.2 gamma；<code>setPost()</code> 安装/清除管线，<code>getPost()</code> 取回当前管线。</p>' +
+        '<p><strong>gfx 的实现：</strong><code>PostPipeline</code> / <code>PostRuntime</code>（<code>renderer/gl/post.ts</code>）把场景画进 <code>RGBA16F</code> 场景目标（不支持浮点渲染目标时回退 <code>RGBA8</code>），再通过 <code>PostContext.drawPass()</code> 执行全屏 Pass；它是 opt-in 的，GL 后端要求 WebGL2。WebGPU 后端（<code>renderer/gpu/post.ts</code>）实现同一套 <code>PostContext</code>/<code>PostPipeline</code> 契约，因此同一份管线都能在两个后端运行。</p>' +
+        '<p><code>PostContext</code> 提供 <code>createTarget()</code>（<code>PostTargetOptions</code>：<code>width</code>/<code>height</code>/<code>format</code>/<code>filter</code>/<code>depth</code>/<code>mipmaps</code>，格式支持 <code>rgba16f</code>/<code>rgba8</code>/<code>r16f</code>/<code>r8</code>）、<code>createTexture()</code>、<code>drawPass()</code> 和 <code>readPixel()</code>（GL 同步；WebGPU 返回最近一次异步解析值，落后一帧，首次解析前为 <code>null</code>）；<code>drawPass()</code> 的 <code>PostPassOptions</code> 支持 <code>fragment</code>（GL 为 GLSL ES 3.00，声明 <code>in vec2 vUv; out vec4 fragColor;</code>）、<code>wgsl</code>（WebGPU 模块）、<code>defines</code>、<code>uniforms</code>、<code>textures</code>、<code>target</code>、<code>depthTest</code>/<code>depthWrite</code>、<code>blend</code>、<code>clear</code>。<code>PostPipeline.render(ctx, frame)</code> 的 <code>frame</code> 是 <code>PostFrameInfo</code>：尺寸、视图/投影矩阵、相机位置、near/far、time/dt，以及本帧的 <code>shadowMap</code>/<code>shadowMatrix</code>（不透明纹理句柄；阴影关闭时为 null）。gfx 内置的 <code>COPY_FRAGMENT</code>（GL）/ <code>COPY_SHADER</code>（WGSL）做 ACES 色调映射 + 2.2 gamma；<code>setPost()</code> 安装/清除管线，<code>getPost()</code> 取回当前管线，<code>createPostTarget()</code>/<code>generateMipmap()</code> 供宿主反射等前置 Pass 使用。</p>' +
         '<p>下面的演示为了兼容 WebGL1/WebGL2，直接用 <code>RGBA8</code> FBO 和 GLSL ES 1.00，合成时 clamp 到 [0,1]，不做 HDR 色调映射。场景本身是一个片元着色器程序化画出来的几个发光图形；泛光目标用<strong>半分辨率</strong>，既省性能，又让模糊更柔和。拖动阈值和强度，观察哪些像素被提取、光晕有多强。</p>' +
         '</div>' +
 
@@ -1086,13 +1137,13 @@
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>标准做法：</strong>后处理需要离屏渲染目标。WebGL 里是 FBO + 纹理附件；WebGPU 里是带 <code>RENDER_ATTACHMENT | TEXTURE_BINDING</code> usage 的 <code>GPUTexture</code>。HDR 管线通常用 <code>RGBA16F</code> 保存大于 1.0 的亮度，再做色调映射和 sRGB 编码。<strong>gfx 的实现：</strong><code>PostRuntime</code> 优先创建 <code>RGBA16F</code> 场景目标，设备不支持浮点渲染目标时回退到 <code>RGBA8</code>（<code>post.ts</code> 的 <code>resolveFormat()</code>）。本演示为了兼容 WebGL1/WebGL2，直接用 <code>RGBA8</code>，并在合成时 clamp 到 [0,1]。</p>' +
+        '<p><strong>标准做法：</strong>后处理需要离屏渲染目标。WebGL 里是 FBO + 纹理附件；WebGPU 里是带 <code>RENDER_ATTACHMENT | TEXTURE_BINDING</code> usage 的 <code>GPUTexture</code>。HDR 管线通常用 <code>RGBA16F</code> 保存大于 1.0 的亮度，再做色调映射和 sRGB 编码。<strong>gfx 的实现：</strong>GL 的 <code>PostRuntime</code> 优先创建 <code>RGBA16F</code> 场景目标，设备不支持浮点渲染目标时回退到 <code>RGBA8</code>（<code>gl/post.ts</code> 的 <code>resolveFormat()</code>）；WebGPU 的 <code>GpuPostRuntime</code>（<code>gpu/post.ts</code>）创建 <code>rgba16float</code> 场景目标，并支持真正的 HDR 目标格式。本演示为了兼容 WebGL1/WebGL2，直接用 <code>RGBA8</code>，并在合成时 clamp 到 [0,1]。</p>' +
         '</div>' +
 
         '<div class="prose">' +
         '<h3>三个后端的 Bloom Pass 写法</h3>' +
         '<p>实时演示里的 5 个 Pass 全部用 <strong>GLSL ES 1.00</strong> 编写，所以同一套代码在 WebGL2 和 WebGL1 上都能编译。下面把三个核心 Pass（亮部提取、模糊、合成）分别写成 WebGPU（WGSL）、WebGL2（GLSL ES 3.00）和 WebGL1（GLSL ES 1.00）三个版本，方便对照。</p>' +
-        '<p>每个版本都包含<strong>全屏三角形顶点着色器 + 该 Pass 的片元着色器</strong>。三个后端的数学完全一致，差异主要在语法和资源绑定方式上：WebGL/OpenGL 的 NDC z 是 [-1,1]，WebGPU 是 [0,1]；WebGL 纹理原点在左下，WebGPU 在左上；WebGL 用独立 uniform（WebGL2 也可用 UBO），WebGPU 必须用 uniform buffer + bind group。</p>' +
+        '<p>每个版本都包含<strong>全屏三角形顶点着色器 + 该 Pass 的片元着色器</strong>。三个后端的数学完全一致，差异主要在语法和资源绑定方式上：WebGL/OpenGL 的 NDC z 是 [-1,1]，WebGPU 是 [0,1]；WebGL 纹理原点在左下，WebGPU 在左上；WebGL 用独立 uniform（WebGL2 也可用 UBO），WebGPU 必须用 uniform buffer + bind group；GLSL ES 3.00 版本显式写了 <code>layout(location = 0/1)</code>（gfx 的 GL 后处理全屏顶点着色器同样显式指定，避免链接器分配的位置与 VAO 不一致）。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是一张全屏纹理（场景或上一级模糊结果）和几个 uniform（阈值、模糊方向、强度）。步骤是：① 全屏顶点着色器把屏幕坐标直接输出，并把 UV 传给片元着色器；② 亮部提取用亮度公式 <code>0.2126R + 0.7152G + 0.0722B</code> 判断是否超过阈值，只保留超出的部分；③ 模糊 Pass 沿 <code>u_dir</code> 方向取 9 个对称样本加权求和；④ 合成 Pass 把场景和泛光按强度相加并 clamp。输出是当前 Pass 的颜色纹理。三个标签页只是把同一套数学写成 WGSL / GLSL ES 3.00 / GLSL ES 1.00。</p>' +
         '</div>' +
         T.shaderTabs({
@@ -1158,7 +1209,7 @@
 
         '<div class="prose">' +
         '<h3>实例化：一次画 N 个实例</h3>' +
-        '<p><strong>通用做法：</strong>实例化（instancing）把基础几何只上传一次，每个实例的平移、旋转、缩放、颜色等属性放在独立缓冲区，用 <code>vertexAttribDivisor(loc, 1)</code> 标记为“每实例前进一次”，再用 <code>drawArraysInstanced</code> / <code>drawElementsInstanced</code> 一次画完 N 个实例。WebGL2、WebGPU、OpenGL 3.3+ 原生支持；WebGL1 需要 <code>ANGLE_instanced_arrays</code> 扩展。<strong>gfx 的实现：</strong><code>InstancedRenderer</code> 为平移、旋转、缩放、颜色各建一个实例缓冲区，目前只在 WebGL2 后端启用。</p>' +
+        '<p><strong>通用做法：</strong>实例化（instancing）把基础几何只上传一次，每个实例的平移、旋转、缩放、颜色等属性放在独立缓冲区，用 <code>vertexAttribDivisor(loc, 1)</code> 标记为“每实例前进一次”，再用 <code>drawArraysInstanced</code> / <code>drawElementsInstanced</code> 一次画完 N 个实例。WebGL2、WebGPU、OpenGL 3.3+ 原生支持；WebGL1 需要 <code>ANGLE_instanced_arrays</code> 扩展。<strong>gfx 的实现：</strong><code>InstancedRenderer</code> 为平移、旋转、缩放、颜色各建一个实例缓冲区，<code>setBaseGeometry()</code> 记录 <code>baseVertexCount</code> 并把它作为 <code>drawArraysInstanced</code> 的顶点数（不再从 <code>colorBuffer</code> 字节数反推），目前只在 WebGL2 后端启用。</p>' +
         '</div>' +
         '<div class="diagram">' + INSTANCED_SVG +
         '<div class="diagram-caption">实例化：基础几何（divisor 0）+ 每实例属性缓冲（divisor 1）→ 一次 drawArraysInstanced</div></div>' +
@@ -1205,26 +1256,28 @@
         '<p>下面几段代码是 <strong>gfx 的具体实现</strong>；对应的通用图形技术（材质/PBR、后处理、阴影贴图、实例化、WebGPU 管线）在上面已经按标准概念介绍过。读的时候重点看<strong>接口形状</strong>和<strong>数据怎么流动</strong>，不必逐行抠细节。</p>' +
 
         '<h4>1. 材质：MaterialOptions 与 createMaterial</h4>' +
-        '<p><strong>通用概念：</strong>材质 = 着色器程序 + 属性/uniform 布局；PBR 通常用 Cook-Torrance 微表面模型（GGX 法线分布、Smith 几何项、Schlick 菲涅尔）。<strong>gfx 的实现：</strong>渲染器会在你声明的 uniform 之后自动追加 <code>MATERIAL_BUILTIN_UNIFORMS</code> 里的 14 个内置 uniform（<code>u_viewProj</code>、<code>u_view</code>、<code>u_projection</code>、<code>u_model</code>、光照、雾、<code>u_srgbOut</code>、<code>u_cameraPos</code> 等），以及材质声明时才会填充的 <code>MATERIAL_SHADOW_UNIFORMS</code>（<code>u_shadowMap</code>、<code>u_shadowMatrix</code>、<code>u_useShadow</code>、<code>u_shadowMapSize</code>）。这是 gfx 的便利约定，不是图形 API 的要求；材质因此不需要自己接相机。</p>' +
+        '<p><strong>通用概念：</strong>材质 = 着色器程序 + 属性/uniform 布局；PBR 通常用 Cook-Torrance 微表面模型（GGX 法线分布、Smith 几何项、Schlick 菲涅尔）。<strong>gfx 的实现：</strong>渲染器会在你声明的 uniform 之后自动追加 <code>MATERIAL_BUILTIN_UNIFORMS</code> 里的 16 个内置 uniform（<code>u_viewProj</code>、<code>u_view</code>、<code>u_projection</code>、<code>u_model</code>、光照、雾、<code>u_srgbOut</code>、<code>u_cameraPos</code>、<code>u_useTonemap</code>、<code>u_skipTonemap</code> 等），以及材质声明时才会填充的 <code>MATERIAL_SHADOW_UNIFORMS</code>（<code>u_shadowMap</code>、<code>u_shadowMatrix</code>、<code>u_useShadow</code>、<code>u_shadowMapSize</code>）。这是 gfx 的便利约定，不是图形 API 的要求；材质因此不需要自己接相机。</p>' +
         '<p><strong>看懂这段代码：</strong><code>MaterialOptions</code> 是“创建材质时要填的表单”：顶点/片元着色器源码、顶点属性布局、你声明的 uniform 和采样器、混合/深度/剔除开关。下面的 <code>createMaterial</code> 编译并登记材质，<code>drawMaterial</code> 把一次绘制请求放进队列，<code>destroyMaterial</code> 先清掉队列里引用它的请求再释放 program。输入是这些配置和绘制请求，输出是一个可复用的材质句柄和 GPU 上的着色器程序。</p>' +
         '</div>' +
-        T.code(MATERIAL_OPTIONS_SRC, { file: 'packages/gfx/src/renderer/base.ts', lines: '83-115 (trimmed)', title: 'MaterialOptions' }) +
-        T.code(MATERIAL_API_SRC, { file: 'packages/gfx/src/renderer/base.ts', lines: '990-1008', title: 'createMaterial / drawMaterial / destroyMaterial' }) +
+        T.code(MATERIAL_OPTIONS_SRC, { file: 'packages/gfx/src/renderer/base.ts', lines: '83-124 (trimmed)', title: 'MaterialOptions' }) +
+        T.code(MATERIAL_API_SRC, { file: 'packages/gfx/src/renderer/base.ts', lines: '1020-1038', title: 'createMaterial / drawMaterial / destroyMaterial' }) +
 
         '<div class="prose">' +
         '<p><code>releaseMaterial</code> 是后端钩子，负责真正释放 program；<code>destroyMaterial</code> 会先清掉队列里引用该材质的 draw，再调用它。</p>' +
 
         '<h4>2. 后处理：PostContext 与 PostPipeline</h4>' +
-        '<p><strong>通用概念：</strong>后处理管线 = 离屏 HDR 目标 + 一系列全屏 Pass（亮部提取、模糊、色调映射、抗锯齿等）。<strong>gfx 的实现：</strong><code>PostContext</code> 是管线能用的全部工具：创建目标、编译并执行全屏 pass、绑定纹理、读取像素；<code>PostPipeline</code> 只有一个必须实现的 <code>render(ctx, frame)</code>，<code>frame</code> 是 <code>PostFrameInfo</code>（尺寸、视图/投影、相机、near/far、time/dt，以及本帧的 <code>shadowMap</code>/<code>shadowMatrix</code>）。安装方式：<code>new WebGLRenderer(gl, { post: (ctx) =&gt; ({ render(ctx, frame) { ... } }) })</code> 或 <code>renderer.setPost(pipeline)</code>；<code>getPost()</code> 取回当前管线。</p>' +
-        '<p><strong>看懂这段代码：</strong><code>PostContext</code> 是 gfx 递给你的“工具箱”：<code>sceneColor</code>/<code>sceneDepth</code> 是场景已经画好的颜色和深度纹理，<code>createTarget()</code> 创建新的离屏目标，<code>drawPass()</code> 执行一次全屏 Pass，<code>readPixel()</code> 读回一个像素。你的管线只需要实现 <code>render(ctx, frame)</code>：从 <code>frame</code> 里拿尺寸、相机矩阵、时间，然后用 <code>ctx</code> 的工具依次画亮部提取、模糊、合成。输入是场景纹理和帧信息，输出是最终屏幕画面。</p>' +
+        '<p><strong>通用概念：</strong>后处理管线 = 离屏 HDR 目标 + 一系列全屏 Pass（亮部提取、模糊、色调映射、抗锯齿等）。<strong>gfx 的实现：</strong><code>PostContext</code> 是管线能用的全部工具：创建目标、编译并执行全屏 pass、绑定纹理、读取像素；<code>PostPipeline</code> 只有一个必须实现的 <code>render(ctx, frame)</code>，<code>frame</code> 是 <code>PostFrameInfo</code>（尺寸、视图/投影、相机、near/far、time/dt，以及本帧的 <code>shadowMap</code>/<code>shadowMatrix</code>）。契约类型定义在 <code>renderer/post-types.ts</code>，GL 与 WebGPU 分别由 <code>renderer/gl/post.ts</code> 与 <code>renderer/gpu/post.ts</code> 实现，所以同一份管线能跑在两个后端。安装方式：<code>new WebGLRenderer(gl, { post: (ctx) =&gt; ({ render(ctx, frame) { ... } }) })</code> 或 <code>renderer.setPost(pipeline)</code>（WebGPU 用 <code>WebGPURenderer</code> 同样的 <code>post</code>/<code>setPost</code>）；<code>getPost()</code> 取回当前管线。</p>' +
+        '<p><strong>看懂这段代码：</strong><code>PostContext</code> 是 gfx 递给你的“工具箱”：<code>sceneColor</code>/<code>sceneDepth</code> 是场景已经画好的颜色和深度句柄，<code>createTarget()</code> 创建新的离屏目标，<code>drawPass()</code> 执行一次全屏 Pass，<code>readPixel()</code> 读回一个像素（GL 同步，并按目标格式选用 <code>UNSIGNED_BYTE</code> 或 <code>FLOAT</code> 读取；WebGPU 返回最近一次异步解析值，落后一帧）。你的管线只需要实现 <code>render(ctx, frame)</code>：从 <code>frame</code> 里拿尺寸、相机矩阵、时间，然后用 <code>ctx</code> 的工具依次画亮部提取、模糊、合成。输入是场景纹理和帧信息，输出是最终屏幕画面。</p>' +
+        '<p><strong>WebGPU 端运行时：</strong><code>GpuPostRuntime</code> 沿用同一个 <code>PostPipeline</code> 契约：构造时建立 <code>rgba16float</code> 场景目标与 <code>GpuPostContext</code>，每帧把当前帧的 <code>GPUCommandEncoder</code> 和 <code>PostFrameInfo</code> 交给管线；失败时回退到 <code>copySceneToCanvas()</code> 直接画到画布。WebGPU 的 <code>readPixel()</code> 通过 <code>copyTextureToBuffer</code> + <code>mapAsync</code> 异步解析，返回值永远是“最近一次已解析的像素”。</p>' +
         '</div>' +
-        T.code(POST_PIPELINE_SRC, { file: 'packages/gfx/src/renderer/gl/post.ts', lines: '81-100', title: 'PostContext / PostPipeline' }) +
-        T.code(POST_FRAME_SRC, { file: 'packages/gfx/src/renderer/gl/post.ts', lines: '60-79', title: 'PostFrameInfo' }) +
+        T.code(POST_PIPELINE_SRC, { file: 'packages/gfx/src/renderer/post-types.ts', lines: '103-131 (trimmed)', title: 'PostContext / PostPipeline / PostOption' }) +
+        T.code(POST_FRAME_SRC, { file: 'packages/gfx/src/renderer/post-types.ts', lines: '82-101 (trimmed)', title: 'PostFrameInfo' }) +
+        T.code(GPU_POST_SRC, { file: 'packages/gfx/src/renderer/gpu/post.ts', lines: '1314-1350, 1135-1175 (trimmed)', title: 'GpuPostRuntime：WebGPU 后处理管线' }) +
 
         '<div class="prose">' +
         '<h4>3. 阴影：主着色器里的 3×3 PCF</h4>' +
-        '<p><strong>通用概念：</strong>阴影贴图先从光源视角渲染深度图（light-space depth），主 Pass 把世界坐标变换到光源裁剪空间，比较当前深度与深度图，并用 PCF 在邻域采样来软化边缘；<code>bias</code> 用来避免自阴影（shadow acne）。<strong>gfx 的实现：</strong><code>ShadowRenderer</code> 把平行光深度画进 2048² 深度纹理（<code>setShadowMapSize()</code> 可调 256..4096；默认每两帧更新一次，<code>setShadowUpdateEveryFrame(true)</code> 强制每帧），主着色器用 <code>u_shadowMatrix</code> 做 3×3 PCF，<code>texel</code> 控制采样间距；材质侧可用 <code>SCENE_SHADOW_GLSL</code>。下面给出三个后端的等价写法（GLSL 版本是片元着色器，假设顶点阶段传入 <code>v_worldPos</code>；为便于单独编译，补上了最小的 <code>main</code>，WGSL 版本补上了最小的顶点入口）。</p>' +
-        '<p><strong>看懂这段代码：</strong>输入是世界坐标 <code>v_worldPos</code>、光源的视图投影矩阵 <code>u_shadowMatrix</code> 和深度图 <code>u_shadowMap</code>。步骤是：① 把世界坐标乘 <code>u_shadowMatrix</code> 得到光源裁剪空间坐标；② 除以 w 并映射到 [0,1] 得到深度图 UV 和当前深度；③ 在 UV 周围取 3×3 个样本，把每个样本的深度与当前深度减 bias 比较，小于当前深度说明被遮挡；④ 9 个结果取平均得到 0..1 的阴影因子。输出是阴影因子（1 为全亮，0 为全阴影）。WGSL 版本因为 NDC z 和纹理原点不同，映射公式略有差异。</p>' +
+        '<p><strong>通用概念：</strong>阴影贴图先从光源视角渲染深度图（light-space depth），主 Pass 把世界坐标变换到光源裁剪空间，比较当前深度与深度图，并用 PCF 在邻域采样来软化边缘；<code>bias</code> 用来避免自阴影（shadow acne）。<strong>gfx 的实现：</strong>GL 的 <code>ShadowRenderer</code> 把平行光深度画进 2048² 深度纹理（<code>setShadowMapSize()</code> 可调 256..4096；默认每两帧更新一次，<code>setShadowUpdateEveryFrame(true)</code> 强制每帧），主着色器用 <code>u_shadowMatrix</code> 做 3×3 PCF，<code>texel</code> 控制采样间距（8/2048，材质侧按 <code>u_shadowMapSize</code> 缩放）；材质侧可用 <code>SCENE_SHADOW_GLSL</code>。WebGPU 的 <code>GpuShadowMap</code>（<code>renderer/gpu/shadow.ts</code>）把深度写进 <code>r32float</code> 颜色目标，在光源顶点阶段翻转 clip Y 并把 z 重映射到 [0,1]，使主着色器沿用同一套 <code>ndc * 0.5 + 0.5</code> 查找；PCF 用 <code>textureLoad</code> 整数读取（<code>r32float</code> 不可过滤），间隔同样与 GLSL 的 8/2048 对齐。下面给出三个后端的等价写法（GLSL 版本是片元着色器，假设顶点阶段传入 <code>v_worldPos</code>；为便于单独编译，补上了最小的 <code>main</code>，WGSL 版本补上了最小的顶点入口）。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是世界坐标 <code>v_worldPos</code>、光源的视图投影矩阵 <code>u_shadowMatrix</code> 和深度图 <code>u_shadowMap</code>。步骤是：① 把世界坐标乘 <code>u_shadowMatrix</code> 得到光源裁剪空间坐标；② 除以 w 并映射到 [0,1] 得到深度图 UV 和当前深度；③ 在 UV 周围取 3×3 个样本，把每个样本的深度与当前深度减 bias 比较，小于当前深度说明被遮挡；④ 9 个结果取平均得到 0..1 的阴影因子。输出是阴影因子（1 为全亮，0 为全阴影）。WGSL 标签页选择“在采样处处理差异”的写法：假设阴影 Pass 按 WebGPU 原生 clip 空间写深度且不翻转 Y，于是 <code>cur = ndc.z</code>、<code>uv.y = 0.5 - ndc.y * 0.5</code>；gfx 的 <code>GpuShadowMap</code> 则把 Y 翻转和 z 重映射放到阴影 Pass，所以它的主着色器可以直接用与 GLSL 相同的公式。两种约定都自洽，关键是写入与读取保持一致。</p>' +
         '</div>' +
         T.shaderTabs({
           title: '阴影采样 · 3×3 PCF',
@@ -1232,26 +1285,32 @@
           webgpu: SHADOW_WGSL,
           webgl2: SHADOW_GLSL300,
           webgl1: SHADOW_GLSL100,
-          note: '<strong>实时演示：</strong>本章的 Bloom 演示不涉及阴影；GLSL 版本对应 gfx 默认着色器里的阴影采样片段，WGSL 版本是按 WebGPU 标准修正后的等价写法（gfx 当前 WGSL 阴影块仍用 OpenGL 风格的 <code>ndc * 0.5 + 0.5</code> 和 ±2 纹素偏移，见 standards review）。材质侧可直接用 <code>materials/scene.ts</code> 的 <code>SCENE_SHADOW_GLSL</code>（同样的 3×3 PCF）。<br>' +
+          note: '<strong>实时演示：</strong>本章的 Bloom 演示不涉及阴影；GLSL 版本对应 gfx 默认着色器里的阴影采样片段，WGSL 版本是独立等价写法（假设阴影 Pass 按 WebGPU 原生 clip 空间写深度、不翻转 Y，在采样处翻转 v 并直接用 <code>ndc.z</code>）。gfx 的 WebGPU 后端则在 <code>GpuShadowMap</code> 顶点阶段翻转 Y 并重映射 z，让主 WGSL 着色器沿用与 GLSL 相同的 <code>ndc * 0.5 + 0.5</code>。材质侧可直接用 <code>materials/scene.ts</code> 的 <code>SCENE_SHADOW_GLSL</code> / <code>SCENE_SHADOW_WGSL_MEMBERS</code>（同样的 3×3 PCF）。<br>' +
             '<strong>WebGL1 回退：</strong>WebGL1 需要 <code>WEBGL_depth_texture</code> 扩展才能把深度纹理作为 <code>sampler2D</code> 采样；gfx 的 <code>ShadowRenderer</code> 会在 WebGL1 上检查该扩展，不支持时抛出错误。<br>' +
-            '<strong>NDC z 与纹理原点：</strong>WebGL/OpenGL 的 NDC z 是 [-1,1]，纹理原点在左下，所以 GLSL 版本用 <code>ndc * 0.5 + 0.5</code>；WebGPU 的 NDC z 是 [0,1]，纹理原点在左上，所以 WGSL 版本直接用 <code>ndc.z</code>，并把 y 映射为 <code>0.5 - ndc.y * 0.5</code>。<br>' +
-            '<strong>WebGPU 差异：</strong>阴影贴图是 <code>r32float</code>（不可过滤），不能用 <code>textureSample</code>，必须用 <code>textureLoad</code> 做整数坐标读取；GLSL 的 <code>8/2048</code> 对应 ±8 纹素，WGSL 版本用 ±8 纹素整数偏移（gfx 当前 WGSL 用 ±2 纹素，间距不同）；WebGL 用独立 uniform，WebGPU 把 <code>shadowMatrix</code> / <code>useShadow</code> 打包进 <code>Frame</code> uniform buffer。',
+            '<strong>NDC z 与纹理原点：</strong>WebGL/OpenGL 的 NDC z 是 [-1,1]，纹理原点在左下，所以 GLSL 版本用 <code>ndc * 0.5 + 0.5</code>；本标签页的 WGSL 版本假设阴影图是在 WebGPU clip 空间（z [0,1]）写入且未翻转 Y，所以用 <code>ndc.z</code> 并把 y 映射为 <code>0.5 - ndc.y * 0.5</code>。gfx 当前实现把翻转放进阴影 Pass（见下方 <code>GpuShadowMap</code> 摘录），因此它的主 WGSL 着色器与 GLSL 使用同一公式。<br>' +
+            '<strong>WebGPU 差异：</strong>阴影贴图是 <code>r32float</code> 颜色目标（不可过滤），不能用 <code>textureSample</code>/<code>textureSampleLevel</code>，必须用 <code>textureLoad</code> 做整数坐标读取；GLSL 的 <code>8/2048</code> 对应 ±8 纹素，gfx 的 WGSL 用同样的 8 纹素间距（<code>(dims * 8) / 2048</code>）；WebGL 用独立 uniform，WebGPU 把 <code>shadowMatrix</code> / <code>useShadow</code> 打包进 <code>Frame</code> uniform buffer。',
         }) +
 
         '<div class="prose">' +
-        '<h4>4. 实例化：每实例属性缓冲</h4>' +
-        '<p><strong>通用概念：</strong>实例化的关键是 <code>vertexAttribDivisor(loc, 1)</code>：它告诉 GPU 这个属性不是每个顶点前进一次，而是每个实例前进一次。基础几何的 <code>a_position</code> 保持 divisor 0，于是同一个三角形/立方体被画 N 次，每次读取不同的平移、旋转、缩放和颜色。<strong>gfx 的实现：</strong><code>InstancedRenderer</code> 为平移、旋转、缩放、颜色各建一个实例缓冲区，并在 WebGL2 后端启用。</p>' +
-        '<p><strong>看懂这段代码：</strong>输入是 N 个实例的平移/旋转/缩放/颜色数组。步骤是：① 把平移数组上传到缓冲，用 <code>vertexAttribPointer</code> 描述格式，再用 <code>vertexAttribDivisor(loc, 1)</code> 标记“每实例读一次”；② 旋转、缩放、颜色重复同样的操作；③ 最后调用 <code>drawArraysInstanced</code>，一次画 N 个实例。输出是 1 次 draw call 画出 N 个物体。</p>' +
+        '<h4>4. 阴影：WebGPU 的 GpuShadowMap</h4>' +
+        '<p><strong>看懂这段代码：</strong>WebGPU 的阴影图不是深度纹理，而是一张 <code>r32float</code> 颜色目标（这样主着色器可以用普通 <code>texture_2d&lt;f32&gt;</code> 绑定，再用 <code>textureLoad</code> 做整数采样）。光源顶点着色器先算 GL 约定的光源裁剪坐标 <code>p</code>，然后翻转 <code>p.y</code> 并把 <code>p.z * 0.5 + p.w * 0.5</code> 写入 WebGPU clip 空间 [0,w]，于是光栅化后的 <code>@builtin(position).z</code> 正好等于主 Pass 里 <code>ndc.z * 0.5 + 0.5</code> 得到的深度；片元着色器把 <code>position.z</code> 写进红色通道。静态投影体（<code>staticContent</code>）会把世界坐标缓冲常驻 GPU。</p>' +
         '</div>' +
-        T.code(INSTANCED_SRC, { file: 'packages/gfx/src/renderer/gl/instanced.ts', lines: '127-152 (trimmed)', title: 'InstancedRenderer.flush()' }) +
+        T.code(GPU_SHADOW_SRC, { file: 'packages/gfx/src/renderer/gpu/shadow.ts', lines: '26-53 (trimmed)', title: 'GpuShadowMap：翻转 Y 与 z 重映射' }) +
 
         '<div class="prose">' +
-        '<h4>5. WebGPU：Frame 统一缓冲布局</h4>' +
+        '<h4>5. 实例化：每实例属性缓冲</h4>' +
+        '<p><strong>通用概念：</strong>实例化的关键是 <code>vertexAttribDivisor(loc, 1)</code>：它告诉 GPU 这个属性不是每个顶点前进一次，而是每个实例前进一次。基础几何的 <code>a_position</code> 保持 divisor 0，于是同一个三角形/立方体被画 N 次，每次读取不同的平移、旋转、缩放和颜色。<strong>gfx 的实现：</strong><code>InstancedRenderer</code> 为平移、旋转、缩放、颜色各建一个实例缓冲区，并在 WebGL2 后端启用；<code>setBaseGeometry()</code> 保存 <code>baseVertexCount</code>，最终 <code>drawArraysInstanced(..., this.baseVertexCount, count)</code> 中的顶点数来自它。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是 N 个实例的平移/旋转/缩放/颜色数组。步骤是：① 把平移数组上传到缓冲，用 <code>vertexAttribPointer</code> 描述格式，再用 <code>vertexAttribDivisor(loc, 1)</code> 标记“每实例读一次”；② 旋转、缩放、颜色重复同样的操作；③ 最后调用 <code>drawArraysInstanced</code>，一次画 N 个实例。输出是 1 次 draw call 画出 N 个物体。</p>' +
+        '</div>' +
+        T.code(INSTANCED_SRC, { file: 'packages/gfx/src/renderer/gl/instanced.ts', lines: '130-154 (trimmed)', title: 'InstancedRenderer.flush()' }) +
+
+        '<div class="prose">' +
+        '<h4>6. WebGPU：Frame 统一缓冲布局</h4>' +
         '<p><strong>通用概念：</strong>WebGPU 没有全局 uniform，所有 uniform 必须打包进 uniform buffer，并按 WGSL 的地址空间对齐规则布局（例如 vec3 对齐到 16 字节）。<strong>gfx 的实现：</strong>把整帧共享的数据放进一个 304 字节的 <code>Frame</code> 块，JS 侧用 <code>FRAME_LAYOUT</code> 记录每个字段的字节偏移，WGSL 侧用同名 <code>struct Uniforms</code> 声明。两边必须严格对齐——这也是 <code>webgpu-shaders.test.ts</code> 要断言偏移的原因。</p>' +
         '<p><strong>看懂这段代码：</strong><code>FRAME_LAYOUT</code> 是 JS 侧的“内存地图”：每个字段占多少字节、从第几个字节开始（例如 <code>view</code> 在 0，<code>projection</code> 在 64，<code>shadowMatrix</code> 在 176）。<code>ENGINE_UNIFORMS_WGSL</code> 是 WGSL 侧的同一张地图，用 <code>struct Uniforms</code> 按相同顺序声明字段。CPU 每帧按偏移把数据写进 304 字节的 buffer，GPU 按 struct 读出来；两边偏移必须一致，否则 GPU 会读到错位的数据。</p>' +
         '</div>' +
         T.code(FRAME_LAYOUT_SRC, { file: 'packages/gfx/src/renderer/gpu/shaders.ts', lines: '45-73 (trimmed)', title: 'FRAME_LAYOUT' }) +
-        T.code(WGSL_UNIFORMS_SRC, { file: 'packages/gfx/src/renderer/gpu/shaders.ts', lines: '130-157 (trimmed)', title: 'ENGINE_UNIFORMS_WGSL' }) +
+        T.code(WGSL_UNIFORMS_SRC, { file: 'packages/gfx/src/renderer/gpu/shaders.ts', lines: '143-181 (trimmed)', title: 'ENGINE_UNIFORMS_WGSL' }) +
 
         '<div class="prose">' +
         '<h3>如何选择：六条通道的决策表</h3>' +
@@ -1270,7 +1329,7 @@
         '</div>' +
 
         '<div class="callout tip"><div class="callout-title">读源码的顺序</div>' +
-        '<p>遇到约定差异时，先查规范（WebGL/WebGL2、GLSL ES、WebGPU/WGSL、OpenGL 约定），再看 gfx 的实现。建议按这个顺序读源码：<code>renderer/base.ts</code>（接口、批处理、暂存）→ <code>renderer/gl/index.ts</code>（真正的 GL 调用）→ <code>renderer/gl/shader.ts</code>（默认着色器）→ 再按需读 <code>post.ts</code> / <code>shadow.ts</code> / <code>instanced.ts</code> / <code>gpu/</code>。先看接口，再看实现，不容易迷路。</p></div>' +
+        '<p>遇到约定差异时，先查规范（WebGL/WebGL2、GLSL ES、WebGPU/WGSL、OpenGL 约定），再看 gfx 的实现。建议按这个顺序读源码：<code>renderer/base.ts</code>（接口、批处理、暂存）→ <code>renderer/gl/index.ts</code>（真正的 GL 调用）→ <code>renderer/gl/shader.ts</code>（默认着色器）→ 再按需读 <code>post-types.ts</code>、<code>gl/post.ts</code>、<code>gpu/post.ts</code>、<code>gl/shadow.ts</code>、<code>gpu/shadow.ts</code> / <code>instanced.ts</code> / <code>gpu/</code>。先看接口，再看实现，不容易迷路。</p></div>' +
 
         '<div class="prose">' +
         '<h3>术语表</h3>' +
@@ -1290,9 +1349,9 @@
         '<div class="summary"><h4>本章要点</h4><ul>' +
         '<li>标准优先：NDC z（WebGL/OpenGL [-1,1] / WebGPU [0,1]）、纹理原点（WebGL 左下 / WebGPU 左上）、sRGB 分段曲线、标准混合方程都是规范约定；gfx 的具体选择（中心原点 y 向上、1/1.15 gamma lift、WebGL1 冻结等）是实现细节。</li>' +
         '<li>主线之外有六条 gfx 第二通道：材质、后处理、阴影、实例化、密封快车道、WebGPU；它们都是显式开启的。</li>' +
-        '<li>材质 = 自定义着色器 + 渲染器自动填充的 14 个内置 uniform（+ 4 个阴影 uniform）；gfx 入口是 <code>createMaterial</code> / <code>drawMaterial</code> / <code>releaseMaterial</code>，组件层是 <code>&lt;material&gt;</code>。</li>' +
-        '<li>后处理 = 场景先画到离屏 HDR 目标，再用全屏 pass 合成；gfx 的 <code>PostPipeline</code> 是 opt-in，GL 后端要求 WebGL2；<code>PostFrameInfo</code> 提供本帧 <code>shadowMap</code>/<code>shadowMatrix</code>。</li>' +
-        '<li>阴影 = 光源视角深度图 + PCF；gfx 默认每两帧更新一次阴影图，<code>setShadowMapSize()</code> 可调 256..4096，材质可用 <code>castShadow</code> + <code>SCENE_SHADOW_GLSL</code> 接入；实例化 = 每实例属性缓冲 + <code>drawArraysInstanced</code> / <code>drawElementsInstanced</code>。</li>' +
+        '<li>材质 = 自定义着色器 + 渲染器自动填充的 16 个内置 uniform（+ 4 个阴影 uniform）；gfx 入口是 <code>createMaterial</code> / <code>drawMaterial</code> / <code>releaseMaterial</code>，组件层是 <code>&lt;material&gt;</code>。</li>' +
+        '<li>后处理 = 场景先画到离屏 HDR 目标，再用全屏 pass 合成；后端无关契约在 <code>renderer/post-types.ts</code>，GL（要求 WebGL2）与 WebGPU（<code>renderer/gpu/post.ts</code>）都实现同一套 <code>PostContext</code>/<code>PostPipeline</code>；<code>PostFrameInfo</code> 提供本帧 <code>shadowMap</code>/<code>shadowMatrix</code>；<code>readPixel()</code> 在 WebGPU 上异步、落后一帧。</li>' +
+        '<li>阴影 = 光源视角深度图 + PCF；gfx 默认每两帧更新一次阴影图，<code>setShadowMapSize()</code> 可调 256..4096，材质可用 <code>castShadow</code> + <code>SCENE_SHADOW_GLSL</code> 接入；WebGPU 的 <code>GpuShadowMap</code> 用 <code>r32float</code> 颜色目标并在阴影 Pass 里翻转 Y / 重映射 z；实例化 = 每实例属性缓冲 + <code>baseVertexCount</code> 顶点数 + <code>drawArraysInstanced</code> / <code>drawElementsInstanced</code>。</li>' +
         '<li>密封快车道 = gfx 的 <code>beginMesh</code> / <code>endMesh</code> 直接写暂存区；WebGPU 后端复用 <code>Renderer</code> 基类，WGSL + 单一 Frame UBO。</li>' +
         '<li>Bloom 的本质：亮部提取 → 可分离模糊 → 合成；阈值决定“多亮才发光”，强度决定“叠加多少”。</li>' +
         '</ul></div>'
@@ -2230,7 +2289,7 @@
           uniReadoutEl.innerHTML =
             '<span class="kv"><span class="k">当前数据包</span><span class="v good">' + UNI_STEPS[step] + '</span></span>' +
             '<span class="kv"><span class="k">用户 uniform</span><span class="v">baseColor · metallic ' + T.fmt(uniState.metallic, 2) + ' · roughness ' + T.fmt(uniState.roughness, 2) + '</span></span>' +
-            '<span class="kv"><span class="k">内置 uniform</span><span class="v">14 个 + 4 个阴影</span></span>' +
+            '<span class="kv"><span class="k">内置 uniform</span><span class="v">16 个 + 4 个阴影</span></span>' +
             '<span class="kv"><span class="k">draw call</span><span class="v">1</span></span>';
           if (uniCaptionEl) uniCaptionEl.textContent = UNI_STEPS[step];
         }

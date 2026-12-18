@@ -177,7 +177,12 @@ void main() {
 @group(0) @binding(2) var u_tex1: texture_2d<f32>;
 @group(0) @binding(3) var u_tex2: texture_2d<f32>;
 @group(0) @binding(4) var u_tex3: texture_2d<f32>;
-@group(0) @binding(5) var u_sampler: sampler;
+// Per-slot samplers (the full engine block also binds shadow/speckle
+// textures and samplers between these; trimmed for this snippet).
+@group(0) @binding(5) var u_sampler0: sampler;
+@group(0) @binding(8) var u_sampler1: sampler;
+@group(0) @binding(9) var u_sampler2: sampler;
+@group(0) @binding(10) var u_sampler3: sampler;
 
 struct VsIn {
   @location(0) position: vec2<f32>,
@@ -207,16 +212,23 @@ struct FsIn {
 
 @fragment
 fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
-  // textureSampleLevel (not textureSample): WGSL only allows textureSample
-  // from uniform control flow, and the texIdx branch is non-uniform.
+  // WGSL only allows implicit-derivative textureSample in uniform control
+  // flow; the flat texIdx branch is non-uniform. Take the derivatives once
+  // (uniform) and sample with textureSampleGrad so each slot's sampler still
+  // selects the right mip level.
+  let dx = dpdx(input.texCoord);
+  let dy = dpdy(input.texCoord);
+  var base: vec4<f32>;
   if (input.texIdx == 0) {
-    return textureSampleLevel(u_tex0, u_sampler, input.texCoord, 0.0);
+    base = textureSampleGrad(u_tex0, u_sampler0, input.texCoord, dx, dy);
   } else if (input.texIdx == 1) {
-    return textureSampleLevel(u_tex1, u_sampler, input.texCoord, 0.0);
+    base = textureSampleGrad(u_tex1, u_sampler1, input.texCoord, dx, dy);
   } else if (input.texIdx == 2) {
-    return textureSampleLevel(u_tex2, u_sampler, input.texCoord, 0.0);
+    base = textureSampleGrad(u_tex2, u_sampler2, input.texCoord, dx, dy);
+  } else {
+    base = textureSampleGrad(u_tex3, u_sampler3, input.texCoord, dx, dy);
   }
-  return textureSampleLevel(u_tex3, u_sampler, input.texCoord, 0.0);
+  return base;
 }`;
 
   var MULTI_GLSL3 = `#version 300 es
@@ -489,47 +501,63 @@ void main() {
 
   var EX_TEXTURE_OPTIONS = [
     "export interface TextureOptions {",
-    "  wrapS?: number      // U 轴环绕，默认 CLAMP_TO_EDGE",
-    "  wrapT?: number      // V 轴环绕，默认 CLAMP_TO_EDGE",
-    "  minFilter?: number  // 缩小过滤，默认 NEAREST",
-    "  magFilter?: number  // 放大过滤，默认 NEAREST",
-    "  /** WebGL2 上传为 SRGB8_ALPHA8，采样时硬件解码到线性 */",
+    "  /** Wrap mode for S (U) axis. Defaults to CLAMP_TO_EDGE. */",
+    "  wrapS?: number",
+    "  /** Wrap mode for T (V) axis. Defaults to CLAMP_TO_EDGE. */",
+    "  wrapT?: number",
+    "  /** Minification filter. Defaults to NEAREST. */",
+    "  minFilter?: number",
+    "  /** Magnification filter. Defaults to NEAREST. */",
+    "  magFilter?: number",
+    "  /**",
+    "   * Decode the bitmap from sRGB to linear when sampling (WebGL2 uploads it as",
+    "   * `SRGB8_ALPHA8`). Use for colour textures in a `colorSpace: 'srgb'` scene —",
+    "   * the renderer then writes the sRGB curve back out, so the texture round-trips",
+    "   * instead of being brightened twice.",
+    "   */",
     "  srgb?: boolean",
     "}",
   ].join('\n');
 
   var EX_CREATE_TEXTURE = [
     "export function createTexture(gl, source, options?) {",
-    "  // ... 按 (gl, source, options) 查缓存",
+    "  // 按 (gl context, source, options) 查缓存；命中后用 gl.isTexture 校验",
     "  const texture = gl.createTexture()",
     "  gl.bindTexture(gl.TEXTURE_2D, texture)",
-    "  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)",
-    "  // WebGL2 可用 SRGB8_ALPHA8 在硬件里解码 sRGB",
+    "  // pixelStore 是上下文全局状态：上传前显式归一化，结束后恢复旧值",
+    "  gl.pixelStorei(UNPACK_FLIP_Y, false)",
+    "  gl.pixelStorei(UNPACK_PREMULTIPLY_ALPHA, false)",
+    "  gl.pixelStorei(UNPACK_COLORSPACE_CONVERSION, PIXEL_STORE_NONE)",
+    "  // WebGL2 可按 srgb 选项上传 SRGB8_ALPHA8 在硬件里解码；WebGL1 保持 RGBA",
     "  const internalFormat = options?.srgb && gl.SRGB8_ALPHA8 ? gl.SRGB8_ALPHA8 : gl.RGBA",
-    "  // ... 原始像素 / 压缩块 / 位图源分支",
+    "  // 源类型分支：RawPixelSource（直接字节）/ CompressedTextureSource / 位图源",
     "  gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, gl.RGBA, gl.UNSIGNED_BYTE, source)",
     "  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, options?.wrapS ?? gl.CLAMP_TO_EDGE)",
     "  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, options?.wrapT ?? gl.CLAMP_TO_EDGE)",
-    "  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, options?.minFilter ?? gl.NEAREST)",
     "  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, options?.magFilter ?? gl.NEAREST)",
-    "  // ... 使用 mipmap 过滤器时调用 generateMipmap + 各向异性过滤",
+    "  // mipmap 过滤器：位图/原始像素可生成时 generateMipmap + 各向异性（≤16×）；",
+    "  // WebGL1 NPOT 或只有单级的压缩纹理无法满足 mipmap，minFilter 回退为非 mip 过滤",
+    "  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter)",
+    "  // finally: 恢复调用前的 pixelStore 状态",
     "  gl.bindTexture(gl.TEXTURE_2D, null)",
     "  return texture",
     "}",
   ].join('\n');
 
   var EX_TEX_INDEX = [
-    "// a_texIndex 在 VAO 里始终启用：多纹理组上传后，",
-    "// 下一个单纹理组必须把索引重新清零，否则会采样未绑定的纹理单元。",
+    "// Single-texture groups use the dedicated all-zero texIndex buffer",
+    "// (baked into their VAO), so a previous multi-texture draw's non-zero",
+    "// slot indices can never be sampled. Only multi-texture groups upload",
+    "// the transform loop's slot indices.",
     "if (textures.length > 1) {",
     "  gl.bindBuffer(gl.ARRAY_BUFFER, this.texIndexBuffer)",
     "  gl.bufferSubData(gl.ARRAY_BUFFER, 0, texIndices.subarray(0, totalVertices))",
-    "  this.texIndexStale = true",
-    "} else if (this.texIndexStale) {",
-    "  gl.bindBuffer(gl.ARRAY_BUFFER, this.texIndexBuffer)",
-    "  gl.bufferSubData(gl.ARRAY_BUFFER, 0, texIndices.subarray(0, totalVertices))",
-    "  this.texIndexStale = false",
     "}",
+    "",
+    "// getVao(): single-texture/sealed groups read the all-zero buffer",
+    "gl2.bindBuffer(gl2.ARRAY_BUFFER, zeroTexIndex ? this.texIndexZeroBuffer : this.texIndexBuffer)",
+    "gl2.enableVertexAttribArray(this.texIndexLoc)",
+    "gl2.vertexAttribPointer(this.texIndexLoc, 1, gl2.FLOAT, false, 0, 0)",
   ].join('\n');
 
   var EX_BIND_UNITS = [
@@ -801,7 +829,7 @@ void main() {
         '<div class="callout tip"><div class="callout-title">坐标原点：标准约定 vs gfx 的处理</div>' +
         '<p><strong>标准约定：</strong>WebGL / OpenGL 的纹理坐标原点在<strong>左下角</strong>（<code>v=0</code> 在底部，<code>v=1</code> 在顶部）；WebGPU 的纹理坐标原点在<strong>左上角</strong>（<code>v=0</code> 在顶部）。而图片（<code>HTMLImageElement</code> / <code>Canvas</code>）本身是左上角原点。</p>' +
         '<p><strong>WebGL 上传：</strong><code>UNPACK_FLIP_Y_WEBGL</code>（上传时是否上下翻转图片）默认是 <code>false</code>，所以图片的第一行（顶部）会被放到纹理内存的第一行，也就是 <code>v=0</code>。如果按 OpenGL 习惯把 <code>v=0</code> 给四边形底部，图片就会上下颠倒；标准做法是上传时设 <code>UNPACK_FLIP_Y_WEBGL = true</code>，或者在 UV 里把 V 翻转。</p>' +
-        '<p><strong>gfx 的实现：</strong><code>createTexture</code> 只设置了 <code>UNPACK_PREMULTIPLY_ALPHA_WEBGL = false</code>，没有设置 flip。因此 gfx 的 UV 约定是 <code>v=0</code> 对应图片顶部（左上角原点），与 WebGPU 和图片像素坐标一致。这是 gfx 的实现选择，不是 WebGL 标准的通用规则。下面的演示按这个约定把 <code>(0,0)</code> 给四边形的左上角。</p></div>' +
+        '<p><strong>gfx 的实现：</strong><code>createTexture</code> 上传前显式归一化上下文全局的 pixelStore 状态：<code>UNPACK_FLIP_Y_WEBGL = false</code>、<code>UNPACK_PREMULTIPLY_ALPHA_WEBGL = false</code>、<code>UNPACK_COLORSPACE_CONVERSION_WEBGL = NONE</code>，结束后在 <code>finally</code> 里恢复调用前的值。因此 gfx 的 UV 约定是 <code>v=0</code> 对应图片顶部（左上角原点），与 WebGPU 和图片像素坐标一致。这是 gfx 的实现选择，不是 WebGL 标准的通用规则。下面的演示按这个约定把 <code>(0,0)</code> 给四边形的左上角。</p></div>' +
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">动画</span><h3>纹理上传：图片的哪一行变成 v=0</h3><span class="demo-hint">UNPACK_FLIP_Y_WEBGL</span></div>' +
         '<div class="demo-body">' +
@@ -818,7 +846,7 @@ void main() {
         '<ul>' +
         '<li><code>NEAREST</code>：取最近 texel 的中心。像素风、边缘硬，放大后能看到方块。</li>' +
         '<li><code>LINEAR</code>：取周围 4 个 texel 做双线性加权平均。平滑，但放大后会模糊。</li>' +
-        '<li>缩小（minification）时标准做法是使用 <strong>mipmap</strong>：预先为纹理生成一系列逐级减半的层级（<code>generateMipmap</code>），缩小采样时按屏幕像素覆盖率在相邻层级之间选择或插值（<code>NEAREST_MIPMAP_NEAREST</code>、<code>LINEAR_MIPMAP_LINEAR</code> 等），避免远处纹理闪烁。gfx 的 <code>createTexture</code> 在检测到 mipmap 过滤器时会调用 <code>generateMipmap</code>（位图源和原始像素源都支持），并尝试开启各向异性过滤。</li>' +
+        '<li>缩小（minification）时标准做法是使用 <strong>mipmap</strong>：预先为纹理生成一系列逐级减半的层级（<code>generateMipmap</code>），缩小采样时按屏幕像素覆盖率在相邻层级之间选择或插值（<code>NEAREST_MIPMAP_NEAREST</code>、<code>LINEAR_MIPMAP_LINEAR</code> 等），避免远处纹理闪烁。gfx 的 <code>createTexture</code> 在检测到 mipmap 过滤器时：位图源与 <code>RawPixelSource</code> 走 <code>generateMipmap</code>；<code>CompressedTextureSource</code> 直接上传各级压缩 mip 块。WebGL1 的 NPOT 纹理或只有单级的压缩纹理无法满足 mipmap 时会回退到等价的非 mipmap 过滤器，避免纹理不完整；生成成功后开启各向异性过滤（最多 16×）。</li>' +
         '</ul>' +
         SAMPLING_DIAGRAM +
         MIPMAP_DIAGRAM +
@@ -832,28 +860,29 @@ void main() {
         '<p><strong>gfx 的默认值</strong>是 <code>NEAREST</code> + <code>CLAMP_TO_EDGE</code>（像素风精灵的默认值）；需要平滑或重复时通过 <code>TextureOptions</code> 覆盖。</p>' +
         '<h4>sRGB 纹理与输出</h4>' +
         '<p><strong>标准颜色科学：</strong>sRGB 是显示用的非线性传递函数（分段曲线：低值段近似线性，高值段是约 2.4 次幂），渲染应在<strong>线性光</strong>空间进行。标记为 sRGB 的纹理在采样时由硬件解码到线性（WebGL2 的 <code>SRGB8_ALPHA8</code>、WebGPU 的 <code>rgba8unorm-srgb</code>），最终输出再编码回 sRGB。</p>' +
-        '<p><strong>gfx 的实现：</strong><code>TextureOptions.srgb</code> 在 WebGL2 上把内部格式设为 <code>SRGB8_ALPHA8</code>，硬件采样时解码到线性；WebGL1 没有 sRGB 纹理格式，保持线性上传。输出端，gfx 的默认片元着色器使用 ACES 色调映射 + <code>1/1.15</code> 的 gamma lift；只有设置 <code>colorSpace: \'srgb\'</code> 时才写出标准 sRGB 曲线。这是 gfx 的实现选择，不是通用规则。</p>' +
+        '<p><strong>gfx 的实现：</strong><code>TextureOptions.srgb</code> 在 WebGL2 上把内部格式设为 <code>SRGB8_ALPHA8</code>，硬件采样时解码到线性；WebGPU 后端则上传为 <code>rgba8unorm-srgb</code>。WebGL1 没有 sRGB 纹理格式，保持线性上传（冻结路径）。输出端，gfx 的默认片元着色器使用 ACES 色调映射 + <code>1/1.15</code> 的 gamma lift；只有设置 <code>colorSpace: \'srgb\'</code> 时才写出标准 sRGB 曲线。这是 gfx 的实现选择，不是通用规则。</p>' +
         '<div class="callout warn"><div class="callout-title">WebGL1 的 POT 限制与 gfx 的策略</div>' +
         '<p><strong>标准：</strong>WebGL1 要求 <code>REPEAT</code> 和 mipmap 使用 2 的幂（POT）尺寸的纹理；WebGL2 取消了这一限制。演示里的纹理是 128×128，所以两种上下文都能重复。</p>' +
         '<p><strong>gfx 的策略：</strong>gfx 把 WebGL1 路径视为冻结的兼容路径，优先使用 WebGL2；这是 gfx 的工程策略，不是 WebGL 标准的规定。</p></div>' +
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是纹理选项；<code>wrapS</code> / <code>wrapT</code> 决定 U / V 超出 0..1 怎么处理，<code>minFilter</code> / <code>magFilter</code> 决定缩小 / 放大时怎么取色，<code>srgb</code> 决定是否在采样时把 sRGB 解码到线性。输出是传给 <code>createTexture</code> 的配置。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是纹理选项；<code>wrapS</code> / <code>wrapT</code> 决定 U / V 超出 0..1 怎么处理，<code>minFilter</code> / <code>magFilter</code> 决定缩小 / 放大时怎么取色，<code>srgb</code> 决定是否在采样时把 sRGB 解码到线性。输出是传给 <code>createTexture</code> 的配置；缓存键也包含这些选项与 <code>srgb</code>，同一个源可用不同采样状态分别上传。</p>' +
         '</div>' +
         T.code(EX_TEXTURE_OPTIONS, {
           file: 'packages/gfx/src/utils.ts',
-          lines: '303-319',
+          lines: '523-538',
           title: '纹理采样选项',
         }) +
 
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是 GL 上下文、图片源和选项；先创建并绑定纹理，设置不预乘 alpha（<code>UNPACK_PREMULTIPLY_ALPHA_WEBGL = false</code>），按 <code>srgb</code> 选项选内部格式，用 <code>texImage2D</code> 上传像素，再用 <code>texParameteri</code> 设置环绕和过滤，最后解绑并返回纹理对象。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是 GL 上下文、图片源和选项；先按 <code>(gl 上下文, source, 采样选项)</code> 查缓存（复用前用 <code>gl.isTexture</code> 校验句柄），未命中才创建并绑定纹理。上传前把 <code>UNPACK_FLIP_Y_WEBGL</code> / <code>UNPACK_PREMULTIPLY_ALPHA_WEBGL</code> / <code>UNPACK_COLORSPACE_CONVERSION_WEBGL</code> 归一化为 <code>false / false / NONE</code>，按 <code>srgb</code> 选项选内部格式，按源类型用 <code>texImage2D</code>（位图 / <code>RawPixelSource</code>）或 <code>compressedTexImage2D</code>（压缩块逐级）上传，再用 <code>texParameteri</code> 设置环绕和过滤；检测到 mipmap 过滤器时按能力生成 mipmap 并尝试开启各向异性过滤，最后在 <code>finally</code> 恢复 pixelStore 状态、解绑并返回纹理对象。</p>' +
+        '<p><strong>纹理缓存与删除：</strong>缓存按 GL 上下文隔离，键是源对象 + 采样选项；<code>renderer.deleteTexture()</code> 删除 GL 纹理后，<code>createTexture</code> 下次复用前用 <code>isTexture</code> 发现句柄失效并清除条目。宿主没有 <code>isTexture</code> 时，<code>createTexture</code> 会 hook <code>gl.deleteTexture</code> 来清理缓存；<code>utils.ts</code> 也导出 <code>invalidateTextureCache()</code> / <code>deleteCachedTexture()</code> 供显式失效。WebGPU 后端同样为每个源的采样选项维护缓存，并在 <code>deleteTexture</code> 时清理引用该纹理的缓存与 bind group。</p>' +
         '</div>' +
         T.code(EX_CREATE_TEXTURE, {
           file: 'packages/gfx/src/utils.ts',
-          lines: '328-404',
-          title: 'createTexture：上传 + 采样参数',
+          lines: '601-725 (trimmed)',
+          title: 'createTexture：缓存、上传、采样参数与 mipmap',
         }) +
 
         '<div class="prose">' +
@@ -867,14 +896,14 @@ void main() {
           webgl2: UV_GLSL3,
           webgl1: UV_GLSL1,
           note: '<strong>实时演示：</strong>使用 WebGL1 · GLSL ES 1.00 版本（同一份源码在 WebGL2 上下文里也能运行）。<br>' +
-            '<strong>纹理坐标原点：</strong>标准 WebGL / OpenGL 的纹理原点在左下角（<code>v=0</code> 在底部），WebGPU 在左上角（<code>v=0</code> 在顶部），图片本身是左上角原点。WebGL 上传图片时默认不翻转 Y，所以图片顶行落在 <code>v=0</code>；gfx 没有设置 <code>UNPACK_FLIP_Y_WEBGL</code>，因此 gfx 的 UV 约定是 <code>v=0</code> 对应图片顶部（左上角原点），与 WebGPU 一致。演示按这个约定把 <code>(0,0)</code> 给四边形左上角。<br>' +
+            '<strong>纹理坐标原点：</strong>标准 WebGL / OpenGL 的纹理原点在左下角（<code>v=0</code> 在底部），WebGPU 在左上角（<code>v=0</code> 在顶部），图片本身是左上角原点。WebGL 上传图片时默认不翻转 Y，所以图片顶行落在 <code>v=0</code>；gfx 的 <code>createTexture</code> 显式设置 <code>UNPACK_FLIP_Y_WEBGL = false</code>（并恢复旧值），因此 gfx 的 UV 约定是 <code>v=0</code> 对应图片顶部（左上角原点），与 WebGPU 一致。演示按这个约定把 <code>(0,0)</code> 给四边形左上角。<br>' +
             '<strong>WebGPU：</strong>纹理和采样器是分开的绑定（<code>@group(0) @binding(1)</code> 纹理、<code>@binding(2)</code> 采样器），采样用 <code>textureSample</code>；WGSL 要求 <code>textureSample</code> 在统一控制流中调用，所以它放在 <code>showGrid</code> 分支之前。WebGPU 的 NDC z 范围是 <code>[0, 1]</code>，WebGL / OpenGL 是 <code>[-1, 1]</code>，投影矩阵需要按后端调整。WebGPU 的 uniform 打包在 <code>Uniforms</code> 结构体（uniform buffer）里，WebGL2 / WebGL1 使用独立的 uniform 变量。<br>' +
             '<strong>WebGL2：</strong>用 <code>texture()</code> 和 <code>out vec4 fragColor</code>；<code>layout(location = ...)</code> 显式指定顶点属性位置。<br>' +
             '<strong>WebGL1：</strong>用 <code>attribute</code>/<code>varying</code>、<code>texture2D()</code> 和 <code>gl_FragColor</code>；没有 <code>layout(location)</code>，属性位置由链接器分配。',
         }) +
 
         '<div class="callout"><div class="callout-title">标准 vs gfx：NDC 与 2D 相机</div>' +
-        '<p><strong>NDC：</strong>WebGL / OpenGL 的裁剪空间经过透视除法后，NDC 的 x、y、z 都在 <code>[-1, 1]</code>；WebGPU 的 NDC x、y 在 <code>[-1, 1]</code>，但 z 在 <code>[0, 1]</code>。投影矩阵必须按后端调整 z 映射：gfx 的 GL 后端使用 <code>[-1, 1]</code>，WebGPU 后端适配到 <code>[0, 1]</code>。</p>' +
+        '<p><strong>NDC：</strong>WebGL / OpenGL 的裁剪空间经过透视除法后，NDC 的 x、y、z 都在 <code>[-1, 1]</code>；WebGPU 的 NDC x、y 在 <code>[-1, 1]</code>，但 z 在 <code>[0, 1]</code>。投影矩阵必须按后端调整 z 映射：gfx 的 GL 后端使用 <code>[-1, 1]</code>，WebGPU 后端在阴影 Pass 和材质前置 Pass 中显式重映射到 <code>[0, 1]</code>（主相机投影仍由共享的 <code>computeCameraMatrix</code> 生成）。</p>' +
         '<p><strong>2D 相机：</strong>Canvas 2D 和 DOM 使用左上角原点、y 向下；gfx 的 <code>computeCameraMatrix</code> 选择把世界原点放在画布中心、y 向上。这是 gfx 的 2D 相机约定，不是通用 2D 标准。下面的演示使用 <code>M4.camera2D(0, 0, 1, w, h)</code>，与 gfx 的 2D 相机一致。</p></div>' +
 
         '<div class="demo">' +
@@ -929,7 +958,7 @@ void main() {
         '<p><strong>标准做法：</strong>图集是跨 API 的通用技术；而“一次 draw call 绑定多张纹理”不是图形 API 的通用能力，而是批处理层的优化。标准混合由源/目标因子决定（Porter-Duff over、additive、multiply、screen 等）；gfx 的 <code>blendFuncSeparate</code> 映射是其中一种实现。</p>' +
         '<p><strong>gfx 的实现：</strong>批处理在 <code>Renderer.flush()</code> 里按 <code>mergedGroupKey</code>（混合模式、是否有纹理、premultiplied、skipTonemap、depthWrite 等）分组。WebGL2 的 <code>mergedGrouping</code> 为 true，<code>flushMerged</code> 会把连续的同 key 项合并，最多把 <code>MAX_TEXTURES_PER_DRAW = 4</code> 张不同纹理放进一次 draw call。</p>' +
         '<p><strong>gfx 的多纹理实现</strong>是“每顶点一个槽位索引”：顶点属性 <code>a_texIndex</code> 在顶点着色器里转成 <code>flat out int v_texIdx</code>（<code>flat</code> 表示不插值，整个三角形用同一个整数）；片元着色器声明 <code>uniform sampler2D u_tex[4]</code>，用 <code>if/else</code> 链按 <code>v_texIdx</code> 选槽位。GLSL ES 规范要求 sampler 数组使用常量索引（ANGLE 连循环索引都拒绝），所以必须展开成常量索引。初始化时 <code>uniform1iv(u_tex, [0,1,2,3])</code> 把 4 个槽位固定映射到纹理单元 0..3；绘制时 <code>activeTexture(TEXTURE0 + s)</code> + <code>bindTexture</code> 绑定每张纹理。</p>' +
-        '<p><code>texIndexBuffer</code> 的细节很值得一看：<code>a_texIndex</code> 在 VAO（Vertex Array Object，顶点数组对象，记录顶点属性绑定）里始终启用，如果单纹理组沿用上一次多纹理组留下的非零索引，就会去采样未绑定的纹理单元，出现错误颜色。代码用 <code>texIndexStale</code> 标记，在多纹理上传后让下一个单纹理组重新上传一次全 0 的索引。WebGL1 的 GLSL ES 1.00 没有 <code>flat</code> varying（整数索引会被插值），gfx 的 WebGL1 路径也不使用 sampler 数组；gfx 的 <code>mergedGrouping</code> 在 WebGL1 上为 false，按 <code>(texture, blendMode)</code> 连续段分组，每组一张纹理——这是 gfx 的 WebGL1 回退策略。</p>' +
+        '<p><code>texIndexBuffer</code> 的细节很值得一看：<code>a_texIndex</code> 在 VAO（Vertex Array Object，顶点数组对象，记录顶点属性绑定）里始终启用，如果单纹理组沿用上一次多纹理组留下的非零索引，就会去采样未绑定的纹理单元，出现错误颜色。gfx 的做法是给单纹理/密封组单独的 <code>texIndexZeroBuffer</code>（从不写入、初始化为全 0）：单纹理组和密封组的 VAO 直接引用这块全零缓冲，多纹理组的 VAO 才引用 <code>texIndexBuffer</code> 并在每次提交时上传槽位索引，因此不会再出现“跨组泄漏非零索引”。WebGL1 的 GLSL ES 1.00 没有 <code>flat</code> varying（整数索引会被插值），gfx 的 WebGL1 路径也不使用 sampler 数组；gfx 的 <code>mergedGrouping</code> 在 WebGL1 上为 false，按 <code>(texture, blendMode)</code> 连续段分组，每组一张纹理——这是 gfx 的 WebGL1 回退策略。</p>' +
         '<div class="grid-2">' +
         '<div class="card"><div class="card-tag">图集</div><h4>一张纹理 + 不同 UV</h4><p>把多张小图打包进一张大纹理，每个精灵用不同的 UV 矩形采样。纹理单元占用少，但需要打包。</p></div>' +
         '<div class="card"><div class="card-tag">多纹理</div><h4>多张纹理 + 每顶点槽位</h4><p>WebGL2 用 <code>u_tex[4]</code> + <code>a_texIndex</code> 把最多 4 张纹理合并进一次 draw call。不需要打包，但槽位有限。</p></div>' +
@@ -937,7 +966,7 @@ void main() {
         '</div>' +
 
         '<div class="prose">' +
-        '<p>多纹理合并的着色器在三个后端上差异最大：WebGL2 用 sampler 数组 + flat 整数索引；WebGPU 用 4 个独立 texture binding + <code>@interpolate(flat)</code> + <code>textureSampleLevel</code>；WebGL1 的 GLSL ES 1.00 没有 <code>flat</code> varying，gfx 的 WebGL1 路径退化为每次 draw 绑定一张纹理。</p>' +
+        '<p>多纹理合并的着色器在三个后端上差异最大：WebGL2 用 sampler 数组 + flat 整数索引；WebGPU 用 4 个独立 texture binding + 每槽位独立 sampler + <code>@interpolate(flat)</code> + <code>textureSampleGrad</code>；WebGL1 的 GLSL ES 1.00 没有 <code>flat</code> varying，gfx 的 WebGL1 路径退化为每次 draw 绑定一张纹理。</p>' +
         '</div>' +
 
         T.shaderTabs({
@@ -948,25 +977,25 @@ void main() {
           webgl1: MULTI_GLSL1,
           note: '<strong>实时演示：</strong>图集演示只绑定一张纹理，使用 WebGL1 · GLSL ES 1.00 版本；它在 WebGL1、WebGL2 和 WebGPU 上都能工作。<br>' +
             '<strong>标准背景：</strong>多纹理合并是 gfx 批处理层的优化，不是图形 API 的通用能力。WebGL2 用 <code>uniform sampler2D u_tex[4]</code> + 每顶点 <code>a_texIndex</code>（<code>flat out int v_texIdx</code>）把最多 4 张不同纹理合并进一次 draw call；GLSL ES 规范要求 sampler 数组使用常量索引，所以必须展开成常量索引的 if/else 链。<br>' +
-            '<strong>WebGPU：</strong>没有 sampler 数组；4 张纹理是 4 个独立的 <code>texture_2d&lt;f32&gt;</code> 绑定（<code>@binding(1..4)</code>），共用一个 <code>sampler</code>（<code>@binding(5)</code>）。整数索引必须标 <code>@interpolate(flat)</code>；分支里的采样用 <code>textureSampleLevel(..., 0.0)</code>，因为 WGSL 只允许在统一控制流中调用 <code>textureSample</code>。WebGPU 的 NDC z 范围是 <code>[0, 1]</code>，WebGL / OpenGL 是 <code>[-1, 1]</code>，投影矩阵需要按后端调整。WebGPU 的 <code>proj</code> 在 <code>Uniforms</code> 结构体里，WebGL2 / WebGL1 使用独立的 <code>uniform mat4 u_proj</code>。<br>' +
+            '<strong>WebGPU：</strong>没有 sampler 数组；4 张纹理是 4 个独立的 <code>texture_2d&lt;f32&gt;</code> 绑定（<code>@binding(1..4)</code>），每个槽位有自己的采样器绑定（<code>@binding(5)</code> / <code>8</code> / <code>9</code> / <code>10</code>，中间留出阴影与表面颗粒绑定），因为每张纹理可以有不同的 wrap/filter。整数索引必须标 <code>@interpolate(flat)</code>；分支里的采样用 <code>textureSampleGrad</code> + 在统一控制流里用 <code>dpdx</code>/<code>dpdy</code> 取一次导数，因为 WGSL 只允许在统一控制流中调用隐式导数的 <code>textureSample</code>，这样每个槽位仍能选对 mip 层级。WebGPU 的 NDC z 范围是 <code>[0, 1]</code>，WebGL / OpenGL 是 <code>[-1, 1]</code>，投影矩阵需要按后端调整。WebGPU 的 <code>proj</code> 在 <code>Uniforms</code> 结构体里，WebGL2 / WebGL1 使用独立的 <code>uniform mat4 u_proj</code>。<br>' +
             '<strong>WebGL1 回退：</strong>GLSL ES 1.00 没有 <code>flat</code> varying（整数索引会被插值），gfx 的 WebGL1 路径也不使用 sampler 数组。gfx 的 <code>mergedGrouping</code> 在 WebGL1 上为 false，<code>flush()</code> 按 <code>(texture, blendMode)</code> 连续段分组，每次 draw 只绑定一张纹理——多纹理合并退化为“每张纹理一次 draw call”。图集（一张纹理 + 不同 UV）不受影响。gfx 把 WebGL1 视为冻结的兼容路径，优先 WebGL2；这是 gfx 的策略，不是 WebGL 标准的规定。',
         }) +
 
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是这一组的纹理数量和顶点索引数组；多纹理组上传槽位索引并标记 <code>texIndexStale</code>，下一个单纹理组看到标记后重新上传全 0 索引，避免采样到未绑定的纹理单元。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是这一组的纹理数量和顶点索引数组；只有多纹理组才把槽位索引上传到 <code>texIndexBuffer</code>；VAO 创建时按 <code>zeroTexIndex</code> 选择 <code>texIndexZeroBuffer</code>（单纹理/密封组）或 <code>texIndexBuffer</code>（多纹理组），从绑定层面杜绝采样到未绑定的纹理单元。</p>' +
         '</div>' +
         T.code(EX_TEX_INDEX, {
           file: 'packages/gfx/src/renderer/gl/index.ts',
-          lines: '2015-2030',
-          title: 'texIndexBuffer：多纹理槽位索引的上传',
+          lines: '2161-2168, 2478-2482',
+          title: 'texIndexBuffer / texIndexZeroBuffer：槽位索引上传与 VAO 选择',
         }) +
 
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是这一组要用的纹理；WebGL2 把每张纹理依次绑定到纹理单元 0..n-1，WebGL1 只绑定单元 0；最后告诉着色器“这次绘制使用纹理”。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是这一组要用的纹理；WebGL2 把每张纹理依次绑定到纹理单元 0..n-1，WebGL1 只绑定单元 0；最后设置 <code>u_useTexture</code> 告诉着色器“这次绘制使用纹理”（<code>false</code> 时清零）。</p>' +
         '</div>' +
         T.code(EX_BIND_UNITS, {
           file: 'packages/gfx/src/renderer/gl/index.ts',
-          lines: '2074-2087',
+          lines: '2212-2228',
           title: '把组内纹理绑定到纹理单元 0..n-1',
         }) +
 
@@ -1002,8 +1031,8 @@ void main() {
         '<li><code>NEAREST</code> 取最近 texel，<code>LINEAR</code> 做双线性插值；<code>REPEAT</code> 平铺，<code>CLAMP_TO_EDGE</code> 夹边，<code>MIRRORED_REPEAT</code> 镜像重复；缩小用 mipmap。gfx 默认 <code>NEAREST</code> + <code>CLAMP_TO_EDGE</code>。</li>' +
         '<li>图集把多张小图放进一张纹理，用不同 UV 矩形采样，减少纹理切换；这是跨 API 的通用技术。</li>' +
         '<li>gfx 的多纹理批处理用 <code>u_tex[4]</code> + <code>a_texIndex</code> 把最多 4 张纹理合并进一次 draw call；WebGL1 回退为每组一张纹理。这是 gfx 的实现，不是通用 API 能力。</li>' +
-        '<li>sRGB 是分段传递函数，渲染应在线性光空间进行；gfx 的 <code>TextureOptions.srgb</code> 在 WebGL2 上用 <code>SRGB8_ALPHA8</code> 解码，默认输出用 ACES + <code>1/1.15</code> gamma lift，<code>colorSpace: \'srgb\'</code> 才写标准 sRGB 曲线。</li>' +
-        '<li>NDC z：WebGL / OpenGL 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；gfx 的 GL 后端用 <code>[-1, 1]</code>，WebGPU 后端适配。gfx 的 2D 相机把世界原点放在画布中心、y 向上，这是 gfx 的选择。</li>' +
+        '<li>sRGB 是分段传递函数，渲染应在线性光空间进行；gfx 的 <code>TextureOptions.srgb</code> 在 WebGL2 上用 <code>SRGB8_ALPHA8</code>、WebGPU 上用 <code>rgba8unorm-srgb</code> 解码，WebGL1 保持线性上传；默认输出用 ACES + <code>1/1.15</code> gamma lift，<code>colorSpace: \'srgb\'</code> 才写标准 sRGB 曲线。</li>' +
+        '<li>NDC z：WebGL / OpenGL 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；gfx 的 GL 后端用 <code>[-1, 1]</code>，WebGPU 后端在阴影与材质前置 Pass 中把 z 重映射到 <code>[0, 1]</code>（主相机投影仍来自共享的 <code>computeCameraMatrix</code>）。gfx 的 2D 相机把世界原点放在画布中心、y 向上，这是 gfx 的选择。</li>' +
         '</ul></div>'
       );
     },

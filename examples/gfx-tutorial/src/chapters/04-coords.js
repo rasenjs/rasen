@@ -179,7 +179,7 @@
         '<ol>' +
         '<li><strong>局部空间（local）</strong>：物体自己的坐标，例如一个矩形从 <code>(0, 0)</code> 到 <code>(w, h)</code>。乘上模型矩阵（平移 · 旋转 · 缩放）后进入世界空间。</li>' +
         '<li><strong>世界空间（world）</strong>：场景里所有物体共用的坐标系。乘上视图矩阵（相机）后进入视图空间；2D 相机的视图矩阵是单位矩阵。</li>' +
-        '<li><strong>裁剪空间（clip）</strong>：乘上投影矩阵后得到的位置，也就是顶点着色器写入 <code>gl_Position</code> 的值。GPU 会在这里做裁剪：<code>x, y, z ∈ [-w, w]</code> 之外的部分被切掉。</li>' +
+        '<li><strong>裁剪空间（clip）</strong>：乘上投影矩阵后得到的位置，也就是顶点着色器写入 <code>gl_Position</code> 的值。GPU 会在这里做裁剪：<code>x, y ∈ [-w, w]</code> 之外的部分被切掉（z 的裁剪范围随 API：OpenGL 为 <code>[-w, w]</code>，WebGPU 为 <code>[0, w]</code>）。</li>' +
         '<li><strong>NDC（归一化设备坐标）</strong>：把裁剪坐标的 <code>x, y, z</code> 都除以 <code>w</code>（透视除法），得到 <code>x, y ∈ [-1, 1]</code>。z 的范围取决于 API：WebGL/OpenGL 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>。正交投影的 <code>w</code> 恒为 1，所以裁剪空间和 NDC 只差一个 z 映射。</li>' +
         '<li><strong>屏幕空间（screen）</strong>：视口变换把 NDC 映射到像素坐标。注意 y 要翻转：NDC 的 y 向上，屏幕的 y 向下。</li>' +
         '</ol>' +
@@ -262,7 +262,7 @@
         '</svg>' +
         '<div class="diagram-caption">图 2-2 · 列主序存储：16 个浮点数按列排列，平移量位于 m[12..14]</div>' +
         '</div>' +
-        '<p>gfx 的 GL 后端使用 WebGL/OpenGL 的 NDC z <code>[-1, 1]</code> 约定；WebGPU 后端目前直接复用 <code>computeCameraMatrix</code> 的 OpenGL 风格投影矩阵，尚未做 <code>[0, 1]</code> 的 z 重映射，这是当前实现与 WebGPU 标准的一个差异。</p>' +
+        '<p>gfx 的 GL 后端使用 WebGL/OpenGL 的 NDC z <code>[-1, 1]</code> 约定；WebGPU 后端的主相机路径同样复用 <code>computeCameraMatrix</code> 的 OpenGL 风格投影矩阵，辅助通道（如平面反射预通道 <code>renderMaterialDrawsTo</code>）则通过 <code>toWebGpuClipProjection</code>（<code>packages/gfx/src/renderer/gpu/index.ts</code>）把裁剪空间 z 重映射到 WebGPU 的 <code>[0, 1]</code>（<code>z′ = 0.5·z + 0.5·w</code>）。</p>' +
         '</div>' +
 
         '<div class="prose">' +
@@ -326,9 +326,9 @@
         '<h3>源码对照：相机矩阵、局部矩阵与 ortho</h3>' +
         '<p>先看 2D 相机分支。gfx 的实现是 <code>computeCameraMatrix</code> 的 2D 分支：它把可见世界矩形直接交给 <code>Mat4x4f.ortho</code>，视图矩阵保持单位矩阵：</p>' +
         '</div>' +
-        T.code(CAMERA_EXCERPT, { file: 'packages/gfx/src/camera.ts', lines: '127-148', title: 'computeCameraMatrix · 2D 分支' }) +
+        T.code(CAMERA_EXCERPT, { file: 'packages/gfx/src/camera.ts', lines: '129-150', title: 'computeCameraMatrix · 2D 分支' }) +
         '<div class="prose">' +
-        '<p><code>Mat4x4f.ortho</code> 是标准的 OpenGL 正交投影矩阵形式，把 <code>[left, right] × [bottom, top] × [near, far]</code> 线性映射到 NDC 的 <code>[-1, 1]³</code>（WebGL/OpenGL 约定；WebGPU 的 z 范围是 <code>[0, 1]</code>，需要不同的投影矩阵）。gfx 的 WebGPU 后端目前直接复用这个 OpenGL 风格矩阵，尚未做 <code>[0, 1]</code> 的 z 重映射。矩阵里的两个平移项 <code>-(r+l)/(r-l)</code> 和 <code>-(t+b)/(t-b)</code> 正是用来把矩形中心移到原点的：</p>' +
+        '<p><code>Mat4x4f.ortho</code> 是标准的 OpenGL 正交投影矩阵形式，把 <code>[left, right] × [bottom, top] × [near, far]</code> 线性映射到 NDC 的 <code>[-1, 1]³</code>（WebGL/OpenGL 约定；WebGPU 的 z 范围是 <code>[0, 1]</code>，需要不同的投影矩阵）。gfx 的 WebGPU 后端主相机路径直接复用这个 OpenGL 风格矩阵，辅助通道用 <code>toWebGpuClipProjection</code> 把 z 重映射到 <code>[0, 1]</code>。矩阵里的两个平移项 <code>-(r+l)/(r-l)</code> 和 <code>-(t+b)/(t-b)</code> 正是用来把矩形中心移到原点的：</p>' +
         '</div>' +
         '<div class="formula">' +
         'x<sub>ndc</sub> = <span class="hl">2 / (r - l)</span> · x<sub>world</sub> <span class="hl2">- (r + l) / (r - l)</span><br>' +
@@ -391,17 +391,17 @@
         '</svg>' +
         '<div class="diagram-caption">图 2-3 · 正交投影：世界矩形 [-50, 50] × [-37.5, 37.5] → NDC → 屏幕像素 800×600（示例点 P (20, 15)）</div>' +
         '</div>' +
-        T.code(ORTHO_EXCERPT, { file: 'packages/math/src/mat4x4.ts', lines: '281-295', title: 'Mat4x4f.ortho' }) +
+        T.code(ORTHO_EXCERPT, { file: 'packages/math/src/mat4x4.ts', lines: '308-322', title: 'Mat4x4f.ortho' }) +
         '<div class="prose">' +
         '<p>最后是 <code>localMatrix</code>。gfx 的实现把 <code>T · Rx · Ry · Rz · S</code> 展开成闭式公式，直接按列主序填进 16 个浮点数；最后四个数 <code>tx, ty, tz, 1</code> 就是平移列（<code>m[12..15]</code>）：</p>' +
         '</div>' +
         T.code(LOCAL_MATRIX_EXCERPT, { file: 'packages/gfx/src/transform-stack.ts', lines: '56-108', title: 'localMatrix' }) +
         '<div class="prose">' +
-        '<p><code>TransformStack</code> 还提供 <code>currentMatrix()</code>（<code>packages/gfx/src/transform-stack.ts</code>），直接返回当前组合矩阵而不分配快照对象；<code>GfxNode.getCurrentMatrix()</code> 也暴露了同一能力。</p>' +
+        '<p><code>TransformStack</code> 还提供 <code>currentMatrix()</code>（<code>packages/gfx/src/transform-stack.ts</code>），直接返回当前组合矩阵而不分配快照对象；<code>GfxNode.getCurrentMatrix()</code> 也暴露了同一能力。2D 组件通过 <code>composeLocal2D</code> 把局部 <code>T·Rz·S</code> 乘到当前世界矩阵上（<code>M_parent · localMatrix(...)</code>），与 3D 组件的矩阵组合路径一致。</p>' +
         '</div>' +
 
         '<div class="summary"><h4>本章要点</h4><ul>' +
-        '<li>坐标空间链：局部 → 世界 → 视图 → 裁剪 → NDC → 屏幕；裁剪空间范围是 <code>[-w, w]</code>，透视除法后得到 NDC <code>[-1, 1]</code>（z 范围：WebGL/OpenGL 为 <code>[-1, 1]</code>，WebGPU 为 <code>[0, 1]</code>），视口变换会翻转 y。</li>' +
+        '<li>坐标空间链：局部 → 世界 → 视图 → 裁剪 → NDC → 屏幕；裁剪空间范围是 <code>x, y ∈ [-w, w]</code>（z：OpenGL/WebGL 为 <code>[-w, w]</code>，WebGPU 为 <code>[0, w]</code>），透视除法后得到 NDC <code>x, y ∈ [-1, 1]</code>（z 范围：WebGL/OpenGL 为 <code>[-1, 1]</code>，WebGPU 为 <code>[0, 1]</code>），视口变换会翻转 y。</li>' +
         '<li>WebGL/OpenGL 和 WGSL 默认列主序存储，平移量在 <code>m[12]</code>、<code>m[13]</code>、<code>m[14]</code>；DirectX/HLSL 等常用行主序。</li>' +
         '<li>2D 坐标系没有唯一标准：Canvas 2D / DOM 用左上角原点、y 向下。gfx 的实现选择中心原点、x 向右、y 向上，可见世界矩形是 <code>[cx ± W/(2·zoom)] × [cy ± H/(2·zoom)]</code>；旧示例按左上角原点写，已过时。</li>' +
         '<li>变换顺序 <code>T · R · S</code> 表示先缩放、再旋转、最后平移；矩阵乘法不可交换，顺序不同结果不同。</li>' +

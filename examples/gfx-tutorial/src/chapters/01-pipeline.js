@@ -103,7 +103,7 @@
     '<strong>实时演示：</strong>上面的 WebGL 三角形使用 <strong>WebGL1 · GLSL ES 1.00</strong> 版本（<code>attribute</code> / <code>varying</code> / <code>gl_FragColor</code>），它在 WebGL1 和 WebGL2 上下文中都能编译运行。' +
     '<br><strong>WebGL2 · GLSL ES 3.00：</strong>使用 <code>#version 300 es</code>、<code>in</code> / <code>out</code>、<code>layout(location = ...)</code> 和 <code>out vec4 fragColor</code>；语义与 ES 1.00 版本完全一致。WebGL2 也支持 UBO，但这个演示只有几个 uniform，直接用独立 uniform 更简单。' +
     '<br><strong>WebGPU · WGSL：</strong>顶点和片元写在同一个模块里，用 <code>@vertex</code> / <code>@fragment</code> 入口、<code>@builtin(position)</code>、<code>@location(n)</code> 传递数据；uniform 通过显式的 <code>@group(0) @binding(n)</code> 绑定，CPU 端需要创建对应的 bind group 和 uniform buffer。WGSL 没有 <code>gl_Position</code> / <code>gl_FragColor</code> 这类全局变量，而是通过结构体字段和返回值传递。' +
-    '<br><strong>NDC z 范围：</strong>WebGL/OpenGL 的 NDC z 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>。这个演示的顶点 z 固定为 0，落在两个范围内，所以同一份投影矩阵在两边都能显示；但真实场景的投影矩阵必须按目标 API 调整深度映射。' +
+    '<br><strong>NDC z 范围：</strong>WebGL/OpenGL 的 NDC z 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>。这个演示的顶点 z 固定为 0，落在两个范围内，所以同一份投影矩阵在两边都能显示；但真实场景的投影矩阵必须按目标 API 调整深度映射（gfx 的 WebGPU 后端在辅助材质渲染路径 <code>renderMaterialDrawsTo</code> 里用 <code>toWebGpuClipProjection</code> 做 <code>0.5z + 0.5w</code> 重映射）。' +
     '<br><strong>纹理坐标：</strong>这个演示不采样纹理；纹理坐标原点的差异见下方 gfx 默认着色器的说明。';
 
   // ---- real gfx default shaders: three backend versions (trimmed) ----
@@ -154,7 +154,13 @@
     'uniform vec3 u_fogColor;',
     'uniform float u_fogDensity;',
     'uniform bool u_useFog;',
-    'uniform bool u_useTonemap;',
+    'uniform bool u_fogPost;',
+    'uniform sampler2D u_shadowMap;',
+    'uniform mat4 u_shadowMatrix;',
+    'uniform bool u_useShadow;',
+    'uniform bool u_skipTonemap;',
+    '// 0 = no tone mapping, 1 = ACES, 2 = linear HDR (post owns the output)',
+    'uniform int u_useTonemap;',
     'uniform bool u_srgbOut;',
     'uniform float u_alphaCutoff;',
     '',
@@ -164,33 +170,50 @@
     '  float alpha = base.a * v_color.a;',
     '  if (u_alphaCutoff > 0.0 && alpha < u_alphaCutoff) discard;',
     '',
+    '  float shadowFactor = 1.0;',
+    '  if (u_useShadow) {',
+    '    vec4 sp = u_shadowMatrix * vec4(v_worldPos, 1.0);',
+    '    vec3 uvz = sp.xyz / sp.w * 0.5 + 0.5;',
+    '    // 3x3 PCF taps (omitted): shadowFactor = shadow / 9.0',
+    '  }',
+    '',
     '  if (u_useLighting) {',
     '    vec3 n = normalize(v_normal);',
     '    vec3 l = normalize(u_lightDir);',
     '    float diff = max(dot(n, l), 0.0);',
     '    vec3 hemi = mix(u_ground, u_ambient, 0.5 + 0.5 * n.y);',
-    '    // shadowFactor omitted in this excerpt (see full shader)',
-    '    color *= hemi + u_sun * diff;',
+    '    color *= hemi + u_sun * diff * shadowFactor;',
     '  }',
     '',
+    '  float fogFactor = 0.0;',
     '  if (u_useFog) {',
-    '    float fogFactor = clamp(1.0 - exp(-u_fogDensity * u_fogDensity * v_fogDepth * v_fogDepth), 0.0, 1.0);',
-    '    color = mix(color, u_fogColor, fogFactor);',
+    '    fogFactor = clamp(1.0 - exp(-u_fogDensity * u_fogDensity * v_fogDepth * v_fogDepth), 0.0, 1.0);',
+    '    if (!u_fogPost) color = mix(color, u_fogColor, fogFactor);',
     '  }',
     '',
-    '  color = clamp(color, 0.0, 1.0);',
-    '  if (u_useTonemap) {',
-    '    color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);',
-    '  }',
-    '  if (u_srgbOut) {',
-    '    color = mix(',
-    '      color * 12.92,',
-    '      1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055,',
-    '      step(vec3(0.0031308), color)',
-    '    );',
+    '  // ACES runs on the unclamped HDR value, then the result is clamped.',
+    '  if (u_useTonemap == 2) {',
+    '    // Linear HDR target: post-processing owns the output transfer.',
+    '  } else if (!u_skipTonemap) {',
+    '    color = max(color, 0.0);',
+    '    if (u_useTonemap == 1) {',
+    '      color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);',
+    '    }',
+    '    color = clamp(color, 0.0, 1.0);',
+    '    if (u_srgbOut) {',
+    '      color = mix(',
+    '        color * 12.92,',
+    '        1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055,',
+    '        step(vec3(0.0031308), color)',
+    '      );',
+    '    } else {',
+    '      color = pow(color, vec3(1.0 / 1.15));',
+    '    }',
     '  } else {',
-    '    color = pow(color, vec3(1.0 / 1.15));',
+    '    color = clamp(color, 0.0, 1.0);',
     '  }',
+    '',
+    '  if (u_useFog && u_fogPost) color = mix(color, u_fogColor, fogFactor);',
     '',
     '  gl_FragColor = vec4(color, alpha);',
     '}',
@@ -250,7 +273,13 @@
     'uniform vec3 u_fogColor;',
     'uniform float u_fogDensity;',
     'uniform bool u_useFog;',
-    'uniform bool u_useTonemap;',
+    'uniform bool u_fogPost;',
+    'uniform sampler2D u_shadowMap;',
+    'uniform mat4 u_shadowMatrix;',
+    'uniform bool u_useShadow;',
+    'uniform bool u_skipTonemap;',
+    '// 0 = no tone mapping, 1 = ACES, 2 = linear HDR (post owns the output)',
+    'uniform int u_useTonemap;',
     'uniform bool u_srgbOut;',
     'uniform float u_alphaCutoff;',
     '',
@@ -272,59 +301,93 @@
     '  float alpha = base.a * v_color.a;',
     '  if (u_alphaCutoff > 0.0 && alpha < u_alphaCutoff) discard;',
     '',
+    '  float shadowFactor = 1.0;',
+    '  if (u_useShadow) {',
+    '    vec4 sp = u_shadowMatrix * vec4(v_worldPos, 1.0);',
+    '    vec3 uvz = sp.xyz / sp.w * 0.5 + 0.5;',
+    '    // 3x3 PCF taps (omitted): shadowFactor = shadow / 9.0',
+    '  }',
+    '',
     '  if (u_useLighting) {',
     '    vec3 n = normalize(v_normal);',
     '    vec3 l = normalize(u_lightDir);',
     '    float diff = max(dot(n, l), 0.0);',
     '    vec3 hemi = mix(u_ground, u_ambient, 0.5 + 0.5 * n.y);',
-    '    // shadowFactor omitted in this excerpt (see full shader)',
-    '    color *= hemi + u_sun * diff;',
+    '    color *= hemi + u_sun * diff * shadowFactor;',
     '  }',
     '',
+    '  float fogFactor = 0.0;',
     '  if (u_useFog) {',
-    '    float fogFactor = clamp(1.0 - exp(-u_fogDensity * u_fogDensity * v_fogDepth * v_fogDepth), 0.0, 1.0);',
-    '    color = mix(color, u_fogColor, fogFactor);',
+    '    fogFactor = clamp(1.0 - exp(-u_fogDensity * u_fogDensity * v_fogDepth * v_fogDepth), 0.0, 1.0);',
+    '    if (!u_fogPost) color = mix(color, u_fogColor, fogFactor);',
     '  }',
     '',
-    '  color = clamp(color, 0.0, 1.0);',
-    '  if (u_useTonemap) {',
-    '    color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);',
-    '  }',
-    '  if (u_srgbOut) {',
-    '    color = mix(',
-    '      color * 12.92,',
-    '      1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055,',
-    '      step(vec3(0.0031308), color)',
-    '    );',
+    '  // ACES runs on the unclamped HDR value, then the result is clamped.',
+    '  if (u_useTonemap == 2) {',
+    '    // Linear HDR target: post-processing owns the output transfer.',
+    '  } else if (!u_skipTonemap) {',
+    '    color = max(color, 0.0);',
+    '    if (u_useTonemap == 1) {',
+    '      color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);',
+    '    }',
+    '    color = clamp(color, 0.0, 1.0);',
+    '    if (u_srgbOut) {',
+    '      color = mix(',
+    '        color * 12.92,',
+    '        1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055,',
+    '        step(vec3(0.0031308), color)',
+    '      );',
+    '    } else {',
+    '      color = pow(color, vec3(1.0 / 1.15));',
+    '    }',
     '  } else {',
-    '    color = pow(color, vec3(1.0 / 1.15));',
+    '    color = clamp(color, 0.0, 1.0);',
     '  }',
+    '',
+    '  if (u_useFog && u_fogPost) color = mix(color, u_fogColor, fogFactor);',
     '',
     '  fragColor = vec4(color, alpha);',
     '}',
   ].join('\n');
 
   var GFX_WGSL = [
-    'struct Frame {',
+    '// One uniform block shared by both stages (see FRAME_LAYOUT in gpu/shaders.ts).',
+    'struct Uniforms {',
     '  view: mat4x4<f32>,',
     '  projection: mat4x4<f32>,',
+    '  lightDir: vec3<f32>,',
+    '  ambient: vec3<f32>,',
+    '  useTexture: f32,',
+    '  useLighting: f32,',
+    '  useShadow: f32,',
+    '  skipTonemap: f32,',
+    '  alphaCutoff: f32,',
+    '  shadowMatrix: mat4x4<f32>,',
+    '  fogColor: vec3<f32>,',
+    '  fogDensity: f32,',
+    '  useFog: f32,',
+    '  fogPost: f32,',
+    '  srgbOut: f32,',
+    '  ground: vec3<f32>,',
+    '  sun: f32,',
+    '  useTonemap: f32,',
+    '  speckleStrength: f32,',
     '};',
     '',
-    'struct Material {',
-    '  lightDir: vec4<f32>,   // xyz = direction, w unused',
-    '  ambient: vec4<f32>,    // rgb = ambient, a unused',
-    '  ground: vec4<f32>,     // rgb = ground, a unused',
-    '  fogColor: vec4<f32>,   // rgb = fog color, a unused',
-    '  params0: vec4<f32>,    // x=sun, y=fogDensity, z=useTexture, w=useLighting',
-    '  params1: vec4<f32>,    // x=useFog, y=useTonemap, z=srgbOut, w=alphaCutoff',
-    '};',
+    '@group(0) @binding(0) var<uniform> u: Uniforms;',
+    '@group(0) @binding(1) var u_tex0: texture_2d<f32>;',
+    '@group(0) @binding(2) var u_tex1: texture_2d<f32>;',
+    '@group(0) @binding(3) var u_tex2: texture_2d<f32>;',
+    '@group(0) @binding(4) var u_tex3: texture_2d<f32>;',
+    '@group(0) @binding(5) var u_sampler0: sampler;',
+    '@group(0) @binding(6) var u_shadowMap: texture_2d<f32>;',
+    '@group(0) @binding(7) var u_speckle: texture_2d<f32>;',
+    '@group(0) @binding(8) var u_sampler1: sampler;',
+    '@group(0) @binding(9) var u_sampler2: sampler;',
+    '@group(0) @binding(10) var u_sampler3: sampler;',
+    '@group(0) @binding(11) var u_speckleSampler: sampler;',
     '',
-    '@group(0) @binding(0) var<uniform> frame: Frame;',
-    '@group(0) @binding(1) var<uniform> material: Material;',
-    '@group(0) @binding(2) var u_texture: texture_2d<f32>;',
-    '@group(0) @binding(3) var u_sampler: sampler;',
-    '',
-    'struct VertexOut {',
+    'struct VsOut {',
     '  @builtin(position) position: vec4<f32>,',
     '  @location(0) color: vec4<f32>,',
     '  @location(1) texCoord: vec2<f32>,',
@@ -336,70 +399,105 @@
     '',
     '@vertex',
     'fn vs_main(',
-    '  @location(0) a_position: vec3<f32>,',
-    '  @location(1) a_color: vec4<f32>,',
-    '  @location(2) a_texCoord: vec2<f32>,',
-    '  @location(3) a_normal: vec3<f32>,',
-    '  @location(4) a_texIndex: f32,',
-    ') -> VertexOut {',
-    '  let viewPos = frame.view * vec4<f32>(a_position, 1.0);',
-    '  var result: VertexOut;',
-    '  result.position = frame.projection * viewPos;',
-    '  result.color = a_color;',
-    '  result.texCoord = a_texCoord;',
-    '  result.normal = a_normal;',
-    '  result.worldPos = a_position;',
-    '  result.fogDepth = -viewPos.z;',
-    '  result.texIdx = i32(a_texIndex);',
-    '  return result;',
+    '  @location(0) position: vec3<f32>,',
+    '  @location(1) color: vec4<f32>,',
+    '  @location(2) texCoord: vec2<f32>,',
+    '  @location(3) normal: vec3<f32>,',
+    '  @location(4) texIndex: f32,',
+    ') -> VsOut {',
+    '  var out: VsOut;',
+    '  let viewPos = u.view * vec4<f32>(position, 1.0);',
+    '  out.position = u.projection * viewPos;',
+    '  out.color = color;',
+    '  out.texCoord = texCoord;',
+    '  out.normal = normal;',
+    '  // position is in WORLD space: the batch pre-transforms on the CPU.',
+    '  out.worldPos = position;',
+    '  out.fogDepth = -viewPos.z;',
+    '  out.texIdx = i32(texIndex);',
+    '  return out;',
     '}',
     '',
-    '@fragment',
-    'fn fs_main(',
+    'struct FsIn {',
     '  @location(0) color: vec4<f32>,',
     '  @location(1) texCoord: vec2<f32>,',
     '  @location(2) normal: vec3<f32>,',
     '  @location(3) worldPos: vec3<f32>,',
     '  @location(4) fogDepth: f32,',
     '  @location(5) @interpolate(flat) texIdx: i32,',
-    ') -> @location(0) vec4<f32> {',
-    '  var base = vec4<f32>(1.0);',
-    '  if (material.params0.z > 0.5) {',
-    '    base = textureSample(u_texture, u_sampler, texCoord);',
+    '};',
+    '',
+    '@fragment',
+    'fn fs_main(input: FsIn) -> @location(0) vec4<f32> {',
+    '  var base: vec4<f32>;',
+    '  // Explicit gradients keep textureSampleGrad in uniform control flow.',
+    '  let dx = dpdx(input.texCoord);',
+    '  let dy = dpdy(input.texCoord);',
+    '  if (u.useTexture < 0.5) {',
+    '    base = vec4<f32>(1.0);',
+    '  } else if (input.texIdx == 0) {',
+    '    base = textureSampleGrad(u_tex0, u_sampler0, input.texCoord, dx, dy);',
+    '  } else if (input.texIdx == 1) {',
+    '    base = textureSampleGrad(u_tex1, u_sampler1, input.texCoord, dx, dy);',
+    '  } else if (input.texIdx == 2) {',
+    '    base = textureSampleGrad(u_tex2, u_sampler2, input.texCoord, dx, dy);',
+    '  } else {',
+    '    base = textureSampleGrad(u_tex3, u_sampler3, input.texCoord, dx, dy);',
     '  }',
-    '  var rgb = base.rgb * color.rgb;',
-    '  var alpha = base.a * color.a;',
-    '  if (material.params1.w > 0.0 && alpha < material.params1.w) {',
+    '',
+    '  var color = base.rgb * input.color.rgb;',
+    '  let alpha = base.a * input.color.a;',
+    '  if (u.alphaCutoff > 0.0 && alpha < u.alphaCutoff) {',
     '    discard;',
     '  }',
     '',
-    '  if (material.params0.w > 0.5) {',
-    '    let n = normalize(normal);',
-    '    let l = normalize(material.lightDir.xyz);',
+    '  var shadowFactor = 1.0;',
+    '  if (u.useShadow > 0.5) {',
+    '    let sp = u.shadowMatrix * vec4<f32>(input.worldPos, 1.0);',
+    '    let uvz = (sp.xyz / sp.w) * 0.5 + 0.5;',
+    '    // r32float shadow map: 3x3 textureLoad PCF (see full shader)',
+    '  }',
+    '',
+    '  if (u.useLighting > 0.5) {',
+    '    let n = normalize(input.normal);',
+    '    let l = normalize(u.lightDir);',
     '    let diff = max(dot(n, l), 0.0);',
-    '    let hemi = mix(material.ground.rgb, material.ambient.rgb, 0.5 + 0.5 * n.y);',
-    '    // shadowFactor omitted in this excerpt (see full shader)',
-    '    rgb *= hemi + vec3<f32>(material.params0.x * diff);',
+    '    let hemi = mix(u.ground, u.ambient, 0.5 + 0.5 * n.y);',
+    '    color = color * (hemi + u.sun * diff * shadowFactor);',
     '  }',
     '',
-    '  if (material.params1.x > 0.5) {',
-    '    let fogFactor = clamp(1.0 - exp(-material.params0.y * material.params0.y * fogDepth * fogDepth), 0.0, 1.0);',
-    '    rgb = mix(rgb, material.fogColor.rgb, fogFactor);',
+    '  var fogFactor = 0.0;',
+    '  if (u.useFog > 0.5) {',
+    '    fogFactor = clamp(1.0 - exp(-u.fogDensity * u.fogDensity * input.fogDepth * input.fogDepth), 0.0, 1.0);',
+    '    if (u.fogPost < 0.5) {',
+    '      color = mix(color, u.fogColor, fogFactor);',
+    '    }',
     '  }',
     '',
-    '  rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));',
-    '  if (material.params1.y > 0.5) {',
-    '    rgb = (rgb * (2.51 * rgb + vec3<f32>(0.03))) / (rgb * (2.43 * rgb + vec3<f32>(0.59)) + vec3<f32>(0.14));',
-    '  }',
-    '  if (material.params1.z > 0.5) {',
-    '    let lo = rgb * 12.92;',
-    '    let hi = 1.055 * pow(rgb, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);',
-    '    rgb = select(lo, hi, rgb >= vec3<f32>(0.0031308));',
+    '  if (u.skipTonemap > 0.5) {',
+    '    color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));',
     '  } else {',
-    '    rgb = pow(rgb, vec3<f32>(1.0 / 1.15));',
+    '    // ACES compresses linear HDR highlights, so it runs on the unclamped',
+    '    // non-negative colour and only the mapped result is clamped to [0, 1].',
+    '    color = max(color, vec3<f32>(0.0));',
+    '    if (u.useTonemap > 0.5) {',
+    '      color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);',
+    '    }',
+    '    color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));',
+    '    if (u.srgbOut > 0.5) {',
+    '      let lo = color * 12.92;',
+    '      let hi = 1.055 * pow(color, vec3<f32>(1.0 / 2.4)) - 0.055;',
+    '      color = select(lo, hi, color >= vec3<f32>(0.0031308));',
+    '    } else {',
+    '      color = pow(color, vec3<f32>(1.0 / 1.15));',
+    '    }',
     '  }',
     '',
-    '  return vec4<f32>(rgb, alpha);',
+    '  if (u.useFog > 0.5 && u.fogPost > 0.5) {',
+    '    color = mix(color, u.fogColor, fogFactor);',
+    '  }',
+    '',
+    '  return vec4<f32>(color, alpha);',
     '}',
   ].join('\n');
 
@@ -407,12 +505,12 @@
     '<strong>标准约定：</strong>WebGL/OpenGL 的 NDC z 范围是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；WebGL 纹理坐标 <code>(0, 0)</code> 在左下角，WebGPU 在左上角，而图像数据通常以左上角为原点。' +
     '<br><strong>WebGL1 回退：</strong>WebGL1 版本使用单个 <code>u_texture</code>，每次 draw call 只绑定一张纹理；它没有 <code>flat</code> 整数 varying、没有 UBO、也不能用采样器数组，所以无法像 WebGL2 那样把 4 张纹理合并进一次 draw call。gfx 的 WebGL1 路径正是这样回退的（每个分组单独绑定纹理）。' +
     '<br><strong>WebGL2 专属：</strong>ES 3.00 版本使用 <code>#version 300 es</code>、<code>in</code> / <code>out</code>、<code>out vec4 fragColor</code>、<code>texture()</code>、<code>flat in int v_texIdx</code>、4 槽采样器数组 <code>u_tex[4]</code>，以及 <code>layout(std140) uniform Frame</code> UBO。GLSL ES 禁止对采样器数组做动态索引，所以代码用展开的常量索引 if-else 链选择纹理。' +
-    '<br><strong>WebGPU · WGSL：</strong>使用 <code>@vertex</code> / <code>@fragment</code>、<code>@builtin(position)</code>、<code>@location</code>、<code>@group(0) @binding(n)</code> 的 uniform 与显式 <code>texture_2d&lt;f32&gt;</code> + <code>sampler</code> 绑定，采样用 <code>textureSample</code>，整数纹理索引用 <code>@interpolate(flat)</code>。WebGPU 要求显式 bind group 和符合 WGSL 对齐规则的 uniform 布局。这里的 WGSL 节选为了可读性把 uniform 拆成 <code>Frame</code> 和 <code>Material</code> 两个块，并使用单张纹理绑定；gfx 的真实 WebGPU 后端（<code>packages/gfx/src/renderer/gpu/shaders.ts</code>）把所有 uniform 打包进一个 <code>Uniforms</code> 块（<code>@group(0) @binding(0)</code>），4 张纹理用 4 个独立绑定（binding 1..4）加常量索引链，sampler 在 binding 5，binding 6/7 分别是阴影贴图和表面颗粒纹理；纹理数组采样用 <code>textureSampleLevel</code>（WGSL 要求 <code>textureSample</code> 处于统一控制流中）。' +
+    '<br><strong>WebGPU · WGSL：</strong>使用 <code>@vertex</code> / <code>@fragment</code>、<code>@builtin(position)</code>、<code>@location</code>、<code>@group(0) @binding(n)</code> 的 uniform 与显式 <code>texture_2d&lt;f32&gt;</code> + <code>sampler</code> 绑定，整数纹理索引用 <code>@interpolate(flat)</code>。WebGPU 要求显式 bind group 和符合 WGSL 对齐规则的 uniform 布局。这里的 WGSL 节选与 gfx 的真实 WebGPU 后端（<code>packages/gfx/src/renderer/gpu/shaders.ts</code>）结构一致：所有 uniform 打包进一个 <code>Uniforms</code> 块（<code>@group(0) @binding(0)</code>），4 张纹理用 4 个独立绑定（binding 1..4）加常量索引链，sampler 在 binding 5/8/9/10（每个纹理槽一个，与 GL 的 per-texture sampler 对应），binding 6/7 分别是阴影贴图和表面颗粒纹理，binding 11 是颗粒纹理的 sampler；纹理采样用 <code>textureSampleGrad</code>（在统一控制流中用 <code>dpdx</code> / <code>dpdy</code> 取显式导数），阴影贴图是 <code>r32float</code>（不可过滤），所以 3×3 PCF 用 <code>textureLoad</code> 读取。' +
     '<br><strong>纹理坐标原点：</strong>OpenGL/WebGL 标准把纹理 <code>(0, 0)</code> 定义在左下角；WebGPU 定义在左上角，和图像数据的原点一致。WebGL 上传 DOM 图像时默认不翻转 Y（<code>UNPACK_FLIP_Y_WEBGL = false</code>），图像的第一行（顶部）会落到 <code>v = 0</code>，所以实际采样时 <code>v = 0</code> 对应图像顶部。gfx 的实现是：<code>createTexture</code>（<code>packages/gfx/src/utils.ts</code>）不设置 <code>UNPACK_FLIP_Y_WEBGL</code>，因此 DOM 图像源在 WebGL 中也是 <code>v = 0</code> 对应顶部；<code>billboard.ts</code>、<code>voxel.ts</code> 等组件据此把 <code>v = 0</code> 分配给图像顶部。gfx 的 WebGPU 后端用 <code>copyExternalImageToTexture</code> / <code>writeTexture</code> 上传图像，纹理坐标 <code>(0, 0)</code> 在左上角，<code>v = 0</code> 同样对应图像顶部。所以 gfx 的 WebGL 和 WebGPU 路径在 DOM 图像源上实际都采用 <code>v = 0</code> 对应顶部，尽管 WebGL 的 OpenGL 标准约定是左下角；其他 WebGL 代码可能选择翻转 Y 或在 shader 里翻转 V。' +
-    '<br><strong>颜色输出：</strong>标准 sRGB 传输函数是分段曲线：<code>c ≤ 0.0031308</code> 时 <code>12.92·c</code>，否则 <code>1.055·c^(1/2.4) − 0.055</code>。gfx 的默认片元着色器在 <code>colorSpace</code> 未设为 <code>\'srgb\'</code> 时使用历史性的 <code>pow(color, vec3(1.0 / 1.15))</code> gamma lift；设置 <code>colorSpace: \'srgb\'</code> 后才走标准分段曲线（<code>u_srgbOut</code>）。上面的 shader 同时保留了这两个分支。启用 <code>post</code> 后处理时，场景先渲染到 HDR 离屏目标，材质 pass 会把 <code>u_srgbOut</code> 设为 0，由后处理管线负责最终输出转换（默认着色器的 <code>u_srgbOut</code> 仍由 <code>colorSpace</code> 选项决定）。色调映射的 <code>(x·(2.51x+0.03))/(x·(2.43x+0.59)+0.14)</code> 是 Narkowicz 的 ACES filmic 近似，属于标准色调映射曲线的一种。' +
-    '<br><strong>光照模型：</strong>默认着色器用的是简单的半球环境光 + Lambert 方向光（带 3×3 PCF 阴影），不是完整 PBR。gfx 的 PBR 材质路径（<code>packages/gfx/src/materials/pbr.ts</code>）实现了标准 Cook-Torrance 分解：GGX/Trowbridge-Reitz 法线分布 D、Smith-Schlick 几何项 G、Schlick 菲涅耳 F。' +
-    '<br><strong>gfx 策略：</strong>gfx 选择 WebGL2 优先、WebGL1 冻结（只保留旧路径），这是 gfx 的工程策略，不是 WebGL 标准的规定；WebGL 标准本身同时定义 WebGL1 和 WebGL2，且 WebGL2 向后兼容 GLSL ES 1.00。gfx 的 GL 后端使用 WebGL/OpenGL 的 NDC z <code>[-1, 1]</code>；WebGPU 后端目前直接复用 <code>computeCameraMatrix</code> 的 OpenGL 风格投影矩阵，尚未做 <code>[0, 1]</code> 的 z 重映射，这是当前实现与 WebGPU 标准的一个差异。' +
-    '<br><strong>说明：</strong>三个版本都是对 gfx 默认着色器核心路径的节选（纹理、顶点色、alpha 裁剪、半球光照、指数雾、ACES 色调映射、sRGB 输出）；完整源码还包含阴影贴图（3×3 PCF）、表面颗粒、雾的后处理顺序（<code>u_fogPost</code>）和跳过色调映射（<code>u_skipTonemap</code>）等特性。实时演示使用 GLSL ES 1.00，gfx 在 WebGL2 上会自动选择 ES 3.00 版本，在 WebGL1 上选择 ES 1.00 版本。';
+    '<br><strong>颜色输出：</strong>标准 sRGB 传输函数是分段曲线：<code>c ≤ 0.0031308</code> 时 <code>12.92·c</code>，否则 <code>1.055·c^(1/2.4) − 0.055</code>。默认片元着色器的 <code>u_useTonemap</code> 是整数模式：<code>0</code> 不映射、<code>1</code> 先对未裁剪的非负 HDR 颜色应用 ACES、<code>2</code> 输出线性 HDR（由后处理负责映射与传输）；ACES 的 <code>(x·(2.51x+0.03))/(x·(2.43x+0.59)+0.14)</code> 是 Narkowicz 的 ACES filmic 近似，映射后才 clamp 到 [0,1]。<code>colorSpace</code> 未设为 <code>\'srgb\'</code> 时用历史性的 <code>pow(color, vec3(1.0 / 1.15))</code> gamma lift；设置 <code>colorSpace: \'srgb\'</code> 后走标准分段曲线（<code>u_srgbOut</code>），并同时把输入的 CSS 颜色从 sRGB 解码到线性（<code>parseColor(..., \'srgb\')</code>）。启用 <code>post</code> 后处理时，场景先渲染到离屏目标，GL 批量 / 材质 pass 通过 <code>u_useTonemap = 2</code>、<code>u_srgbOut = 0</code> 写出线性 HDR，由后处理管线负责最终输出转换；<code>u_skipTonemap</code> 则跳过色调映射和输出传输（天空盒等）。雾默认在输出变换前混合，<code>fog.afterTonemap: true</code> 时通过 <code>u_fogPost</code> 改到输出变换之后（three.js 顺序）。' +
+    '<br><strong>光照模型：</strong>默认着色器用的是简单的半球环境光 + Lambert 方向光（带 3×3 PCF 阴影），不是完整 PBR。gfx 的 PBR 材质路径（<code>packages/gfx/src/materials/pbr.ts</code>）实现了标准 Cook-Torrance 分解：<code>kD = (1 - F) * (1 - metallic)</code>、GGX/Trowbridge-Reitz 法线分布 D、Smith-Schlick 几何项 G（直接光 <code>k = (r+1)²/8</code>）、Schlick 菲涅耳 F；法线用逆转置矩阵变换，输出经 <code>sceneOutput</code>（雾、可选 ACES、sRGB / legacy 传输）处理，WebGPU 有对应的 <code>PBR_WGSL_OUTPUT</code> 变体。' +
+    '<br><strong>gfx 策略：</strong>gfx 选择 WebGL2 优先、WebGL1 冻结（只保留旧路径），这是 gfx 的工程策略，不是 WebGL 标准的规定；WebGL 标准本身同时定义 WebGL1 和 WebGL2，且 WebGL2 向后兼容 GLSL ES 1.00。gfx 的 GL 后端使用 WebGL/OpenGL 的 NDC z <code>[-1, 1]</code>；WebGPU 后端复用同一套 <code>computeCameraMatrix</code> 投影矩阵，并在辅助材质渲染路径（<code>renderMaterialDrawsTo</code>，如平面反射）进入 WebGPU 前调用 <code>toWebGpuClipProjection</code>（<code>packages/gfx/src/renderer/gpu/index.ts</code>），按 <code>z\' = 0.5z + 0.5w</code> 把裁剪空间 z 重映射到 <code>[0, 1]</code>。主场景的批量/材质 pass 当前仍直接把投影矩阵写入 frame uniform。' +
+    '<br><strong>说明：</strong>三个版本都是对 gfx 默认着色器核心路径的节选（纹理、顶点色、alpha 裁剪、半球光照、指数雾、ACES 色调映射、sRGB 输出）；完整源码还包含表面颗粒（<code>u_speckle</code> / <code>u_speckleStrength</code>）和完整的 3×3 PCF 循环。实时演示使用 GLSL ES 1.00，gfx 在 WebGL2 上会自动选择 ES 3.00 版本，在 WebGL1 上选择 ES 1.00 版本；WebGPU 后端使用 <code>gpu/shaders.ts</code> 的 WGSL 版本。';
 
   var GFX_DRAW_EXCERPT = [
     'if (resident) {',
@@ -432,20 +530,25 @@
   ].join('\n');
 
   var BLEND_EXCERPT = [
-    'private applyMaterialBlend(blend: BlendMode): void {',
+    'private applyMaterialBlend(blend: BlendMode, premultiplied: boolean): void {',
     '  const gl = this.gl',
+    '  const srcRgb = premultiplied ? gl.ONE : gl.SRC_ALPHA',
+    '  const blendFactors = (srcRGB, dstRGB, srcA, dstA) => {',
+    '    if (gl.blendFuncSeparate) gl.blendFuncSeparate(srcRGB, dstRGB, srcA, dstA)',
+    '    else gl.blendFunc(srcRGB, dstRGB)',
+    '  }',
     '  switch (blend) {',
     '    case \'additive\':',
-    '      gl.blendFunc(gl.SRC_ALPHA, gl.ONE)',
+    '      blendFactors(srcRgb, gl.ONE, gl.ONE, gl.ONE)',
     '      break',
     '    case \'multiply\':',
-    '      gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA)',
+    '      blendFactors(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)',
     '      break',
     '    case \'screen\':',
-    '      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_COLOR)',
+    '      blendFactors(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_COLOR)',
     '      break',
     '    default:',
-    '      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)',
+    '      blendFactors(srcRgb, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)',
     '  }',
     '}',
   ].join('\n');
@@ -975,7 +1078,7 @@
 
         '<div class="prose">' +
         '<h3>gfx 的真实着色器与 draw call</h3>' +
-        '<p>从标准角度看，gfx 的默认着色器就是一个普通的顶点/片元着色器对：顶点着色器把世界坐标乘上 view × projection 得到裁剪空间坐标，片元着色器做纹理采样、光照、雾和颜色输出。gfx 的实现是 <code>DEFAULT_VERTEX_SHADER</code> / <code>DEFAULT_FRAGMENT_SHADER</code>（WebGL1）和 <code>DEFAULT_VERTEX_SHADER_ES3</code> / <code>DEFAULT_FRAGMENT_SHADER_ES3</code>（WebGL2）：顶点着色器接收 <code>a_position</code>（批处理渲染器已经在 CPU 上把局部顶点变换到了<strong>世界空间</strong>），乘上 <code>u_view</code> 和 <code>u_projection</code> 得到 <code>gl_Position</code>，并把颜色、UV、法线等传给片元着色器；片元着色器负责纹理采样、顶点色相乘、光照（含 3×3 PCF 阴影采样）、雾、色调映射，最后输出颜色。下面同样给出三个后端的版本（节选）：</p>' +
+        '<p>从标准角度看，gfx 的默认着色器就是一个普通的顶点/片元着色器对：顶点着色器把世界坐标乘上 view × projection 得到裁剪空间坐标，片元着色器做纹理采样、光照、雾和颜色输出。gfx 的实现是 <code>DEFAULT_VERTEX_SHADER</code> / <code>DEFAULT_FRAGMENT_SHADER</code>（WebGL1）和 <code>DEFAULT_VERTEX_SHADER_ES3</code> / <code>DEFAULT_FRAGMENT_SHADER_ES3</code>（WebGL2）：顶点着色器接收 <code>a_position</code>（批处理渲染器已经在 CPU 上把局部顶点变换到了<strong>世界空间</strong>），乘上 <code>u_view</code> 和 <code>u_projection</code> 得到 <code>gl_Position</code>，并把颜色、UV、法线等传给片元着色器；片元着色器负责纹理采样、顶点色相乘、光照（含 3×3 PCF 阴影采样）、雾、色调映射，最后输出颜色。WebGPU 后端在 <code>renderer/gpu/shaders.ts</code> 里维护一对同数学的 WGSL 着色器（<code>DEFAULT_VERTEX_WGSL</code> / <code>DEFAULT_FRAGMENT_WGSL</code>）。下面同样给出三个后端的版本（节选）：</p>' +
         '<p><strong>看懂这段代码：</strong>输入是顶点属性（位置、颜色、UV、法线）和一批 uniform（相机矩阵、光照、雾、输出选项）。步骤是：① 顶点着色器把世界坐标乘 <code>u_view</code> 和 <code>u_projection</code> 得到裁剪空间位置，并把颜色/UV/法线/世界坐标/雾深度传给片元着色器；② 片元着色器先采样纹理并与顶点色相乘，再按开关叠加半球光照、雾、ACES 色调映射和 sRGB 输出。输出是最终颜色 <code>gl_FragColor</code>。读的时候先抓住“顶点阶段做变换、片元阶段做着色”这条主线，其余都是可选的开关分支。</p>' +
         '</div>' +
         T.shaderTabs({
@@ -990,7 +1093,7 @@
         '<p>CPU 端最终只调用一次 <code>drawElements</code> 或 <code>drawArrays</code>，把整批顶点交给 GPU。下面这段来自 <code>WebGLRenderer</code> 的合并批次绘制路径：</p>' +
         '<p><strong>看懂这段代码：</strong>输入是已经合并好的批次（<code>resident</code>，里面存着 VAO 和索引缓冲）。步骤是：① 如果批次常驻，直接绑定它的 VAO（VAO 记录了“顶点缓冲怎么读”）；② 如果所有图元都带索引，就调用 <code>drawElements</code>，否则调用 <code>drawArrays</code>。输出是 GPU 收到的一次 draw call。注意这里没有逐物体循环——很多物体已经被合并进同一个批次，所以一次调用就画完了。</p>' +
         '</div>' +
-        T.code(GFX_DRAW_EXCERPT, { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '2097-2112', title: '合并批次的 draw call' }) +
+        T.code(GFX_DRAW_EXCERPT, { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '2235-2250', title: '合并批次的 draw call' }) +
 
         '<div class="prose">' +
         '<h3>合批与 flush：很多物体怎么变成一次 draw call</h3>' +
@@ -1010,7 +1113,7 @@
         '<p>WebGL 标准本身同时定义 WebGL1 和 WebGL2，且 WebGL2 向后兼容 GLSL ES 1.00。gfx 的工程策略是 <strong>WebGL2 优先、WebGL1 冻结</strong>（只保留旧路径），这不是 WebGL 标准的规定。gfx 在 WebGL1 上编译 <code>DEFAULT_VERTEX_SHADER</code> / <code>DEFAULT_FRAGMENT_SHADER</code>（GLSL ES 1.00）；在 WebGL2 上编译 <code>DEFAULT_VERTEX_SHADER_ES3</code> / <code>DEFAULT_FRAGMENT_SHADER_ES3</code>（GLSL ES 3.00，<code>#version 300 es</code>，使用 <code>in</code> / <code>out</code>，并把 view/projection 放进 std140 UBO）；WebGPU 后端（<code>renderer/gpu/shaders.ts</code>）则使用 WGSL。管线阶段不变，只是语法和可用特性不同。本章实时演示统一使用 ES 1.00，所以 WebGL1 和 WebGL2 上下文都能跑。</p>' +
         '</div>' +
         '<div class="prose">' +
-        '<p>gfx 还提供两个可选的帧级扩展：<code>setPost()</code>（<code>packages/gfx/src/renderer/gl/index.ts</code>，后处理实现见 <code>renderer/gl/post.ts</code>，需要 WebGL2）把场景先渲染到离屏 HDR 目标，再经过全屏后处理 pass 输出到画布；默认关闭，关闭时直接渲染到画布。另一个是 <code>setPrePass()</code>（<code>packages/gfx/src/renderer/base.ts</code>），在主材质 pass 之前回调，用于平面反射等辅助视图。两者都不改变上面的管线阶段，只是在帧缓冲之间增加额外的 pass。默认片元着色器现在也包含 3×3 PCF 阴影采样，并导出 <code>SCENE_SHADOW_GLSL</code> 供自定义材质复用。</p>' +
+        '<p>gfx 还提供两个可选的帧级扩展：<code>setPost()</code>（GL 在 <code>packages/gfx/src/renderer/gl/index.ts</code>，需要 WebGL2；WebGPU 在 <code>renderer/gpu/index.ts</code>）把场景先渲染到离屏 HDR 目标，再经过全屏后处理 pass 输出到画布；两者共用 <code>renderer/post-types.ts</code> 的 <code>PostPipeline</code> / <code>PostContext</code> 契约，实现分别在 <code>renderer/gl/post.ts</code> 和 <code>renderer/gpu/post.ts</code>（WebGPU 的 <code>readPixel</code> 是异步的，返回上一帧解析结果）。默认关闭，关闭时直接渲染到画布。另一个是 <code>setPrePass()</code>（<code>packages/gfx/src/renderer/base.ts</code>），在主材质 pass 之前回调，用于平面反射等辅助视图。两者都不改变上面的管线阶段，只是在帧缓冲之间增加额外的 pass。默认片元着色器包含 3×3 PCF 阴影采样，并导出 <code>SCENE_SHADOW_GLSL</code> / <code>SCENE_SHADOW_WGSL_MEMBERS</code> 供自定义材质复用；WebGPU 后端也实现了材质 pass、阴影 pass 与 mipmap。</p>' +
         '</div>' +
 
         '<div class="prose">' +
@@ -1021,8 +1124,8 @@
         'A<sub>out</sub> = A<sub>src</sub> · <span class="hl2">S<sub>a</sub></span> + A<sub>dst</sub> · <span class="hl2">D<sub>a</sub></span>' +
         '</div>' +
         '<p>不同的混合模式只是选择不同的源因子 S 和目标因子 D。最常见的是 Porter-Duff 的 <strong>source-over</strong>（普通 alpha 混合）：直通 alpha 用 <code>S = A<sub>src</sub></code>、<code>D = 1 − A<sub>src</sub></code>；预乘 alpha 用 <code>S = 1</code>、<code>D = 1 − A<sub>src</sub></code>。加色（additive）用 <code>S = A<sub>src</sub></code>（或 1）、<code>D = 1</code>；正片叠底（multiply）的核心是 <code>C<sub>src</sub> · C<sub>dst</sub></code>；滤色（screen）的核心是 <code>C<sub>src</sub> + C<sub>dst</sub> − C<sub>src</sub> · C<sub>dst</sub></code>。实际实现通常还会结合 alpha 因子。</p>' +
-        '<p>gfx 的实现是 <code>applyMaterialBlend</code>（<code>packages/gfx/src/renderer/gl/index.ts</code>）：<code>normal</code> → <code>blendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA)</code>，<code>additive</code> → <code>blendFunc(SRC_ALPHA, ONE)</code>，<code>multiply</code> → <code>blendFunc(DST_COLOR, ONE_MINUS_SRC_ALPHA)</code>，<code>screen</code> → <code>blendFunc(SRC_ALPHA, ONE_MINUS_SRC_COLOR)</code>。2D 快速路径还会用 <code>blendFuncSeparate</code> 分别设置 RGB 和 alpha 因子，并在预乘 alpha 时把源 RGB 因子从 <code>SRC_ALPHA</code> 换成 <code>ONE</code>。这些是标准混合方程的一种具体因子选择，其他引擎可能采用不同的组合。</p>' +
-        '<p>材质 pass 现在把不透明材质排在前面、透明/非 <code>normal</code> 混合材质排在后面；<code>normal</code> 混合只有在材质设置 <code>transparent: true</code> 时才启用 <code>GL_BLEND</code>，<code>additive</code> / <code>multiply</code> / <code>screen</code> 总是启用混合。</p>' +
+        '<p>gfx 的实现是 <code>applyMaterialBlend(blend, premultiplied)</code>（<code>packages/gfx/src/renderer/gl/index.ts</code>）：先用 <code>premultiplied ? ONE : SRC_ALPHA</code> 得到源 RGB 因子，再用 <code>blendFuncSeparate</code>（GL 实现不存在时退回 <code>blendFunc</code>）分别设置 RGB 和 alpha 因子：<code>normal</code> → <code>(srcRgb, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA)</code>，<code>additive</code> → <code>(srcRgb, ONE, ONE, ONE)</code>，<code>multiply</code> → <code>(DST_COLOR, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA)</code>，<code>screen</code> → <code>(ONE, ONE_MINUS_SRC_COLOR, ONE, ONE_MINUS_SRC_COLOR)</code>。批量渲染路径同样使用 <code>blendFuncSeparate</code> 并在预乘 alpha 时把源 RGB 因子从 <code>SRC_ALPHA</code> 换成 <code>ONE</code>；WebGPU 后端的 <code>BLEND</code> 表 / <code>materialBlendState</code> 使用相同的因子映射。这些是标准混合方程的一种具体因子选择，其他引擎可能采用不同的组合。</p>' +
+        '<p>材质 pass 把不透明材质排在前面、透明/非 <code>normal</code> 混合材质排在后面（<code>orderMaterialDraws</code>）；<code>normal</code> 混合只有在材质设置 <code>transparent: true</code> 时才启用 <code>GL_BLEND</code>，<code>additive</code> / <code>multiply</code> / <code>screen</code> 总是启用混合，且混合 / 剔除状态逐 draw 复位，不能让上一个材质的状态泄漏给下一个。</p>' +
         '</div>' +
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">交互</span><h3>混合模式：源颜色与目标颜色如何组合</h3><span class="demo-hint">Canvas2D 近似演示</span></div>' +
@@ -1033,9 +1136,9 @@
         '<div class="readout" id="ch01-blend-readout"></div>' +
         '</div>' +
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是材质选择的混合模式 <code>blend</code>。步骤是一个 <code>switch</code>：<code>additive</code> 用 <code>SRC_ALPHA, ONE</code>，<code>multiply</code> 用 <code>DST_COLOR, ONE_MINUS_SRC_ALPHA</code>，<code>screen</code> 用 <code>SRC_ALPHA, ONE_MINUS_SRC_COLOR</code>，默认 <code>normal</code> 用 <code>SRC_ALPHA, ONE_MINUS_SRC_ALPHA</code>。输出是设置好的 GPU 混合因子，之后每个片元都会按上面的混合方程与帧缓冲里的颜色组合。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是材质选择的混合模式 <code>blend</code> 和是否预乘 alpha 的 <code>premultiplied</code>。步骤是一个 <code>switch</code>：先算出 <code>srcRgb</code>（预乘时是 <code>ONE</code>，否则 <code>SRC_ALPHA</code>），再调用 <code>blendFuncSeparate</code> 设置 RGB 和 alpha 各自的因子；<code>additive</code> 的 RGB 因子是 <code>(srcRgb, ONE)</code>，<code>multiply</code> 是 <code>(DST_COLOR, ONE_MINUS_SRC_ALPHA)</code>，<code>screen</code> 是 <code>(ONE, ONE_MINUS_SRC_COLOR)</code>，默认 <code>normal</code> 是 <code>(srcRgb, ONE_MINUS_SRC_ALPHA)</code>，alpha 通道用 <code>(ONE, ONE_MINUS_SRC_ALPHA)</code> 或对应模式的 alpha 因子。输出是设置好的 GPU 混合因子，之后每个片元都会按上面的混合方程与帧缓冲里的颜色组合。</p>' +
         '</div>' +
-        T.code(BLEND_EXCERPT, { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '1485-1500', title: 'applyMaterialBlend' }) +
+        T.code(BLEND_EXCERPT, { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '1627-1648', title: 'applyMaterialBlend' }) +
 
         '<div class="prose">' +
         '<h3>术语表</h3>' +
@@ -1057,7 +1160,7 @@
         '<li>attribute 每顶点一份，uniform 每次 draw call 一份，varying 由 GPU 在三角形内插值。</li>' +
         '<li>顶点着色器每个顶点跑一次，片元着色器每个覆盖像素跑一次；三角形越大，片元着色器越贵。</li>' +
         '<li>标准约定：WebGL/OpenGL 的 NDC z 是 [-1, 1]，WebGPU 是 [0, 1]；WebGL 纹理 (0,0) 在左下角，WebGPU 在左上角；sRGB 输出是分段曲线，混合遵循 C_out = C_src·S + C_dst·D。</li>' +
-        '<li>gfx 的实现有自己的选择：默认顶点着色器接收世界坐标并乘 view × projection；默认片元着色器用 1/1.15 gamma lift（除非 colorSpace: \'srgb\'）；WebGL2 优先、WebGL1 冻结；WebGPU 后端使用 WGSL（当前直接复用 OpenGL 风格投影，尚未做 NDC z 重映射）；可选 post 后处理与 pre-pass 辅助视图。</li>' +
+        '<li>gfx 的实现有自己的选择：默认顶点着色器接收世界坐标并乘 view × projection；默认片元着色器用 1/1.15 gamma lift（除非 colorSpace: \'srgb\'），ACES 在 clamp 前对未裁剪 HDR 应用；WebGL2 优先、WebGL1 冻结；WebGPU 后端使用 WGSL，并在辅助材质投影（<code>toWebGpuClipProjection</code>）中把 NDC z 重映射到 [0,1]；可选 post 后处理（GL / WebGPU 共用 <code>PostPipeline</code> 契约）与 pre-pass 辅助视图、阴影 pass 和材质 pass。</li>' +
         '</ul></div>'
       );
     },

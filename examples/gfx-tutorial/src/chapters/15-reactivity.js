@@ -175,13 +175,23 @@ void main() {
     "  if (this.options.continuousRender) return",
     "  this.draw()",
     "}",
+    "",
+    "protected redrawNow() {",
+    "  if (this.cancelScheduled !== null) {",
+    "    this.cancelScheduled()",
+    "    this.cancelScheduled = null",
+    "  }",
+    "  this.needsFullRedraw = true",
+    "  this.draw()",
+    "}",
   ].join('\n');
 
   var EX_DRAW = [
     "draw() {",
     "  if (!this.needsFullRedraw) return",
     "  this.needsFullRedraw = false",
-    "  // ... shader dispatch queue",
+    "  // compute dispatches run first (WebGPU submits in order)",
+    "  // ... dispatchShaderPassQueue(dispatches)",
     "  this.beginFrame()",
     "  this.shadowCasters.length = 0",
     "  this.shadowCasterPoolIndex = 0",
@@ -189,7 +199,8 @@ void main() {
     "  for (const root of this.children) root.draw()",
     "  this.drawWorld()",
     "  this.drawOverlay()",
-    "  // ... pre-pass, material pass, shader pass",
+    "  // ... pre-pass (try/catch), then material pass (draws cleared)",
+    "  // ... then shader pass queue (draws cleared)",
     "  this.endFrame()",
     "}",
   ].join('\n');
@@ -403,20 +414,20 @@ void main() {
         '<ul>' +
         '<li><code>markDirty()</code>：把 <code>needsFullRedraw</code> 设为 <code>true</code>，然后调用 <code>scheduleDraw()</code>。</li>' +
         '<li><code>scheduleDraw()</code>：连续渲染模式下直接返回；如果已经有一个排队的 rAF（<code>cancelScheduled !== null</code>）也返回——同一帧内多次 <code>markDirty</code> 会<strong>合并</strong>成一次绘制；否则用 <code>scheduleFrame</code>（默认 rAF）排一次回调，回调里调用 <code>draw()</code>。</li>' +
-        '<li><code>draw()</code>：如果 <code>!needsFullRedraw</code> 直接返回；否则清掉标志，<code>beginFrame()</code> → 遍历根节点 <code>root.draw()</code> → <code>drawWorld()</code>（flush 批处理）→ <code>drawOverlay()</code> → 可选的 pre-pass / material pass / shader pass → <code>endFrame()</code>。gfx 的 v1 一律全量重绘，没有局部重绘。</li>' +
+        '<li><code>draw()</code>：如果 <code>!needsFullRedraw</code> 直接返回；否则清掉标志，先执行 shader 计算分发队列（若有），再 <code>beginFrame()</code> → 遍历根节点 <code>root.draw()</code> → <code>drawWorld()</code>（flush 批处理）→ <code>drawOverlay()</code> → 可选的 pre-pass（带 try/catch）→ material pass → shader pass 队列 → <code>endFrame()</code>。gfx 的 v1 一律全量重绘，没有局部重绘。</li>' +
         '</ul>' +
         '<p>结构变化也走 <code>markDirty()</code>：<code>attachNode</code> 把新节点 push 到父节点后调用 <code>renderer.markDirty()</code>；<code>remove()</code> 摘除节点后也调用；<code>addRoot</code> / <code>removeRoot</code> 同理。所以“加一个节点”和“改一个响应式值”最终汇合到同一条重绘路径。</p>' +
         '</div>' +
 
         T.code(EX_MARK_DIRTY, {
           file: 'packages/gfx/src/renderer/base.ts',
-          lines: '804-844',
-          title: 'markDirty / scheduleDraw / requestRedraw',
+          lines: '822-871',
+          title: 'markDirty / scheduleDraw / requestRedraw / redrawNow',
         }) +
 
         T.code(EX_DRAW, {
           file: 'packages/gfx/src/renderer/base.ts',
-          lines: '856-899',
+          lines: '874-916 (trimmed)',
           title: 'draw()：一帧的骨架',
         }) +
 
@@ -431,7 +442,7 @@ void main() {
 
         T.code(EX_CONTINUOUS, {
           file: 'packages/gfx/src/renderer/base.ts',
-          lines: '791-798',
+          lines: '809-816',
           title: 'continuousRender：构造时启动的帧循环',
         }) +
 
@@ -463,7 +474,7 @@ void main() {
         '<div class="prose">' +
         '<h3>静态缓存：gfx 的 staticBranch 与 staticContent</h3>' +
         '<p><strong>通用思路：</strong>如果一棵子树的内容和变换都不随响应式状态变化，就可以缓存它已经算好的顶点流或绘制命令，重画时直接复用，跳过 CPU 变换和上传。这是保留模式 UI 和场景图里常见的优化。</p>' +
-        '<p><strong>gfx 的实现：</strong><code>staticBranch</code> 是节点上的布尔值：节点自身和所有祖先都没有响应式 prop 时为 true。静态分支每帧渲染结果相同，批处理层可以缓存变换后的顶点流。<code>staticContent</code> 则是 <code>ShapeOptions</code> 里的显式选项，表示几何和变换固定，后端可以缓存流。<code>transformGroup</code> 在所有 item 都是 <code>staticContent</code> 时，用签名（源数组身份、变换值、分组标志）查缓存，命中就跳过整个 CPU 变换阶段。</p>' +
+        '<p><strong>gfx 的实现：</strong><code>staticBranch</code> 是节点上的布尔值：节点自身和所有祖先都没有响应式 prop 时为 true。静态分支每帧渲染结果相同，消费者可以据此缓存变换后的顶点流：3D <code>mesh</code> / <code>&lt;material&gt;</code> 把祖先的 <code>staticBranch</code> 与自身的静态变换合起来，决定提交的 <code>staticContent</code>（2D 图元目前不推导 <code>staticBranch</code>，<code>group.ts</code> 会为子树清掉它）。<code>staticContent</code> 是 <code>ShapeOptions</code> / <code>MaterialDraw</code> 上的显式选项，表示几何和变换固定，后端可以缓存流。<code>transformGroup</code> 在所有 item 都是 <code>staticContent</code> 时，用签名（源数组身份、变换值、颜色、分组标志、纹理身份等）查缓存，命中就跳过整个 CPU 变换阶段。</p>' +
         '<p>两者的区别：<code>staticBranch</code> 是<strong>推导</strong>出来的，组件不需要手写；<code>staticContent</code> 是<strong>声明</strong>的，需要组件或调用方明确开启。这套机制和响应式链路是互补的：响应式决定“什么时候重画”，静态缓存决定“重画时哪些工作可以跳过”。</p>' +
         '</div>' +
 
@@ -486,7 +497,7 @@ void main() {
 
         '<div class="prose">' +
         '<p>Demo B 的 WebGL 着色器非常简单：顶点着色器用 <code>u_proj * u_model</code> 变换位置，片元着色器直接输出 <code>u_color</code>。下面给出三个后端的等价写法——实时演示使用的是 <strong>WebGL1 · GLSL ES 1.00</strong> 版本（同一份源码在 WebGL2 上下文里也能运行）。</p>' +
-        '<p><strong>标准 vs gfx：</strong>WebGL / OpenGL 的 NDC z 范围是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；投影矩阵需要按后端调整 z 映射（gfx 的 GL 后端用 <code>[-1, 1]</code>，WebGPU 后端适配到 <code>[0, 1]</code>）。Demo B 使用 gfx 风格的 2D 相机（世界原点在画布中心、y 向上，<code>M4.camera2D</code>）；这是 gfx 的 <code>computeCameraMatrix</code> 选择，不是通用 2D 约定——Canvas 2D 和 DOM 使用左上角原点、y 向下。</p>' +
+        '<p><strong>标准 vs gfx：</strong>WebGL / OpenGL 的 NDC z 范围是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；投影矩阵需要按后端调整 z 映射。gfx 的 GL 后端使用 <code>[-1, 1]</code> 的共享 <code>computeCameraMatrix</code> 投影，WebGPU 后端在阴影 Pass 与材质前置 Pass 中把 z 显式重映射到 <code>[0, 1]</code>（主相机投影仍由共享函数生成）。Demo B 使用 gfx 风格的 2D 相机（世界原点在画布中心、y 向上，<code>M4.camera2D</code>）；这是 gfx 的 <code>computeCameraMatrix</code> 选择，不是通用 2D 约定——Canvas 2D 和 DOM 使用左上角原点、y 向下。</p>' +
         '</div>' +
 
         T.shaderTabs({
@@ -524,7 +535,7 @@ void main() {
         '<li>gfx 的 <code>deps()</code> 返回 unref 后的值数组：<code>unref</code> 触发读取以收集依赖，数组让一个 getter 读取多个 prop。</li>' +
         '<li>gfx 的结构变化（add / remove）也 <code>markDirty()</code>；<code>requestRedraw()</code> 在按需模式下同步绘制，在连续模式下只标脏并交给帧循环；resize 路径用 <code>redrawNow()</code> 立即绘制；<code>continuousRender</code> 每帧强制重画。</li>' +
         '<li>gfx 的 <code>staticBranch</code> / <code>staticContent</code> 是静态缓存优化；响应式 prop 会清掉 <code>staticBranch</code>。</li>' +
-        '<li>NDC z：WebGL / OpenGL 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；gfx 的 2D 相机把世界原点放在画布中心、y 向上，这是 gfx 的选择。</li>' +
+        '<li>NDC z：WebGL / OpenGL 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；gfx 的 GL 后端用共享的 <code>[-1, 1]</code> 投影，WebGPU 的阴影/前置 Pass 显式重映射 z；gfx 的 2D 相机把世界原点放在画布中心、y 向上，这是 gfx 的选择。</li>' +
         '</ul></div>'
       );
     },

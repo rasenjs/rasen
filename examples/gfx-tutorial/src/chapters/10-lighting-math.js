@@ -69,6 +69,7 @@
     '  vec3 N = normalize(v_normal);',
     '  vec3 L = normalize(u_lightDir);',
     '  vec3 V = normalize(u_cameraPos - v_worldPos);',
+    '  if (dot(N, V) < 0.0) N = -N;',
     '  float NdotL = max(dot(N, L), 0.0);',
     '',
     '  if (u_showNdotL > 0.5) {',
@@ -85,17 +86,20 @@
     '    float NdotV = max(dot(N, V), 1e-4);',
     '    float NdotH = max(dot(N, H), 0.0);',
     '    float VdotH = max(dot(V, H), 0.0);',
-    '    float alpha = max(u_roughness * u_roughness, 1e-3);',
-    '    vec3 F0 = mix(vec3(0.04), u_albedo, u_metallic);',
-    '    float k = alpha * 0.5;',
+    '    float metallic = clamp(u_metallic, 0.0, 1.0);',
+    '    float roughness = clamp(u_roughness, 0.0, 1.0);',
+    '    float alpha = max(roughness * roughness, 1e-3);',
+    '    vec3 F0 = mix(vec3(0.04), u_albedo, metallic);',
+    '    float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;',
     '    float D = distributionGGX(NdotH, alpha);',
     '    float G = geometrySchlickGGX(NdotV, k) * geometrySchlickGGX(NdotL, k);',
     '    vec3 F = fresnelSchlick(VdotH, F0);',
     '    vec3 specular = (D * G) * F / max(4.0 * NdotV * NdotL, 1e-4);',
-    '    vec3 diffuse = u_albedo * (1.0 - u_metallic) / PI;',
+    '    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);',
+    '    vec3 diffuse = kD * u_albedo / PI;',
     '    color = (diffuse * u_useDiffuse + specular * u_useSpecular) * radiance * NdotL;',
-    '    color += u_albedo * (1.0 - u_metallic) * u_ambient * u_useAmbient;',
-    '    color += F0 * u_ambient * (1.0 - u_roughness) * u_useAmbient;',
+    '    color += u_albedo * (1.0 - metallic) * u_ambient * u_useAmbient;',
+    '    color += F0 * u_ambient * (1.0 - roughness) * u_useAmbient;',
     '  } else {',
     '    float gate = NdotL > 0.0 ? 1.0 : 0.0;',
     '    vec3 diffuse = u_albedo * NdotL;',
@@ -237,13 +241,16 @@
     'void main() {',
     '  vec4 world = u_model * vec4(a_position, 1.0);',
     '  v_worldPos = world.xyz;',
-    '  // Inverse-transpose is the correct normal matrix in general; for the',
-    '  // rotation+uniform-scale transforms a material pass uses, the upper 3x3 is',
-    '  // close enough and costs three fewer uniforms.',
-    '  v_normal = mat3(u_model) * a_normal;',
+    '  // Inverse-transpose is the correct normal matrix in general (including',
+    '  // non-uniform scale), unlike mat3(u_model).',
+    '  mat3 normalMatrix = transpose(inverse(mat3(u_model)));',
+    '  v_normal = normalMatrix * a_normal;',
     '  // u_viewProj, not a hand-supplied MVP: the renderer owns the camera for every',
     '  // material pass, so a material is positioned correctly by construction.',
     '  gl_Position = u_viewProj * world;',
+    '  // View-space depth for the scene fog tail (same convention as the batch',
+    '  // shader: positive in front of the camera).',
+    '  v_fogDepth = -(u_view * world).z;',
     '}',
   ].join('\n');
 
@@ -279,19 +286,20 @@
     'uniform sampler2D u_shadowMap;',
     'uniform mat4 u_shadowMatrix;',
     'uniform bool u_useShadow;',
+    'uniform vec2 u_shadowMapSize;',
     '',
     'float sceneShadow(vec3 worldPos) {',
     '  if (!u_useShadow) return 1.0;',
     '  vec4 sp = u_shadowMatrix * vec4(worldPos, 1.0);',
     '  vec3 ndc = sp.xyz / sp.w;',
     '  vec3 uvz = ndc * 0.5 + 0.5;',
-    '  if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z > 1.0) return 1.0;',
+    '  if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z < 0.0 || uvz.z > 1.0) return 1.0;',
     '  float cur = uvz.z;',
     '  // ...',
     '  float bias = 0.001;',
     '  float shadow = 0.0;',
     '  // ...',
-    '  float texel = 8.0 / 2048.0;',
+    '  float texel = 8.0 / max(u_shadowMapSize.x, 1.0);',
     '  for (int y = -1; y <= 1; y++) {',
     '    for (int x = -1; x <= 1; x++) {',
     '      float sd = texture(u_shadowMap, uvz.xy + vec2(float(x), float(y)) * texel).r;',
@@ -327,8 +335,16 @@
   ].join('\n');
 
   var PBR_MAIN_EXCERPT = [
+    'vec3 N = normalize(v_normal);',
+    'vec3 V = normalize(u_cameraPos - v_worldPos);',
+    '// Two-sided shading: thin geometry (a plane, a leaf, a cape) must not go',
+    '// black when its back face is visible.',
+    'if (dot(N, V) < 0.0) N = -N;',
+    '',
     'vec3 L = normalize(u_lightDir);',
-    'vec3 H = normalize(V + L);',
+    '// Guard V + L against the V = -L degenerate case (normalize(0) is NaN).',
+    'vec3 hv = V + L;',
+    'vec3 H = hv / max(length(hv), 1e-5);',
     '',
     'float NdotL = max(dot(N, L), 0.0);',
     'float NdotV = max(dot(N, V), 1e-4);',
@@ -336,27 +352,43 @@
     'float VdotH = max(dot(V, H), 0.0);',
     '',
     '// Perceptual roughness to the alpha the BRDF wants.',
-    'float alpha = max(u_roughness * u_roughness, 1e-3);',
-    'vec3 F0 = mix(vec3(0.04), u_baseColor, clamp(u_metallic, 0.0, 1.0));',
-    'float k = alpha * 0.5;',
+    'float metallic = clamp(u_metallic, 0.0, 1.0);',
+    'float roughness = clamp(u_roughness, 0.0, 1.0);',
+    'float alpha = max(roughness * roughness, 1e-3);',
+    'vec3 F0 = mix(vec3(0.04), u_baseColor, metallic);',
+    '// Direct-light Smith-Schlick k (three.js / glTF direct form).',
+    'float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;',
     '',
     'float D = distributionGGX(NdotH, alpha);',
     'float G = geometrySmith(NdotV, NdotL, k);',
     'vec3 F = fresnelSchlick(VdotH, F0);',
     'vec3 specular = (D * G) * F / max(4.0 * NdotV * NdotL, 1e-4);',
     '',
-    'vec3 diffuse = u_baseColor * (1.0 - clamp(u_metallic, 0.0, 1.0)) / PI;',
+    '// Energy-conserving diffuse: kD = (1 - F) * (1 - metallic).',
+    'vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);',
+    'vec3 diffuse = kD * u_baseColor / PI;',
     '',
     'vec3 radiance = u_lightColor * NdotL;',
     'vec3 color = (diffuse + specular) * radiance;',
+    '',
+    '// Ambient stand-in for an IBL probe: a diffuse irradiance term plus a',
+    '// roughness-tinted specular term. Replacing these two lines with real',
+    '// prefiltered environment lookups is the natural next step and needs no',
+    '// change to the BRDF above.',
+    'vec3 ambientDiffuse = u_baseColor * (1.0 - metallic) * u_ambient;',
+    'vec3 ambientSpecular = F0 * u_ambient * (1.0 - roughness);',
+    'color += ambientDiffuse + ambientSpecular;',
   ].join('\n');
 
   var TONEMAP_EXCERPT = [
-    'if (!u_skipTonemap) {',
-    '  color = clamp(color, 0.0, 1.0);',
-    '  if (u_useTonemap) {',
+    'if (u_useTonemap == 2) {',
+    '  // Linear HDR target: post-processing owns the output transfer.',
+    '} else if (!u_skipTonemap) {',
+    '  color = max(color, 0.0);',
+    '  if (u_useTonemap == 1) {',
     '    color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);',
     '  }',
+    '  color = clamp(color, 0.0, 1.0);',
     '  if (u_srgbOut) {',
     '    color = mix(',
     '      color * 12.92,',
@@ -420,9 +452,10 @@
     '',
     '@fragment',
     'fn fsMain(v: VertexOut) -> @location(0) vec4<f32> {',
-    '  let N = normalize(v.normal);',
+    '  var N = normalize(v.normal);',
     '  let L = normalize(u.lightDir.xyz);',
     '  let V = normalize(u.cameraPos.xyz - v.worldPos);',
+    '  if (dot(N, V) < 0.0) { N = -N; }',
     '  let NdotL = max(dot(N, L), 0.0);',
     '  if (u.flags.x > 0.5) { return vec4<f32>(vec3<f32>(NdotL), 1.0); }',
     '',
@@ -430,20 +463,25 @@
     '  var color = vec3<f32>(0.0);',
     '  if (u.params.w > 1.5) {',
     '    // PBR: Cook-Torrance',
-    '    let H = normalize(V + L);',
+    '    let hv = V + L;',
+    '    let H = hv / max(length(hv), 1e-5);',
     '    let NdotV = max(dot(N, V), 1e-4);',
     '    let NdotH = max(dot(N, H), 0.0);',
     '    let VdotH = max(dot(V, H), 0.0);',
-    '    let alpha = max(u.params.y * u.params.y, 1e-3);',
-    '    let F0 = mix(vec3<f32>(0.04), u.albedo.rgb, u.params.z);',
-    '    let k = alpha * 0.5;',
+    '    let metallic = clamp(u.params.z, 0.0, 1.0);',
+    '    let roughness = clamp(u.params.y, 0.0, 1.0);',
+    '    let alpha = max(roughness * roughness, 1e-3);',
+    '    let F0 = mix(vec3<f32>(0.04), u.albedo.rgb, metallic);',
+    '    let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;',
     '    let D = distributionGGX(NdotH, alpha);',
     '    let G = geometrySchlickGGX(NdotV, k) * geometrySchlickGGX(NdotL, k);',
     '    let F = fresnelSchlick(VdotH, F0);',
     '    let specular = (D * G) * F / max(4.0 * NdotV * NdotL, 1e-4);',
-    '    let diffuse = u.albedo.rgb * (1.0 - u.params.z) / PI;',
+    '    let kD = (vec3<f32>(1.0) - F) * (1.0 - metallic);',
+    '    let diffuse = kD * u.albedo.rgb / PI;',
     '    color = (diffuse * u.flags.z + specular * u.flags.w) * radiance * NdotL;',
-    '    // ... ambient terms',
+    '    color += u.albedo.rgb * (1.0 - metallic) * u.albedo.a * u.flags.y;',
+    '    color += F0 * u.albedo.a * (1.0 - roughness) * u.flags.y;',
     '  } else {',
     '    // Blinn-Phong / Phong: diffuse = albedo * NdotL, specular = pow(N·H or R·V, shininess)',
     '    // ... 见下方 GLSL 版本',
@@ -502,23 +540,28 @@
     '  vec3 N = normalize(v_normal);',
     '  vec3 L = normalize(u_lightDir);',
     '  vec3 V = normalize(u_cameraPos - v_worldPos);',
+    '  if (dot(N, V) < 0.0) N = -N;',
     '  float NdotL = max(dot(N, L), 0.0);',
     '  if (u_showNdotL > 0.5) { fragColor = vec4(vec3(NdotL), 1.0); return; }',
     '  vec3 radiance = u_lightColor * u_lightIntensity;',
     '  vec3 color = vec3(0.0);',
     '  if (u_mode > 1.5) {',
-    '    vec3 H = normalize(V + L);',
+    '    vec3 hv = V + L;',
+    '    vec3 H = hv / max(length(hv), 1e-5);',
     '    float NdotV = max(dot(N, V), 1e-4);',
     '    float NdotH = max(dot(N, H), 0.0);',
     '    float VdotH = max(dot(V, H), 0.0);',
-    '    float alpha = max(u_roughness * u_roughness, 1e-3);',
-    '    vec3 F0 = mix(vec3(0.04), u_albedo, u_metallic);',
-    '    float k = alpha * 0.5;',
+    '    float metallic = clamp(u_metallic, 0.0, 1.0);',
+    '    float roughness = clamp(u_roughness, 0.0, 1.0);',
+    '    float alpha = max(roughness * roughness, 1e-3);',
+    '    vec3 F0 = mix(vec3(0.04), u_albedo, metallic);',
+    '    float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;',
     '    float D = distributionGGX(NdotH, alpha);',
     '    float G = geometrySchlickGGX(NdotV, k) * geometrySchlickGGX(NdotL, k);',
     '    vec3 F = fresnelSchlick(VdotH, F0);',
     '    vec3 specular = (D * G) * F / max(4.0 * NdotV * NdotL, 1e-4);',
-    '    vec3 diffuse = u_albedo * (1.0 - u_metallic) / PI;',
+    '    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);',
+    '    vec3 diffuse = kD * u_albedo / PI;',
     '    color = (diffuse * u_useDiffuse + specular * u_useSpecular) * radiance * NdotL;',
     '    // ... ambient terms',
     '  } else {',
@@ -576,23 +619,28 @@
     '  vec3 N = normalize(v_normal);',
     '  vec3 L = normalize(u_lightDir);',
     '  vec3 V = normalize(u_cameraPos - v_worldPos);',
+    '  if (dot(N, V) < 0.0) N = -N;',
     '  float NdotL = max(dot(N, L), 0.0);',
     '  if (u_showNdotL > 0.5) { gl_FragColor = vec4(vec3(NdotL), 1.0); return; }',
     '  vec3 radiance = u_lightColor * u_lightIntensity;',
     '  vec3 color = vec3(0.0);',
     '  if (u_mode > 1.5) {',
-    '    vec3 H = normalize(V + L);',
+    '    vec3 hv = V + L;',
+    '    vec3 H = hv / max(length(hv), 1e-5);',
     '    float NdotV = max(dot(N, V), 1e-4);',
     '    float NdotH = max(dot(N, H), 0.0);',
     '    float VdotH = max(dot(V, H), 0.0);',
-    '    float alpha = max(u_roughness * u_roughness, 1e-3);',
-    '    vec3 F0 = mix(vec3(0.04), u_albedo, u_metallic);',
-    '    float k = alpha * 0.5;',
+    '    float metallic = clamp(u_metallic, 0.0, 1.0);',
+    '    float roughness = clamp(u_roughness, 0.0, 1.0);',
+    '    float alpha = max(roughness * roughness, 1e-3);',
+    '    vec3 F0 = mix(vec3(0.04), u_albedo, metallic);',
+    '    float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;',
     '    float D = distributionGGX(NdotH, alpha);',
     '    float G = geometrySchlickGGX(NdotV, k) * geometrySchlickGGX(NdotL, k);',
     '    vec3 F = fresnelSchlick(VdotH, F0);',
     '    vec3 specular = (D * G) * F / max(4.0 * NdotV * NdotL, 1e-4);',
-    '    vec3 diffuse = u_albedo * (1.0 - u_metallic) / PI;',
+    '    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);',
+    '    vec3 diffuse = kD * u_albedo / PI;',
     '    color = (diffuse * u_useDiffuse + specular * u_useSpecular) * radiance * NdotL;',
     '    // ... ambient terms',
     '  } else {',
@@ -917,19 +965,21 @@
     pipeBox(540, 30, '显示') +
     '<text x="10" y="127" fill="#ffb703" font-size="11" font-family="ui-monospace, monospace">gfx 默认</text>' +
     pipeBox(100, 110, '线性场景') + pipeArrow(183, 110) +
-    pipeBox(188, 110, 'clamp', '#ffb703') + pipeArrow(271, 110) +
-    pipeBox(276, 110, 'ACES') + pipeArrow(359, 110) +
-    pipeBox(364, 110, '1/1.15', '#ff6b6b') + pipeArrow(447, 110) +
-    pipeBox(452, 110, '显示') +
+    pipeBox(188, 110, 'max(0)') + pipeArrow(271, 110) +
+    pipeBox(276, 110, 'ACES', '#ffb703') + pipeArrow(359, 110) +
+    pipeBox(364, 110, 'clamp') + pipeArrow(447, 110) +
+    pipeBox(452, 110, '1/1.15', '#ff6b6b') + pipeArrow(535, 110) +
+    pipeBox(540, 110, '显示') +
     '<text x="10" y="207" fill="#3ddc97" font-size="11" font-family="ui-monospace, monospace">gfx srgb</text>' +
     pipeBox(100, 190, '线性场景') + pipeArrow(183, 190) +
-    pipeBox(188, 190, 'clamp') + pipeArrow(271, 190) +
-    pipeBox(276, 190, 'ACES') + pipeArrow(359, 190) +
-    pipeBox(364, 190, 'sRGB 分段', '#3ddc97') + pipeArrow(447, 190) +
-    pipeBox(452, 190, '显示') +
-    '<text x="320" y="248" fill="#8fa3c7" font-size="10.5" text-anchor="middle" font-family="ui-monospace, monospace">标准：HDR → tone mapping → clamp → sRGB；gfx 默认：clamp → ACES → 1/1.15</text>' +
+    pipeBox(188, 190, 'max(0)') + pipeArrow(271, 190) +
+    pipeBox(276, 190, 'ACES', '#3ddc97') + pipeArrow(359, 190) +
+    pipeBox(364, 190, 'clamp') + pipeArrow(447, 190) +
+    pipeBox(452, 190, 'sRGB 分段', '#3ddc97') + pipeArrow(535, 190) +
+    pipeBox(540, 190, '显示') +
+    '<text x="320" y="248" fill="#8fa3c7" font-size="10" text-anchor="middle" font-family="ui-monospace, monospace">标准：HDR → tone map → clamp → sRGB；gfx：max(0) → ACES → clamp → 1/1.15 / sRGB</text>' +
     '</svg>' +
-    '<div class="diagram-caption">标准管线先对 HDR 做 tone mapping 再 clamp，并用 sRGB 分段曲线输出；gfx 默认先 clamp 再 ACES，并用 1/1.15 gamma lift；colorSpace: \'srgb\' 时改用标准 sRGB 分段曲线。</div>' +
+    '<div class="diagram-caption">标准管线先对 HDR 做 tone mapping 再 clamp；gfx 默认路径也已改为对未 clamp 的 HDR 值做 ACES 再 clamp，输出仍用 1/1.15 gamma lift；colorSpace: \'srgb\' 时改用标准 sRGB 分段曲线。</div>' +
     '</div>';
 
   // ---------------------------------------------------------------------------
@@ -1410,7 +1460,7 @@
         var y1 = Math.min(off.height - 1, Math.ceil(cy + radius));
         var alpha = Math.max(roughness * roughness, 1e-3);
         var a2 = alpha * alpha;
-        var k = alpha * 0.5;
+        var k = (roughness + 1) * (roughness + 1) / 8;
         var F0r = 0.04 + (baseR - 0.04) * metallic;
         var F0g = 0.04 + (baseG - 0.04) * metallic;
         var F0b = 0.04 + (baseB - 0.04) * metallic;
@@ -1450,9 +1500,9 @@
               cg = specScale * Fg * radiance;
               cb = specScale * Fb * radiance;
             } else {
-              cr = (baseR * diffScale + specScale * Fr) * radiance + baseR * (1 - metallic) * ambient + F0r * ambient * (1 - roughness);
-              cg = (baseG * diffScale + specScale * Fg) * radiance + baseG * (1 - metallic) * ambient + F0g * ambient * (1 - roughness);
-              cb = (baseB * diffScale + specScale * Fb) * radiance + baseB * (1 - metallic) * ambient + F0b * ambient * (1 - roughness);
+              cr = ((1 - Fr) * baseR * diffScale + specScale * Fr) * radiance + baseR * (1 - metallic) * ambient + F0r * ambient * (1 - roughness);
+              cg = ((1 - Fg) * baseG * diffScale + specScale * Fg) * radiance + baseG * (1 - metallic) * ambient + F0g * ambient * (1 - roughness);
+              cb = ((1 - Fb) * baseB * diffScale + specScale * Fb) * radiance + baseB * (1 - metallic) * ambient + F0b * ambient * (1 - roughness);
             }
             cr = Math.pow(Math.min(1, Math.max(0, cr)), 1 / 2.2);
             cg = Math.pow(Math.min(1, Math.max(0, cg)), 1 / 2.2);
@@ -1533,11 +1583,11 @@
         '<div class="prose">' +
         '<h4>法线在哪个空间？</h4>' +
         '<p>做点积之前，所有向量必须在<strong>同一个坐标空间</strong>里。标准做法是选一个统一空间（世界空间、视图空间或切线空间都可以），把法线、光源方向、视线方向都变换到那里再计算。本章和 gfx 的默认着色器都选择世界空间：顶点着色器把世界坐标写进 <code>v_worldPos</code>，把世界空间法线写进 <code>v_normal</code>，片元着色器直接对它们做点积。</p>' +
-        '<p>但法线不能像普通顶点那样直接用模型矩阵变换。想象一个球被非均匀缩放压扁：表面的切线跟着缩放，法线却必须保持垂直于新的表面，方向会发生变化。数学上正确的变换是<strong>逆转置矩阵</strong> <code>(M⁻¹)ᵀ</code>（法线矩阵）。<strong>gfx 的实现：</strong>gfx 的 PBR 顶点着色器在注释里说明，对于只有旋转和均匀缩放的模型，直接取模型矩阵左上角的 3×3 已经足够接近，而且省下三个 uniform——这是有条件的近似，不是通用规则。</p>' +
+        '<p>但法线不能像普通顶点那样直接用模型矩阵变换。想象一个球被非均匀缩放压扁：表面的切线跟着缩放，法线却必须保持垂直于新的表面，方向会发生变化。数学上正确的变换是<strong>逆转置矩阵</strong> <code>(M⁻¹)ᵀ</code>（法线矩阵）。<strong>gfx 的实现：</strong>gfx 的 PBR 顶点着色器（<code>materials/pbr.ts</code> 的 <code>PBR_VERTEX_SHADER</code>）正是用 <code>mat3 normalMatrix = transpose(inverse(mat3(u_model)))</code> 变换法线，非均匀缩放也正确；WGSL 版本用等价的 <code>pbrNormalMatrix()</code>（手写代数余子式 + 行列式求逆转置）。</p>' +
         '</div>' +
         T.code(PBR_VERTEX_EXCERPT, {
           file: 'packages/gfx/src/materials/pbr.ts',
-          lines: '91-101',
+          lines: '102-115',
           title: '法线变换',
         }) +
         '<div class="prose">' +
@@ -1590,11 +1640,13 @@
         '</div>' +
         T.code(DEFAULT_LIGHTING_EXCERPT, {
           file: 'packages/gfx/src/renderer/gl/shader.ts',
-          lines: '286-295',
+          lines: '299-308',
           title: 'gfx 默认着色器的光照块（实现）',
         }) +
         '<div class="prose">' +
         '<p>其中 <code>hemi = mix(u_ground, u_ambient, 0.5 + 0.5 * n.y)</code> 是 gfx 的半球环境光实现：朝上的面（<code>n.y = 1</code>）偏天空色 <code>u_ambient</code>，朝下的面（<code>n.y = -1</code>）偏地面反弹色 <code>u_ground</code>。当 <code>u_ground == u_ambient</code> 时，它就退化成普通的常数环境光。</p>' +
+        '<p><strong>gfx 的实现（材质光照统一）：</strong>供自定义材质粘贴的 <code>SCENE_LIGHTING_GLSL</code>（<code>materials/scene.ts</code>）现已改为与批处理着色器相同的公式：<code>hemi = mix(u_ground, u_ambient, 0.5 + 0.5 * n.y)</code>、<code>albedo * (hemi + u_sun * diff)</code>，不再是最早期写死的 <code>u_ambient + 0.8 * diff</code>。WGSL 的 <code>SCENE_LIGHTING_WGSL</code> 是同一公式的对应版本。</p>' +
+        '<p><strong>gfx 的实现（WebGPU 批处理路径）：</strong><code>renderer/gpu/shaders.ts</code> 的 <code>DEFAULT_FRAGMENT_WGSL</code> 也计算同样的半球环境光（<code>mix(u.ground, u.ambient, 0.5 + 0.5 * n.y)</code>）并乘 <code>u.sun * diff * shadowFactor</code>；阴影用 r32float 阴影贴图的 3×3 <code>textureLoad</code> 采样，结果与 GL 路径一致。</p>' +
         '<p>阴影部分同样是 gfx 的实现细节：标准阴影映射只对阴影贴图做一次深度比较，gfx 用 <strong>3×3 PCF（Percentage-Closer Filtering，百分比渐近过滤）</strong>采样 9 次取平均，让阴影边缘稍微柔和。这里有两个常见术语：<strong>shadow acne</strong>（阴影痤疮，表面自己遮挡自己产生的条纹噪点）和 <strong>bias</strong>（偏移量，比较深度时给当前深度减掉一个小量，避免表面和阴影贴图精度打架）。代码注释里提到的 <strong>MSAA</strong>（Multisample Anti-Aliasing，多重采样抗锯齿）是一种让几何边缘更平滑的技术；阴影采样太贵会让它不可用。</p>' +
         '<div class="callout tip">' +
         '<div class="callout-title">看懂这段代码</div>' +
@@ -1603,11 +1655,12 @@
         '</div>' +
         T.code(SHADOW_PCF_EXCERPT, {
           file: 'packages/gfx/src/renderer/gl/shader.ts',
-          lines: '271-282',
+          lines: '284-295',
           title: 'gfx 的 3×3 PCF 阴影采样（实现）',
         }) +
         '<div class="prose">' +
-        '<p><strong>gfx 的实现（材质阴影）：</strong>gfx 还把这套 3×3 PCF 封装成 <code>SCENE_SHADOW_GLSL</code>（<code>materials/scene.ts</code>，GLSL ES 3.00 / WebGL2），供自定义材质直接粘贴。GL 材质 pass 会为声明了这些 uniform 的材质自动填充 <code>u_shadowMap</code>（WebGL2 绑定到纹理单元 15）、<code>u_shadowMatrix</code>、<code>u_useShadow</code>（默认按 <code>bool</code>/<code>int</code> 上传，声明为 <code>float</code> 时改用 <code>uniform1f</code>）和 <code>u_shadowMapSize</code>；材质 draw 通过 <code>castShadow: true</code> 加入阴影 pass。阴影贴图默认 2048×2048，可用 <code>setShadowMapSize</code> 在 256–4096 之间调整，但着色器里的 PCF 采样间距仍写死为 <code>8.0 / 2048.0</code>；阴影贴图默认隔帧更新，<code>shadowEveryFrame: true</code>（或 <code>setShadowUpdateEveryFrame(true)</code>）可改为每帧更新。</p>' +
+        '<p><strong>gfx 的实现（材质阴影）：</strong>gfx 还把这套 3×3 PCF 封装成 <code>SCENE_SHADOW_GLSL</code>（<code>materials/scene.ts</code>，GLSL ES 3.00 / WebGL2），供自定义材质直接粘贴。GL 材质 pass 会为声明了这些 uniform 的材质自动填充 <code>u_shadowMap</code>（WebGL2 绑定到纹理单元 15）、<code>u_shadowMatrix</code>、<code>u_useShadow</code>（默认按 <code>bool</code>/<code>int</code> 上传，声明为 <code>float</code> 时改用 <code>uniform1f</code>）和 <code>u_shadowMapSize</code>；材质 draw 通过 <code>castShadow: true</code> 加入阴影 pass。阴影贴图默认 2048×2048，可用 <code>setShadowMapSize</code> 在 256–4096 之间调整；<code>SCENE_SHADOW_GLSL</code> 的采样间距用 <code>8.0 / max(u_shadowMapSize.x, 1.0)</code> 按当前尺寸自适应（始终覆盖 8 个 texel），批处理着色器 <code>DEFAULT_FRAGMENT_SHADER</code> 仍按默认 2048 写死为 <code>8.0 / 2048.0</code>。阴影贴图默认隔帧更新，<code>shadowEveryFrame: true</code>（或 <code>setShadowUpdateEveryFrame(true)</code>）可改为每帧更新。</p>' +
+        '<p><strong>gfx 的实现（WebGPU 阴影约定）：</strong>WebGPU 后端的阴影贴图（<code>renderer/gpu/shadow.ts</code>）把深度写进 <code>r32float</code> 颜色目标；顶点着色器翻转裁剪空间 Y（使 uv 与 GL 的 FBO 约定一致），并把光矩阵的 NDC z 从 GL 的 [-1, 1] 重映射到 WebGPU 的 [0, 1]（<code>p.z * 0.5 + p.w * 0.5</code>），这样主 pass 用同一个 <code>ndc * 0.5 + 0.5</code> 采样和深度比较，两个后端的阴影结果一致。</p>' +
         '<div class="callout tip">' +
         '<div class="callout-title">看懂这段代码</div>' +
         '<p><strong>输入</strong>：世界坐标 <code>worldPos</code>、阴影矩阵 <code>u_shadowMatrix</code>、阴影贴图。<strong>步骤</strong>：① 用阴影矩阵把世界坐标变到光源的裁剪空间，除以 <code>w</code> 得到 NDC，再映射到 <code>[0, 1]</code> 的 <code>uvz</code>；② 超出阴影贴图范围就返回 1（不遮挡）；③ 用 <code>uvz.z</code> 作为当前深度，在 3×3 邻域采样阴影贴图并比较，平均得到阴影系数。<strong>输出</strong>：0 到 1 的阴影系数。</p>' +
@@ -1615,7 +1668,7 @@
         '</div>' +
         T.code(SCENE_SHADOW_EXCERPT, {
           file: 'packages/gfx/src/materials/scene.ts',
-          lines: '114-138',
+          lines: '145-170',
           title: 'gfx 的材质阴影片段 SCENE_SHADOW_GLSL（实现）',
         }) +
 
@@ -1704,7 +1757,7 @@
         '<p>Cook-Torrance 把 BRDF（Bidirectional Reflectance Distribution Function，双向反射分布函数）拆成漫反射和镜面反射两部分：</p>' +
         '<div class="formula">' +
         '  <span class="hl">f</span> = diffuse + specular<br>' +
-        '  <span class="hl2">diffuse</span> = albedo × (1 − metallic) / π<br>' +
+        '  <span class="hl2">kD</span> = (1 − F) × (1 − metallic)，<span class="hl2">diffuse</span> = kD × albedo / π<br>' +
         '  <span class="hl2">specular</span> = D × G × F / (4 × (N·V) × (N·L))' +
         '</div>' +
         '<p>镜面项里的 <code>D</code>、<code>G</code>、<code>F</code> 分别回答三个问题：</p>' +
@@ -1715,15 +1768,15 @@
         '</div>' +
         '<div class="formula">' +
         '  <span class="hl">D</span> = α² / (π × ((N·H)²(α² − 1) + 1)²)　，α = roughness²<br>' +
-        '  <span class="hl">G</span> = G₁(N·V, k) × G₁(N·L, k)　，G₁(x, k) = x / (x(1 − k) + k)，k = α / 2<br>' +
+        '  <span class="hl">G</span> = G₁(N·V, k) × G₁(N·L, k)　，G₁(x, k) = x / (x(1 − k) + k)，k = (roughness + 1)² / 8<br>' +
         '  <span class="hl">F</span> = F0 + (1 − F0)(1 − V·H)⁵' +
         '</div>' +
         '</div>' +
         BRDF_LOBES_DIAGRAM +
         '<div class="prose">' +
         '<p><strong>F0</strong> 是垂直入射时的反射率（<code>F0</code> 读作 “F-zero”）。电介质（塑料、木头、石头）大约 0.04（对应 <strong>IOR</strong>，Index of Refraction，折射率 ≈ 1.5）；金属的 F0 就是它自己的 albedo——所以金属没有漫反射，只有带颜色的镜面反射。gfx 的 PBR 着色器用一行 <code>mix(vec3(0.04), baseColor, metallic)</code> 在两者之间插值。</p>' +
-        '<p>Smith 几何项的 <code>k</code> 有多种常见重映射（例如 <code>k = (roughness + 1)² / 8</code> 或 <code>k = α / 2</code>）；gfx 采用 <code>k = α / 2</code>。这些变体都来自同一套微表面理论，只是对几何项的近似不同。</p>' +
-        '<p><strong>能量守恒</strong>体现在两处：漫反射乘了 <code>(1 − metallic)</code>，金属不参与漫反射；漫反射除以 <code>π</code>，保证它在整个半球上的积分等于 albedo。粗糙度增加时，D 的峰变宽变矮，高光总能量大致不变，只是摊得更开。</p>' +
+        '<p>Smith 几何项的 <code>k</code> 有多种常见重映射（例如 <code>k = (roughness + 1)² / 8</code> 或 <code>k = α / 2</code>）；gfx 采用直射光形式 <code>k = (roughness + 1)² / 8</code>（three.js / glTF 直射光形式；早期版本用过 <code>α / 2</code>，现已统一）。这些变体都来自同一套微表面理论，只是对几何项的近似不同。</p>' +
+        '<p><strong>能量守恒</strong>体现在两处：漫反射用 <code>kD = (1 − F) × (1 − metallic)</code>，既扣掉被镜面反射走的能量，也让金属不参与漫反射；漫反射除以 <code>π</code>，保证它在整个半球上的积分等于 albedo。粗糙度增加时，D 的峰变宽变矮，高光总能量大致不变，只是摊得更开。</p>' +
         '<div class="callout tip">' +
         '<div class="callout-title">看懂这段代码</div>' +
         '<p><strong>输入</strong>：<code>NdotH</code>（法线与半程向量的点积）、<code>NdotX</code>（法线与视线或光源方向的点积）、<code>VdotH</code>（视线与半程向量的点积）、<code>alpha</code>（roughness²）、<code>F0</code>（垂直入射反射率）。<strong>步骤</strong>：① <code>distributionGGX</code> 算 D：α 越小，<code>NdotH</code> 接近 1 时峰越尖；② <code>geometrySchlickGGX</code> 算单侧几何遮蔽，两个方向相乘得到 G；③ <code>fresnelSchlick</code> 用 <code>(1 − VdotH)⁵</code> 让反射率随视角趋向 1。<strong>输出</strong>：D、G、F 三个标量/向量，交给主循环组合成镜面项。</p>' +
@@ -1731,18 +1784,18 @@
         '</div>' +
         T.code(PBR_BRDF_EXCERPT, {
           file: 'packages/gfx/src/materials/pbr.ts',
-          lines: '120-140',
+          lines: '142-162',
           title: 'D / G / F 三个函数',
         }) +
         '<div class="prose">' +
         '<div class="callout tip">' +
         '<div class="callout-title">看懂这段代码</div>' +
-        '<p><strong>输入</strong>：法线 <code>N</code>、光源方向 <code>L</code>、视线方向 <code>V</code>、材质参数 <code>u_roughness</code> / <code>u_metallic</code> / <code>u_baseColor</code>。<strong>步骤</strong>：① 算半程向量 <code>H = normalize(V + L)</code> 和四个点积 <code>NdotL</code> / <code>NdotV</code> / <code>NdotH</code> / <code>VdotH</code>；② 把感知粗糙度平方成 <code>alpha</code>，用 <code>mix(0.04, baseColor, metallic)</code> 得到 <code>F0</code>；③ 调用 D / G / F 三个函数，组合成 <code>specular = D·G·F / (4·NdotV·NdotL)</code>；④ 漫反射 <code>baseColor × (1 − metallic) / π</code>；⑤ 两者相加乘上光源辐射度 <code>radiance</code>。<strong>输出</strong>：这个片元的 PBR 颜色。</p>' +
+        '<p><strong>输入</strong>：法线 <code>N</code>、光源方向 <code>L</code>、视线方向 <code>V</code>、材质参数 <code>u_roughness</code> / <code>u_metallic</code> / <code>u_baseColor</code>。<strong>步骤</strong>：① 先做双面法线修正（<code>dot(N, V) &lt; 0</code> 时翻转 <code>N</code>），再用带长度下限保护的 <code>H = (V + L) / max(length(V + L), 1e-5)</code> 和四个点积 <code>NdotL</code> / <code>NdotV</code> / <code>NdotH</code> / <code>VdotH</code>；② 把 <code>metallic</code> / <code>roughness</code> 截断到 [0, 1]，感知粗糙度平方成 <code>alpha</code>，<code>F0 = mix(0.04, baseColor, metallic)</code>，<code>k = (roughness + 1)² / 8</code>；③ 调用 D / G / F 三个函数，组合成 <code>specular = D·G·F / (4·NdotV·NdotL)</code>；④ 漫反射 <code>kD = (1 − F)(1 − metallic)</code>，<code>diffuse = kD × baseColor / π</code>；⑤ 两者相加乘上光源辐射度 <code>radiance</code>，再加上常数 ambient 的漫反射/镜面占位项。<strong>输出</strong>：这个片元的 PBR 颜色。</p>' +
         '</div>' +
         '</div>' +
         T.code(PBR_MAIN_EXCERPT, {
           file: 'packages/gfx/src/materials/pbr.ts',
-          lines: '149-170',
+          lines: '165-207',
           title: 'Cook-Torrance 主循环',
         }) +
 
@@ -1800,7 +1853,7 @@
         '</div>' +
         '<div class="prose">' +
         '<p>标准 PBR 通常假设单面表面；双面渲染时，常见做法是在片元着色器里根据 <code>dot(N, V) &lt; 0</code> 翻转法线。<strong>gfx 的实现</strong>就是这样处理的，这样薄几何体（平面、叶子、披风）从背面看不会全黑。</p>' +
-        '<p><strong>gfx 的实现（材质 pass 的内置 uniform）：</strong>GL 材质 pass 会为每个材质自动填充 <code>MATERIAL_BUILTIN_UNIFORMS</code> 里的内置 uniform（<code>u_viewProj</code>、<code>u_view</code>、<code>u_projection</code>、<code>u_model</code>、<code>u_lightDir</code>、<code>u_ambient</code>、<code>u_ground</code>、<code>u_sun</code>、<code>u_cameraPos</code> 等），以及材质声明了的阴影 uniform（<code>u_shadowMap</code>、<code>u_shadowMatrix</code>、<code>u_useShadow</code>、<code>u_shadowMapSize</code>，见 <code>SCENE_SHADOW_GLSL</code>）。PBR 着色器本身只用到 <code>u_lightDir</code>、<code>u_lightColor</code>、<code>u_ambient</code>、<code>u_cameraPos</code> 和材质参数（<code>u_lightColor</code> 属于材质自己的 uniform，不在内置列表里），没有采样阴影贴图。</p>' +
+        '<p><strong>gfx 的实现（材质 pass 的内置 uniform）：</strong>GL 材质 pass 会为每个材质自动填充 <code>MATERIAL_BUILTIN_UNIFORMS</code> 里的内置 uniform（<code>u_viewProj</code>、<code>u_view</code>、<code>u_projection</code>、<code>u_model</code>、<code>u_lightDir</code>、<code>u_ambient</code>、<code>u_ground</code>、<code>u_sun</code>、<code>u_fogColor</code>、<code>u_fogDensity</code>、<code>u_useFog</code>、<code>u_fogPost</code>、<code>u_srgbOut</code>、<code>u_cameraPos</code>、<code>u_useTonemap</code>、<code>u_skipTonemap</code>），以及材质声明了的阴影 uniform（<code>u_shadowMap</code>、<code>u_shadowMatrix</code>、<code>u_useShadow</code>、<code>u_shadowMapSize</code>，见 <code>SCENE_SHADOW_GLSL</code>）。<code>PBR_FRAGMENT_SHADER</code> 的默认输出版把颜色交给 <code>sceneOutput(color, v_fogDepth)</code>（<code>SCENE_OUTPUT_GLSL</code>：雾、按 <code>u_useTonemap</code> 的 ACES / none / 线性 HDR、sRGB 或 1/1.15 编码），所以会用到这些输出 uniform；<code>PBR_FRAGMENT_SHADER_LINEAR</code>（以及 <code>PBR_WGSL</code>）不接输出尾，供后处理管线自行做色调映射。PBR 直接光照本身用到 <code>u_lightDir</code>、<code>u_lightColor</code>、<code>u_ambient</code>、<code>u_cameraPos</code> 和材质参数（<code>u_lightColor</code> 属于材质自己的 uniform，不在内置列表里），没有采样阴影贴图。</p>' +
         '<h4>环境光与 IBL</h4>' +
         '<p>单方向光只能照亮朝向光源的部分。真实环境光来自四面八方，标准 PBR 通常用<strong>基于图像的光照（IBL，Image-Based Lighting）</strong>来近似，常见的是 <strong>split-sum</strong>（拆分求和）近似：漫反射查一张辐照度贴图，镜面反射按粗糙度查预过滤环境贴图，再乘一张 <strong>BRDF LUT</strong>（Look-Up Table，查找表，把预计算好的结果存成一张纹理直接查）。<strong>gfx 的实现</strong>目前用一个常数 <code>u_ambient</code> 加一个随粗糙度衰减的镜面项作为占位，源码注释里也写明了：把这两行换成真正的预过滤环境查找，是自然的下一步，上面的 BRDF 一行都不用改。</p>' +
         '<p>回到<strong>光照实验室</strong>：把模式切到 <code>PBR</code>，拖动 <code>roughness</code> 和 <code>metallic</code>。注意 PBR 的漫反射除以了 <code>π</code>，所以同样的光强下它比 Blinn-Phong 暗——把光强调到约 <code>3.14</code>，漫反射就能和 Blinn-Phong 对上。</p>' +
@@ -1822,7 +1875,7 @@
           webgl2: LIGHTING_GLSL3,
           webgl1: LIGHTING_GLSL1,
           note:
-            '<strong>实时演示使用 WebGL1 · GLSL ES 1.00 版本</strong>（同一份源码在 WebGL2 上下文里也能运行）。三个版本数学等价：Lambert 漫反射 + Blinn-Phong / Phong 高光 + Cook-Torrance PBR，通过 <code>u_mode</code> 切换（0 = Blinn-Phong，1 = Phong，2 = PBR）；法线变换都用 <code>mat3(u_model)</code> / <code>u.model * vec4(normal, 0)</code> 近似（适用于旋转 + 均匀缩放，一般情况用逆转置矩阵）。<br>' +
+            '<strong>实时演示使用 WebGL1 · GLSL ES 1.00 版本</strong>（同一份源码在 WebGL2 上下文里也能运行）。三个版本数学等价：Lambert 漫反射 + Blinn-Phong / Phong 高光 + Cook-Torrance PBR，通过 <code>u_mode</code> 切换（0 = Blinn-Phong，1 = Phong，2 = PBR）；PBR 分支与 gfx 的 <code>pbr.ts</code> 一致（双面法线翻转、带长度下限的 <code>V + L</code>、<code>k = (roughness + 1)² / 8</code>、<code>kD = (1 − F)(1 − metallic)</code>）。演示里的法线变换用 <code>mat3(u_model)</code> / <code>u.model * vec4(normal, 0)</code>（适用于旋转 + 均匀缩放）；gfx 的 PBR 着色器用逆转置矩阵 <code>transpose(inverse(mat3(u_model)))</code>（GLSL ES 3.00）和 <code>pbrNormalMatrix()</code>（WGSL），非均匀缩放也正确。<br>' +
             '<strong>WebGPU 差异：</strong>WGSL 没有 <code>gl_FragColor</code>，片元入口返回 <code>@location(0) vec4&lt;f32&gt;</code>；uniform 缓冲按 16 字节对齐，这里把标量打包进 <code>vec4</code> 的 <code>.w</code> 分量（<code>lightColor.a</code> = 光强，<code>albedo.a</code> = 环境光，<code>params</code> = shininess/roughness/metallic/mode，<code>flags</code> = showNdotL/useAmbient/useDiffuse/useSpecular），通过 <code>@group(0) @binding(0)</code> 绑定；顶点属性与 varying 用 <code>@location(n)</code> 对应。本着色器不采样纹理，因此不涉及 sampler 和纹理坐标原点。<br>' +
             '<strong>NDC z 范围：</strong>WebGL / OpenGL 的 NDC z 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；着色器本身只做 <code>projection * view * position</code>，差异由投影矩阵承担（gfx 的 GL 后端使用 <code>[-1, 1]</code>，WebGPU 后端会做相应适配）。<br>' +
             '<strong>WebGL2 / WebGL1 差异：</strong>WebGL2 版本用 <code>#version 300 es</code>、<code>in/out</code> 和 <code>fragColor</code>，使用独立 uniform（也可以用 std140 UBO，但本示例不需要）；WebGL1 版本用 <code>attribute/varying</code> 和 <code>gl_FragColor</code>，没有 UBO，属性位置由宿主通过 <code>getAttribLocation</code> / <code>bindAttribLocation</code> 绑定。本效果不需要纹理数组、<code>texelFetch</code> 或 <code>textureLod</code>，GLSL ES 1.00 完整支持；循环（常量边界）和分支在片元着色器里都可用。唯一需要注意的是 <code>highp</code> 在部分旧移动 GPU 的片元着色器中不可用，可降级为 <code>mediump</code>（PBR 高光会有轻微精度损失）。<br>' +
@@ -1852,18 +1905,18 @@
         '</div>' +
         '<p><strong>曝光（exposure）</strong>是在色调映射之前乘到场景亮度上的系数，模拟相机的光圈和快门：<code>L = L_scene × exposure</code>。曝光越高画面越亮，高光越早进入压缩区。Reinhard 简单但会让高光发灰；ACES 是电影行业常用的曲线，高光过渡更自然，亮部会稍微向白色去饱和（ACES 的完整实现是 <strong>RRT</strong>（Reference Rendering Transform，参考渲染变换）+ <strong>ODT</strong>（Output Device Transform，输出设备变换），这里用的是 Narkowicz 2015 的常用拟合）。</p>' +
         '<p><strong>标准流程</strong>是：在线性空间完成光照 → 乘曝光 → 对 HDR 值做色调映射（Reinhard / ACES）→ <code>clamp</code> 到 <code>[0, 1]</code> → 用标准 sRGB 分段曲线编码输出（IEC 61966-2-1）。</p>' +
-        '<p><strong>gfx 的实现：</strong>gfx 的默认着色器（<code>DEFAULT_FRAGMENT_SHADER</code>）把色调映射和输出编码放在一起：先 <code>clamp</code> 到 <code>[0, 1]</code>，可选地套 ACES，然后根据 <code>u_srgbOut</code> 选择标准 sRGB 曲线或历史的 <code>1/1.15</code> gamma lift。注意两点：第一，它是在 <code>clamp</code> <strong>之后</strong>才做 ACES 的，所以它的 ACES 只作用于 <code>[0, 1]</code>；第二，默认的 <code>1/1.15</code> gamma lift 是 gfx 的历史默认值，<strong>不是标准 sRGB 曲线</strong>——只有设置 <code>colorSpace: \'srgb\'</code> 时才会启用标准 sRGB 分段曲线（此时宿主需要传入线性颜色）。</p>' +
-        '<p><strong>gfx 的实现（后处理管线）：</strong>gfx 现在提供可选的 WebGL2 后处理管线（<code>RenderContextOptions.post</code> / <code>setPost</code>，见 <code>renderer/gl/post.ts</code>）：启用后场景先渲染到离屏 HDR 目标（支持浮点纹理时用 <code>rgba16f</code>，否则退回 <code>rgba8</code>），再由管线自己的全屏 pass 输出最终画面。此时材质 pass 会关闭自己的 sRGB 输出（<code>srgbOut = srgbOutValue &amp;&amp; !post &amp;&amp; !linearOutputOverride</code>），把色调映射和编码交给后处理；管线失败时的兜底拷贝 <code>COPY_FRAGMENT</code> 使用 ACES + gamma 2.2（不是标准 sRGB 分段曲线）。默认（不安装 post）仍走上面的直接输出路径。</p>' +
+        '<p><strong>gfx 的实现：</strong>gfx 的默认着色器（<code>DEFAULT_FRAGMENT_SHADER</code>，以及材质统一使用的 <code>SCENE_OUTPUT_GLSL</code>）把色调映射和输出编码放在一起。<code>u_useTonemap</code> 现在是 int 模式：0 = 无曲线，1 = ACES，2 = 线性 HDR（后处理管线拥有输出转换，颜色原样写出）。启用后处理或线性输出覆盖时模式为 2；<code>toneMapping: \'none\'</code> 时为 0，否则为 1。模式 0/1 下，着色器先 <code>max(color, 0.0)</code>，对<strong>未 clamp 的 HDR 值</strong>套 ACES（仅模式 1），再 <code>clamp</code> 到 [0, 1]，最后按 <code>u_srgbOut</code> 选择标准 sRGB 分段曲线或历史的 <code>1/1.15</code> gamma lift；<code>u_skipTonemap</code>（天空盒/背景）只做 <code>clamp</code>。默认的 <code>1/1.15</code> gamma lift 是 gfx 的历史默认值，<strong>不是标准 sRGB 曲线</strong>——只有设置 <code>colorSpace: \'srgb\'</code> 时才会启用标准 sRGB 分段曲线（此时宿主需要传入线性颜色）。这与标准顺序（HDR tone map → clamp → transfer）一致，且材质与批处理共享同一输出尾。</p>' +
+        '<p><strong>gfx 的实现（后处理管线）：</strong>gfx 提供可选的后处理管线（GL：<code>RenderContextOptions.post</code> / <code>setPost</code>，见 <code>renderer/gl/post.ts</code>；WebGPU 后端有对应实现 <code>renderer/gpu/post.ts</code>）：启用后场景先渲染到离屏 HDR 目标（GL 侧支持浮点纹理时用 <code>rgba16f</code>，否则退回 <code>rgba8</code>），再由管线自己的全屏 pass 输出最终画面。此时 GL 侧的批处理与材质 pass 都把 <code>u_useTonemap</code> 设为 2（线性 HDR，颜色原样写出）并关闭自己的 sRGB 输出（<code>srgbOut = srgbOutValue &amp;&amp; !post &amp;&amp; !linearOutputOverride</code>），把色调映射和编码交给后处理；材质 pass（GL 与 WebGPU）的 tone mapping 也不再忽略 <code>toneMapping</code> 选项（开启 ACES 时为 1、<code>\'none\'</code> 时为 0、线性输出/后处理时为 2）。默认（不安装 post）仍走上面的直接输出路径。GL 管线失败时的兜底拷贝 <code>COPY_FRAGMENT</code> 使用 ACES + gamma 2.2（不是标准 sRGB 分段曲线）。</p>' +
         '<p>把三条路径并排画出来，差异就很直观了：</p>' +
         '<div class="callout tip">' +
         '<div class="callout-title">看懂这段代码</div>' +
-        '<p><strong>输入</strong>：线性颜色 <code>color</code>、开关 <code>u_useTonemap</code> / <code>u_srgbOut</code>。<strong>步骤</strong>：① 先 <code>clamp</code> 到 <code>[0, 1]</code>；② 如果开了 tonemap，套 ACES 曲线；③ 如果开了 <code>u_srgbOut</code>，用 <code>mix</code> + <code>step</code> 在“线性段 <code>c × 12.92</code>”和“高段 <code>1.055 × c^(1/2.4) − 0.055</code>”之间按 0.0031308 分界切换；否则用 <code>pow(color, 1/1.15)</code> 近似。<strong>输出</strong>：可以直接显示的颜色。</p>' +
+        '<p><strong>输入</strong>：线性颜色 <code>color</code>、<code>u_useTonemap</code>（0 none / 1 ACES / 2 线性 HDR）、<code>u_skipTonemap</code>、<code>u_srgbOut</code>。<strong>步骤</strong>：① 模式 2 直接跳过（颜色原样交给后处理）；否则若 <code>u_skipTonemap</code> 为真只做 <code>clamp</code>；② 常规路径先 <code>max(color, 0.0)</code>，模式 1 套 ACES 曲线，再 <code>clamp</code> 到 <code>[0, 1]</code>；③ 如果开了 <code>u_srgbOut</code>，用 <code>mix</code> + <code>step</code> 在“线性段 <code>c × 12.92</code>”和“高段 <code>1.055 × c^(1/2.4) − 0.055</code>”之间按 0.0031308 分界切换；否则用 <code>pow(color, 1/1.15)</code> 近似。<strong>输出</strong>：可以直接显示的颜色。</p>' +
         '</div>' +
         '</div>' +
         COLOR_PIPELINE_DIAGRAM +
         T.code(TONEMAP_EXCERPT, {
           file: 'packages/gfx/src/renderer/gl/shader.ts',
-          lines: '311-327',
+          lines: '324-343',
           title: '色调映射与 sRGB 输出',
         }) +
         '<div class="prose">' +
@@ -1884,7 +1937,7 @@
             '<strong>实时演示 B 是 Canvas 2D 实现</strong>，这里给出等价的 GPU 全屏后处理 pass：输入线性 HDR 颜色，先乘曝光，再对 HDR 值做色调映射，然后 <code>clamp</code> 到 <code>[0, 1]</code>，最后用标准 sRGB 分段曲线编码输出。<br>' +
             '<strong>WebGPU 差异：</strong>需要显式绑定 <code>@group(0) @binding(0)</code> 的 uniform（16 字节：exposure / tonemap / srgbOut / padding）、<code>@binding(1)</code> 的 <code>texture_2d&lt;f32&gt;</code> 和 <code>@binding(2)</code> 的 <code>sampler</code>；采样用 <code>textureSample</code>。WebGPU 的纹理坐标原点在左上角，而 WebGL 的纹理坐标原点在左下角（图像数据本身通常以左上角为原点）；全屏采样渲染目标时通常要写 <code>v.uv.y = 1.0 - v.uv.y</code>（或翻转投影），否则画面上下颠倒。gfx 的 WebGPU 后端按左上角原点上传纹理（见 <code>renderer/gpu/index.ts</code> 的注释），GL 后端沿用 WebGL 的默认上传约定；跨后端共享纹理坐标时需要注意这个差异。NDC z 范围也不同：WebGL / OpenGL 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；本全屏 pass 固定输出 <code>z = 0.0</code>，在两个范围内都有效，但 3D 投影矩阵必须按后端适配。<br>' +
             '<strong>WebGL2 / WebGL1 差异：</strong>WebGL2 版本用 <code>#version 300 es</code>、<code>in/out</code>、<code>texture()</code> 和 <code>fragColor</code>，使用独立 uniform（也可以用 std140 UBO）；WebGL1 版本用 <code>attribute/varying</code>、<code>texture2D</code> 和 <code>gl_FragColor</code>，没有 UBO。其余 <code>mix</code> / <code>step</code> / <code>pow</code> / <code>clamp</code> 都是 GLSL ES 1.00 内置函数；不需要 <code>textureLod</code>，循环（常量边界）也完全可用。<br>' +
-            '<strong>gfx 的实现：</strong><code>DEFAULT_FRAGMENT_SHADER</code> 是先把颜色 <code>clamp</code> 到 <code>[0, 1]</code> 再做 ACES，所以它的 ACES 只作用于 LDR 范围；默认输出使用历史的 <code>1/1.15</code> gamma lift，只有 <code>colorSpace: \'srgb\'</code> 时才切换到标准 sRGB 分段曲线。gfx 的可选 WebGL2 后处理管线（<code>post</code>）则把场景渲染到 HDR 目标，由管线自己的全屏 pass 做色调映射和编码（此时材质 pass 关闭自己的 sRGB 输出）。这里的独立后处理 pass 按标准顺序先对 HDR 值做 ACES 再 clamp，并直接使用标准 sRGB 曲线。',
+            '<strong>gfx 的实现：</strong>gfx 的 <code>DEFAULT_FRAGMENT_SHADER</code> 和 <code>PBR_FRAGMENT_SHADER</code> 都已按标准顺序对未 clamp 的 HDR 值做 tone mapping（<code>u_useTonemap</code>：0 = none、1 = ACES、2 = 线性 HDR）再 <code>clamp</code>；默认输出仍使用历史的 <code>1/1.15</code> gamma lift，只有 <code>colorSpace: \'srgb\'</code> 时才切换到标准 sRGB 分段曲线。gfx 的可选后处理管线（GL <code>post</code> / WebGPU <code>post.ts</code>）把场景渲染到 HDR 目标，由管线自己的全屏 pass 做色调映射和编码（此时 GL 侧的批处理和材质 pass、以及 WebGPU 的材质 pass 都设置 <code>u_useTonemap = 2</code> 并关闭自己的 sRGB 输出）。这里的独立后处理 pass 按标准顺序先对 HDR 值做 ACES 再 clamp，并直接使用标准 sRGB 曲线。',
         }) +
 
         // ---- Demo B ----
@@ -1923,8 +1976,8 @@
         '<li>Blinn-Phong 用半程向量 <code>H = normalize(L + V)</code>，Phong 用反射向量 <code>R = reflect(-L, N)</code>；前者更便宜、更稳定，相同指数下高光更宽。</li>' +
         '<li>PBR 的 Cook-Torrance：<code>specular = D(GGX) × G(Smith) × F(Schlick) / (4 N·V N·L)</code>；metallic 决定 F0 和是否保留漫反射，roughness 控制微表面分布。</li>' +
         '<li>光照必须在线性空间做；标准输出流程是：曝光 → 对 HDR 值做色调映射（ACES / Reinhard）→ clamp → 标准 sRGB 分段曲线编码。</li>' +
-        '<li>标准 PBR 使用 Cook-Torrance（GGX / Smith / Schlick）和 IBL 预过滤环境贴图；gfx 的 PBR 材质（<code>materials/pbr.ts</code>）实现了标准 Cook-Torrance，目前用常数 ambient 作为 IBL 的占位。</li>' +
-        '<li>gfx 的默认着色器是 Lambert + 半球环境光 + 方向光 3×3 PCF 阴影（材质可用 <code>SCENE_SHADOW_GLSL</code> 复用同一套 PCF）；默认输出使用历史的 <code>1/1.15</code> gamma lift（<code>colorSpace: \'srgb\'</code> 时切换为标准 sRGB 分段曲线），可选的 WebGL2 后处理管线（<code>post</code>）则把场景渲染到 HDR 目标后再做色调映射。这些是 gfx 的实现选择，不是普遍规则。</li>' +
+        '<li>标准 PBR 使用 Cook-Torrance（GGX / Smith / Schlick）和 IBL 预过滤环境贴图；gfx 的 PBR 材质（<code>materials/pbr.ts</code>）实现了标准 Cook-Torrance（<code>k = (roughness + 1)² / 8</code>、<code>kD = (1 − F)(1 − metallic)</code>，默认经 <code>sceneOutput</code> 输出），目前用常数 ambient 作为 IBL 的占位。</li>' +
+        '<li>gfx 的默认着色器是 Lambert + 半球环境光 + 方向光 3×3 PCF 阴影（材质可用 <code>SCENE_SHADOW_GLSL</code> 复用同一套 PCF；GL 与 WebGPU 批处理都先对未 clamp 的 HDR 做 ACES 再 clamp）；默认输出使用历史的 <code>1/1.15</code> gamma lift（<code>colorSpace: \'srgb\'</code> 时切换为标准 sRGB 分段曲线），可选后处理管线（GL/WebGPU 的 <code>post</code>）把场景渲染到 HDR 目标后再做色调映射。这些是 gfx 的实现选择，不是普遍规则。</li>' +
         '<li>后端差异：WebGL / OpenGL 的 NDC z 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；WebGL 纹理原点在左下角，WebGPU 在左上角；投影矩阵和采样坐标要按后端适配。</li>' +
         '</ul></div>'
       );
@@ -2061,10 +2114,10 @@
           var alpha = state.roughness * state.roughness;
           html =
             '<div><span class="hl">F0</span> = mix(0.04, albedo, metallic) = mix(0.04, albedo, ' + T.fmt(state.metallic, 2) + ')</div>' +
-            '<div><span class="hl">α</span> = roughness² = ' + T.fmt(alpha, 3) + '，k = α/2 = ' + T.fmt(alpha * 0.5, 3) + '</div>' +
+            '<div><span class="hl">α</span> = roughness² = ' + T.fmt(alpha, 3) + '，k = (roughness + 1)²/8 = ' + T.fmt(Math.pow(state.roughness + 1, 2) / 8, 3) + '</div>' +
             '<div><span class="hl">D</span> = GGX(N·H, α)　<span class="hl">G</span> = Smith(N·V, N·L, k)　<span class="hl">F</span> = F0 + (1 − F0)(1 − V·H)⁵</div>' +
             '<div><span class="hl2">specular</span> = D·G·F / (4·N·V·N·L)</div>' +
-            '<div><span class="hl2">diffuse</span> = albedo × (1 − metallic) / π</div>' +
+            '<div><span class="hl2">diffuse</span> = kD × albedo / π，kD = (1 − F)(1 − metallic)</div>' +
             '<div>color = (diffuse + specular) × lightColor × intensity × N·L + ambient</div>';
         } else if (state.mode === 'phong') {
           html =
@@ -2392,7 +2445,7 @@
         var alpha = Math.max(brdfState.roughness * brdfState.roughness, 1e-3);
         var theta = T.deg(brdfState.angle);
         var nDotH = Math.cos(theta);
-        var k = alpha * 0.5;
+        var k = (brdfState.roughness + 1) * (brdfState.roughness + 1) / 8;
         var f0 = brdfF0();
         var dPeak = brdfD(1, alpha);
         var dNorm = brdfD(nDotH, alpha) / dPeak;
@@ -2415,7 +2468,7 @@
         var leftW = narrow ? w * 0.46 : w * 0.48;
         var alpha = Math.max(brdfState.roughness * brdfState.roughness, 1e-3);
         var a2 = alpha * alpha;
-        var k = alpha * 0.5;
+        var k = (brdfState.roughness + 1) * (brdfState.roughness + 1) / 8;
         var f0 = brdfF0();
         var theta = T.deg(brdfState.angle);
         var fontSize = narrow ? 9 : 10.5;

@@ -327,8 +327,8 @@
       { title: 'diffuse', sub: 'max(dot(N,L),0)', color: '#ffb703' },
       { title: 'hemisphere', sub: 'mix(ground, ambient)', color: '#ffb703' },
       { title: 'fog', sub: '1 - exp(-d²·depth²)', color: '#ffb703' },
-      { title: 'ACES', sub: 'filmic tonemap', color: '#7c5cff' },
-      { title: 'sRGB', sub: '输出传递函数', color: '#4cc9f0' },
+      { title: 'ACES', sub: '先于 clamp 的 HDR 曲线', color: '#7c5cff' },
+      { title: '输出传递', sub: 'sRGB 分段 / 1/1.15 gamma', color: '#4cc9f0' },
     ];
     var out = [];
     out.push('<svg viewBox="0 0 860 220" width="860" height="220" style="min-width:640px" role="img" aria-label="Lighting and tonemap pipeline">');
@@ -348,7 +348,7 @@
       }
     }
     out.push(svgText(430, 160, '在线性空间做光照，最后做 tonemap 和输出传递函数；gfx 默认 colorSpace: \'linear\' 用 ACES + 1/1.15 gamma lift，', '#93a4c3', 10, 'middle'));
-    out.push(svgText(430, 178, 'colorSpace: \'srgb\' 用标准 sRGB 分段曲线。', '#93a4c3', 10, 'middle'));
+    out.push(svgText(430, 178, 'colorSpace: \'srgb\' 用标准 sRGB 分段曲线；u_useTonemap = 2 时跳过本阶段，输出线性 HDR 交给后处理。', '#93a4c3', 10, 'middle'));
     out.push('</g></svg>');
     return out.join('');
   }
@@ -432,7 +432,7 @@
       { name: 'source-over', formula: 'S = α, D = 1 - α', overlap: [src[0] * 0.75 + dst[0] * 0.25, src[1] * 0.75 + dst[1] * 0.25, src[2] * 0.75 + dst[2] * 0.25], alpha: 0.75 },
       { name: 'additive', formula: 'S = α, D = 1', overlap: [Math.min(255, src[0] + dst[0]), Math.min(255, src[1] + dst[1]), Math.min(255, src[2] + dst[2])], alpha: 1 },
       { name: 'multiply', formula: 'S = C_dst, D = 1 - α', overlap: [src[0] * dst[0] / 255, src[1] * dst[1] / 255, src[2] * dst[2] / 255], alpha: 1 },
-      { name: 'screen', formula: 'S = α, D = 1 - C_src', overlap: [255 - (255 - src[0]) * (255 - dst[0]) / 255, 255 - (255 - src[1]) * (255 - dst[1]) / 255, 255 - (255 - src[2]) * (255 - dst[2]) / 255], alpha: 1 },
+      { name: 'screen', formula: 'S = 1, D = 1 - C_src', overlap: [255 - (255 - src[0]) * (255 - dst[0]) / 255, 255 - (255 - src[1]) * (255 - dst[1]) / 255, 255 - (255 - src[2]) * (255 - dst[2]) / 255], alpha: 1 },
     ];
     var out = [];
     out.push('<svg viewBox="0 0 860 200" width="860" height="200" style="min-width:640px" role="img" aria-label="Blend modes">');
@@ -479,9 +479,9 @@
       }
     }
     out.push(svgText(245, 142, 'sceneColor + sceneDepth', '#7c5cff', 9.5, 'middle'));
-    out.push(svgText(445, 158, 'ctx.drawPass({ fragment, uniforms, textures })', '#ffb703', 9.5, 'middle'));
-    out.push(svgText(430, 178, 'post 开启时 u_srgbOut = 0：场景保持线性，由 pipeline 负责 tonemap / 输出编码。', '#93a4c3', 10, 'middle'));
-    out.push(svgText(430, 198, '内置 copy pass：ACES + pow(c, 1/2.2)（近似 sRGB；标准 sRGB 是分段曲线）。', '#6b7c9c', 10, 'middle'));
+    out.push(svgText(445, 158, 'ctx.drawPass({ fragment, wgsl?, uniforms, textures })', '#ffb703', 9.5, 'middle'));
+    out.push(svgText(430, 178, 'post 开启时 u_useTonemap = 2、u_srgbOut = 0：场景保持线性，由 pipeline 负责 tonemap / 输出编码。', '#93a4c3', 10, 'middle'));
+    out.push(svgText(430, 198, '回退 copy：ACES + pow(c, 1/2.2)（近似 sRGB；标准 sRGB 是分段曲线）。', '#6b7c9c', 10, 'middle'));
     out.push('</g></svg>');
     return out.join('');
   }
@@ -1513,7 +1513,7 @@
         '<div class="card"><div class="card-tag">标量</div><h4>float · int · bool</h4><p>没有 double。整数字面量不能隐式转 float：写 <code>1.0</code> 而不是 <code>1</code>。</p></div>' +
         '<div class="card"><div class="card-tag">向量</div><h4>vec2 · vec3 · vec4</h4><p>固定长度浮点向量。构造：<code>vec3(1.0, 0.5, 0.0)</code>、<code>vec3(0.5)</code>（广播）、<code>vec4(v.xyz, 1.0)</code>。</p></div>' +
         '<div class="card"><div class="card-tag">矩阵</div><h4>mat2 · mat3 · mat4</h4><p>列主序。矩阵乘向量：<code>M * v</code>；向量乘矩阵：<code>v * M</code>（转置效果）。</p></div>' +
-        '<div class="card"><div class="card-tag">纹理</div><h4>sampler2D</h4><p>GLSL ES 1.00 用 <code>texture2D(sampler, uv)</code>，ES 3.00 用 <code>texture(sampler, uv)</code>。WGSL 把纹理和采样器分开：<code>texture_2d&lt;f32&gt;</code> + <code>sampler</code>，用 <code>textureSample</code> / <code>textureSampleLevel</code> 采样。</p></div>' +
+        '<div class="card"><div class="card-tag">纹理</div><h4>sampler2D</h4><p>GLSL ES 1.00 用 <code>texture2D(sampler, uv)</code>，ES 3.00 用 <code>texture(sampler, uv)</code>。WGSL 把纹理和采样器分开：<code>texture_2d&lt;f32&gt;</code> + <code>sampler</code>，用 <code>textureSample</code> / <code>textureSampleLevel</code> / <code>textureSampleGrad</code> 采样。</p></div>' +
         '<div class="card"><div class="card-tag">分量访问</div><h4>swizzle</h4><p>GLSL 有三套等价写法：<code>.x/.y/.z/.w</code>、<code>.r/.g/.b/.a</code>、<code>.s/.t/.p/.q</code>；可任意组合：<code>v.xy</code>、<code>v.rgb</code>、<code>v.zyx</code>、<code>v.xxx</code>。WGSL 支持 <code>.xyzw</code> 和 <code>.rgba</code>，没有 <code>.stpq</code>。</p></div>' +
         '<div class="card"><div class="card-tag">运算符</div><h4>逐分量运算</h4><p><code>a * b</code> 是逐分量相乘，不是点积！点积用 <code>dot(a, b)</code>，叉积用 <code>cross(a, b)</code>。</p></div>' +
         '</div>' +
@@ -1622,7 +1622,7 @@
         '<li><strong>gl_FragCoord</strong>：GLSL 片元着色器的内建输入，<code>vec4</code>，<code>.xy</code> 是当前片元的窗口坐标，<code>.z</code> 是深度。WebGL 的窗口坐标原点在<strong>左下角</strong>（y 向上）；WGSL 用 <code>@builtin(position)</code> 读取片元位置，WebGPU 的帧缓冲坐标原点在<strong>左上角</strong>（y 向下）。</li>' +
         '<li><strong>gl_FrontFacing</strong>：GLSL 的布尔内建输入，告诉你当前片元属于正面还是背面（由三角形绕序决定）。WGSL 对应 <code>@builtin(front_facing)</code>。</li>' +
         '<li><strong>flat</strong>：关闭插值，直接取三角形某个顶点的值。GLSL ES 3.00 用 <code>flat</code>，WGSL 用 <code>@interpolate(flat)</code>；GLSL ES 1.00 没有插值限定符。整数类型的 varying 必须用 <code>flat</code>，因为整数不能插值。gfx 的 ES3 着色器里 <code>flat out int v_texIdx</code> 就是纹理索引（gfx 的实现）。</li>' +
-        '<li><strong>逐片元操作</strong>：片元着色器输出颜色之后，还有深度测试、模板测试和混合（blending）等操作，通过后才写入帧缓冲。标准混合方程是 <code>C_out = C_src * S + C_dst * D</code>；Porter-Duff source-over 对应 <code>S = α_src</code>、<code>D = 1 - α_src</code>。gfx 的 <code>applyMaterialBlend</code> 把 <code>additive</code> / <code>multiply</code> / <code>screen</code> 映射到 <code>blendFunc</code>（见 <code>packages/gfx/src/renderer/gl/index.ts:1485-1500</code>）；材质 pass 的 <code>normal</code> 混合只在 <code>transparent: true</code> 时开启，这是 gfx 的一种实现。</li>' +
+        '<li><strong>逐片元操作</strong>：片元着色器输出颜色之后，还有深度测试、模板测试和混合（blending）等操作，通过后才写入帧缓冲。标准混合方程是 <code>C_out = C_src * S + C_dst * D</code>；Porter-Duff source-over 对应 <code>S = α_src</code>、<code>D = 1 - α_src</code>。gfx 的 <code>applyMaterialBlend</code>（<code>packages/gfx/src/renderer/gl/index.ts:1627-1648</code>）和批量路径（同文件 <code>2038-2066</code>）用 <code>blendFuncSeparate</code> 把 <code>additive</code> / <code>multiply</code> / <code>screen</code> 映射到 GL 的 blend factor（预乘 alpha 时源 RGB 因子换成 <code>ONE</code>）；WebGPU 批量路径的 <code>BLEND</code> 表（<code>packages/gfx/src/renderer/gpu/index.ts:108-115</code>）用 WebGPU 的因子名表达同一套映射。材质 pass 的 <code>normal</code> 混合只在 <code>transparent: true</code> 时开启，这是 gfx 的一种实现。</li>' +
         '</ul>' +
         '<p>把 varying 插值具体化：三个顶点分别给红、绿、蓝，光栅化后每个像素中心拿到的是三个顶点颜色的加权平均。下面左图是顶点颜色，右图是光栅化后的片元颜色——每个像素的颜色就是它的重心坐标 <code>(λA, λB, λC)</code>。</p>' +
         '<div class="diagram">' + varyingInterpSvg() + '<div class="diagram-caption">varying 插值：顶点颜色 → 光栅化 → 每个片元拿到插值后的颜色</div></div>' +
@@ -1752,8 +1752,8 @@
         '<div class="prose">' +
         '<h3>四、同一效果的三种写法：WGSL / GLSL ES 3.00 / GLSL ES 1.00</h3>' +
         '<p>上面的实时编辑器运行的是 <strong>GLSL ES 1.00</strong>（WebGL1 / WebGL2 都能编译）。下面把 6 节课的着色器分别写成三种后端：<strong>WebGPU（WGSL）</strong>、<strong>WebGL2（GLSL ES 3.00）</strong>、<strong>WebGL1（GLSL ES 1.00）</strong>。它们做的是同一件事，差别主要在语法和少量内建函数上。</p>' +
-        '<div class="callout tip"><div class="callout-title">怎么读这三列</div><p>WGSL 把顶点和片元写在同一个模块里，用 <code>@vertex</code> / <code>@fragment</code> 区分；GLSL 的顶点和片元是两个独立的着色器，这里用注释分隔。WGSL 的 uniform 必须放进 <code>@group(0) @binding(0)</code> 的 uniform buffer，并遵守 WGSL 的 uniform 地址空间布局规则（结构体大小按 16 字节对齐）；WebGL 的 uniform 是全局的，直接 <code>uniform float u_time;</code> 即可。WGSL 的纹理和采样器是分开的绑定（<code>texture_2d&lt;f32&gt;</code> + <code>sampler</code>），用 <code>textureSample</code>（要求统一控制流）或 <code>textureSampleLevel</code>（显式 LOD）采样；GLSL ES 1.00 用 <code>texture2D</code>，ES 3.00 用 <code>texture</code>。gfx 的 WebGPU 着色器（<code>packages/gfx/src/renderer/gpu/shaders.ts</code>）因为纹理索引分支不满足统一控制流，统一使用 <code>textureSampleLevel(..., 0.0)</code>。</p></div>' +
-        '<div class="callout"><div class="callout-title">后端差异与 gfx 策略</div><p><strong>NDC z：</strong>WebGL / OpenGL 是 [-1, 1]，WebGPU 是 [0, 1]；<strong>纹理原点：</strong>WebGL 纹理 (0, 0) 在左下角，WebGPU 在左上角；<strong>片元坐标原点：</strong>WebGL 的 <code>gl_FragCoord</code> 在左下角，WebGPU 的 <code>@builtin(position)</code> 在左上角。这些是 API 规范差异，不是 gfx 特有的。gfx 的策略是优先 WebGL2（VAO、UBO、sampler array 等），WebGL1 路径已冻结（见 <code>packages/gfx/src/renderer/gl/index.ts</code> 顶部注释）；这是 gfx 的工程选择，不是 WebGL 标准的规定。</p></div>' +
+        '<div class="callout tip"><div class="callout-title">怎么读这三列</div><p>WGSL 把顶点和片元写在同一个模块里，用 <code>@vertex</code> / <code>@fragment</code> 区分；GLSL 的顶点和片元是两个独立的着色器，这里用注释分隔。WGSL 的 uniform 必须放进 <code>@group(0) @binding(0)</code> 的 uniform buffer，并遵守 WGSL 的 uniform 地址空间布局规则（结构体大小按 16 字节对齐）；WebGL 的 uniform 是全局的，直接 <code>uniform float u_time;</code> 即可。WGSL 的纹理和采样器是分开的绑定（<code>texture_2d&lt;f32&gt;</code> + <code>sampler</code>），用 <code>textureSample</code>（要求统一控制流）、<code>textureSampleLevel</code>（显式 LOD）或 <code>textureSampleGrad</code>（显式导数）采样；GLSL ES 1.00 用 <code>texture2D</code>，ES 3.00 用 <code>texture</code>。gfx 的 WebGPU 默认批量着色器（<code>packages/gfx/src/renderer/gpu/shaders.ts</code>）把所有帧 / 逐 draw uniform 合并成一个按 16 字节对齐的 <code>Uniforms</code> 块（304 字节），4 个纹理槽各有独立的 <code>texture_2d</code>（binding 1..4）和采样器（binding 5、8..11）；因为纹理索引分支不满足统一控制流，它先在统一控制流里取一次 <code>dpdx</code>/<code>dpdy</code>，再在分支中用 <code>textureSampleGrad</code> 选槽位。不可过滤的 <code>r32float</code> 阴影贴图用 <code>textureLoad</code> 做 3×3 PCF，speckle 在统一控制流里用 <code>textureSample</code>。阴影贴图的 WebGPU 约定是：阴影 pass 顶点着色器翻转 clip y 并把 z 写成 <code>p.z * 0.5 + p.w * 0.5</code>，接收端仍用 <code>ndc * 0.5 + 0.5</code>，所以与 GLSL 的 UV / 深度一致。</p></div>' +
+        '<div class="callout"><div class="callout-title">后端差异与 gfx 策略</div><p><strong>NDC z：</strong>WebGL / OpenGL 是 [-1, 1]，WebGPU 是 [0, 1]；<strong>纹理原点：</strong>WebGL 纹理 (0, 0) 在左下角，WebGPU 在左上角；<strong>片元坐标原点：</strong>WebGL 的 <code>gl_FragCoord</code> 在左下角，WebGPU 的 <code>@builtin(position)</code> 在左上角。这些是 API 规范差异，不是 gfx 特有的。gfx 的策略是优先 WebGL2（VAO、UBO、sampler array 等），WebGL1 路径已冻结（见 <code>packages/gfx/src/renderer/gl/index.ts</code> 顶部注释），每次 draw 仍只绑定 1 张纹理 + 普通 uniform，但分组键使用 <code>mergedGroupKey</code>，状态标志会切分 draw；这是 gfx 的工程选择，不是 WebGL 标准的规定。</p></div>' +
         '<div class="diagram">' + backendCompareSvg() + '<div class="diagram-caption">同一效果的三种写法：后端差异一览（实时演示使用 GLSL ES 1.00）</div></div>' +
         '</div>' +
         LESSON_SHADERS.map(function (lesson) {
@@ -1818,8 +1818,8 @@
         '<div class="prose">' +
         '<h3>七、回到 gfx：真实着色器长什么样</h3>' +
         '<p>标准图形管线里，片元着色器负责计算每个片元的颜色：常见做法是 Lambert 漫反射 + 半球环境光 + 雾效，最后做<strong>色调映射</strong>（tone mapping：把 HDR 的高动态范围颜色压回 0..1 的显示范围）和<strong>输出传递函数</strong>（output transfer function：把线性颜色编码成显示器能正确显示的 sRGB 颜色）。gfx 的默认片元着色器（<code>packages/gfx/src/renderer/gl/shader.ts</code> 的 <code>DEFAULT_FRAGMENT_SHADER</code>）就是这套流程的一个实现：varying 插值、<code>normalize</code> + <code>dot</code> 光照、<code>mix</code> 半球环境光、<code>exp</code> 雾效、ACES tonemap，以及输出传递函数。</p>' +
-        '<div class="diagram">' + lightingPipelineSvg() + '<div class="diagram-caption">DEFAULT_FRAGMENT_SHADER 的光照与输出流程：线性空间计算 → ACES → sRGB</div></div>' +
-        '<p><strong>看懂这段代码：</strong>输入是插值后的法线 <code>v_normal</code>、光照方向 <code>u_lightDir</code> 和当前颜色 <code>color</code>；步骤：先算 Lambert 漫反射 <code>diff</code> → 用 <code>mix</code> 按法线朝上/朝下混合天空色和地面色得到半球环境光 → 乘上太阳光和阴影 → 最后做 ACES 色调映射和 sRGB 输出编码；输出是最终像素颜色。</p>' +
+        '<div class="diagram">' + lightingPipelineSvg() + '<div class="diagram-caption">DEFAULT_FRAGMENT_SHADER 的光照与输出流程：线性空间计算 → ACES（先于 clamp）→ 输出传递函数</div></div>' +
+        '<p><strong>看懂这段代码：</strong>输入是插值后的法线 <code>v_normal</code>、光照方向 <code>u_lightDir</code> 和当前颜色 <code>color</code>；步骤：先算 Lambert 漫反射 <code>diff</code> → 用 <code>mix</code> 按法线朝上/朝下混合天空色和地面色得到半球环境光 → 乘上太阳光和阴影 → 按 <code>u_useTonemap</code> 做 ACES（作用于未 clamp 的非负颜色，再 clamp）和输出传递（<code>u_srgbOut</code> 为真时走标准分段 sRGB，否则 1/1.15 gamma；<code>u_useTonemap == 2</code> 表示线性 HDR，直接交给后处理）；输出是最终像素颜色。雾（<code>u_useFog</code>）默认在 tonemap 前混合，<code>u_fogPost</code> 时在输出传递之后混合。</p>' +
         '</div>' +
         T.code(
           "  if (u_useLighting) {\n" +
@@ -1833,11 +1833,14 @@
           "    color *= hemi + u_sun * diff * shadowFactor;\n" +
           "  }\n" +
           "  // ...\n" +
-          "  if (!u_skipTonemap) {\n" +
-          "    color = clamp(color, 0.0, 1.0);\n" +
-          "    if (u_useTonemap) {\n" +
+          "  if (u_useTonemap == 2) {\n" +
+          "    // Linear HDR target: post-processing owns the output transfer.\n" +
+          "  } else if (!u_skipTonemap) {\n" +
+          "    color = max(color, 0.0);\n" +
+          "    if (u_useTonemap == 1) {\n" +
           "      color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);\n" +
           "    }\n" +
+          "    color = clamp(color, 0.0, 1.0);\n" +
           "    if (u_srgbOut) {\n" +
           "      color = mix(\n" +
           "        color * 12.92,\n" +
@@ -1847,14 +1850,16 @@
           "    } else {\n" +
           "      color = pow(color, vec3(1.0 / 1.15));\n" +
           "    }\n" +
+          "  } else {\n" +
+          "    color = clamp(color, 0.0, 1.0);\n" +
           "  }\n",
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '286-295, 311-327', title: 'DEFAULT_FRAGMENT_SHADER · 光照与 tonemap' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '299-307, 320-345', title: 'DEFAULT_FRAGMENT_SHADER · 光照与 tonemap' }
         ) +
         '<div class="prose">' +
-        '<p><strong>标准色彩科学：</strong>渲染通常在<strong>线性空间</strong>做光照计算，最后再编码到显示器的 sRGB 空间。标准 sRGB 传递函数是分段曲线：<code>x ≤ 0.0031308</code> 时 <code>12.92 * x</code>，否则 <code>1.055 * x^(1/2.4) - 0.055</code>。ACES filmic tonemap 是行业常用的色调映射曲线（这里用的是 Narkowicz 2015 的近似式）。<strong>gfx 的实现：</strong>默认 <code>colorSpace: \'linear\'</code> 时使用 ACES + <code>1/1.15</code> 的 gamma lift；设置 <code>colorSpace: \'srgb\'</code> 时走标准 sRGB 分段曲线，并要求宿主传入线性颜色（见 <code>packages/gfx/src/renderer/gl/index.ts</code> 的 <code>colorSpace</code> 选项和 <code>shader.ts</code> 的 <code>u_srgbOut</code> 分支）。</p>' +
-        '<p><strong>标准 PBR：</strong>PBR（Physically Based Rendering，基于物理的渲染）用 BRDF（Bidirectional Reflectance Distribution Function，双向反射分布函数）描述“光打到表面后往哪个方向反射多少”。Cook-Torrance 微表面 BRDF 把反射拆成漫反射和镜面反射：<code>f = diffuse + D * G * F / (4 * NdotV * NdotL)</code>，其中 <code>D</code> 是 GGX / Trowbridge-Reitz 法线分布（微表面法线对齐半程向量的比例），<code>G</code> 是 Smith 几何项（微表面互相遮挡的比例，常用 Schlick-GGX 近似），<code>F</code> 是 Schlick 菲涅尔项（视角越斜反射越强）；金属度工作流用 <code>F0 = mix(0.04, baseColor, metallic)</code>，并让金属失去漫反射以保持能量守恒。<strong>gfx 的实现：</strong><code>PBR_FRAGMENT_SHADER</code>（<code>packages/gfx/src/materials/pbr.ts</code>）就是这套标准 BRDF 的 GLSL ES 3.00 实现。</p>' +
+        '<p><strong>标准色彩科学：</strong>渲染通常在<strong>线性空间</strong>做光照计算，最后再编码到显示器的 sRGB 空间。标准 sRGB 传递函数是分段曲线：<code>x ≤ 0.0031308</code> 时 <code>12.92 * x</code>，否则 <code>1.055 * x^(1/2.4) - 0.055</code>。ACES filmic tonemap 是行业常用的色调映射曲线（这里用的是 Narkowicz 2015 的近似式），应先作用于未裁剪的 HDR 颜色再 clamp 到 <code>[0, 1]</code>。<strong>gfx 的实现：</strong>默认 <code>colorSpace: \'linear\'</code> 时使用 ACES + <code>1/1.15</code> 的 gamma lift；设置 <code>colorSpace: \'srgb\'</code> 时走标准 sRGB 分段曲线，并要求宿主传入线性颜色（见 <code>packages/gfx/src/renderer/gl/index.ts</code> 的 <code>colorSpace</code> 选项和 <code>shader.ts</code> 的 <code>u_srgbOut</code> 分支）。<code>u_useTonemap</code> 是 0（不做曲线）/ 1（ACES）/ 2（线性 HDR，post 接管输出传递）三态；<code>toneMapping: \'none\'</code> 对应 0。</p>' +
+        '<p><strong>标准 PBR：</strong>PBR（Physically Based Rendering，基于物理的渲染）用 BRDF（Bidirectional Reflectance Distribution Function，双向反射分布函数）描述“光打到表面后往哪个方向反射多少”。Cook-Torrance 微表面 BRDF 把反射拆成漫反射和镜面反射：<code>f = diffuse + D * G * F / (4 * NdotV * NdotL)</code>，其中 <code>D</code> 是 GGX / Trowbridge-Reitz 法线分布（微表面法线对齐半程向量的比例），<code>G</code> 是 Smith 几何项（微表面互相遮挡的比例，常用 Schlick-GGX 近似；直接光用 <code>k = (r + 1)^2 / 8</code>），<code>F</code> 是 Schlick 菲涅尔项（视角越斜反射越强）；金属度工作流用 <code>F0 = mix(0.04, baseColor, metallic)</code>，漫反射用能量守恒的 <code>kD = (1 - F) * (1 - metallic)</code>，让金属失去漫反射。<strong>gfx 的实现：</strong><code>PBR_FRAGMENT_SHADER</code>（<code>packages/gfx/src/materials/pbr.ts</code>）就是这套标准 BRDF 的 GLSL ES 3.00 实现，输出经过 <code>sceneOutput()</code>（雾 / tonemap / 输出传递）；<code>PBR_FRAGMENT_SHADER_LINEAR</code> 则保留线性 HDR 供后处理接管，同文件还提供 WGSL 版本（<code>PBR_WGSL</code>）。</p>' +
         '<div class="diagram">' + pbrVectorsSvg() + '<div class="diagram-caption">Cook-Torrance BRDF：N / L / V / H 向量与 D / G / F 三项</div></div>' +
-        '<p><strong>看懂这段代码：</strong>输入是法线 <code>N</code>、视线 <code>V</code>、光线 <code>L</code>、粗糙度 <code>u_roughness</code>、金属度 <code>u_metallic</code> 和基础色 <code>u_baseColor</code>；步骤：先算半程向量 <code>H</code> 和四个点积 → 把粗糙度平方成 <code>alpha</code> → 用 <code>mix(0.04, baseColor, metallic)</code> 得到 <code>F0</code> → 分别算 GGX 法线分布 <code>D</code>、Smith 几何项 <code>G</code>、Schlick 菲涅尔 <code>F</code> → 组合成镜面反射项；输出是这一点的镜面反射颜色。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是法线 <code>N</code>、视线 <code>V</code>、光线 <code>L</code>、粗糙度 <code>u_roughness</code>、金属度 <code>u_metallic</code> 和基础色 <code>u_baseColor</code>；步骤：背面法线翻转（双面着色）→ 算半程向量 <code>H</code>（带除零保护）和四个点积 → 把粗糙度平方成 <code>alpha</code> → 用 <code>mix(0.04, baseColor, metallic)</code> 得到 <code>F0</code> → 分别算 GGX 法线分布 <code>D</code>、Smith 几何项 <code>G</code>（<code>k = (roughness + 1)^2 / 8</code>）、Schlick 菲涅尔 <code>F</code> → 组合镜面反射项与能量守恒漫反射项 <code>kD = (1 - F)(1 - metallic)</code> → 加环境光近似；输出经 <code>sceneOutput(color, v_fogDepth)</code> 的最终颜色。</p>' +
         '</div>' +
         T.code(
           "void main() {\n" +
@@ -1865,7 +1870,9 @@
           "  if (dot(N, V) < 0.0) N = -N;\n" +
           "\n" +
           "  vec3 L = normalize(u_lightDir);\n" +
-          "  vec3 H = normalize(V + L);\n" +
+          "  // Guard V + L against the V = -L degenerate case (normalize(0) is NaN).\n" +
+          "  vec3 hv = V + L;\n" +
+          "  vec3 H = hv / max(length(hv), 1e-5);\n" +
           "\n" +
           "  float NdotL = max(dot(N, L), 0.0);\n" +
           "  float NdotV = max(dot(N, V), 1e-4);\n" +
@@ -1873,20 +1880,32 @@
           "  float VdotH = max(dot(V, H), 0.0);\n" +
           "\n" +
           "  // Perceptual roughness to the alpha the BRDF wants.\n" +
-          "  float alpha = max(u_roughness * u_roughness, 1e-3);\n" +
-          "  vec3 F0 = mix(vec3(0.04), u_baseColor, clamp(u_metallic, 0.0, 1.0));\n" +
-          "  float k = alpha * 0.5;\n" +
+          "  float metallic = clamp(u_metallic, 0.0, 1.0);\n" +
+          "  float roughness = clamp(u_roughness, 0.0, 1.0);\n" +
+          "  float alpha = max(roughness * roughness, 1e-3);\n" +
+          "  vec3 F0 = mix(vec3(0.04), u_baseColor, metallic);\n" +
+          "  // Direct-light Smith-Schlick k (three.js / glTF direct form).\n" +
+          "  float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;\n" +
           "\n" +
           "  float D = distributionGGX(NdotH, alpha);\n" +
           "  float G = geometrySmith(NdotV, NdotL, k);\n" +
           "  vec3 F = fresnelSchlick(VdotH, F0);\n" +
-          "  vec3 specular = (D * G) * F / max(4.0 * NdotV * NdotL, 1e-4);\n",
-          { file: 'packages/gfx/src/materials/pbr.ts', lines: '142-165', title: 'PBR_FRAGMENT_SHADER · Cook-Torrance BRDF' }
+          "  vec3 specular = (D * G) * F / max(4.0 * NdotV * NdotL, 1e-4);\n" +
+          "\n" +
+          "  // Energy-conserving diffuse: kD = (1 - F) * (1 - metallic).\n" +
+          "  vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);\n" +
+          "  vec3 diffuse = kD * u_baseColor / PI;\n" +
+          "\n" +
+          "  vec3 radiance = u_lightColor * NdotL;\n" +
+          "  vec3 color = (diffuse + specular) * radiance;\n" +
+          "  // ... ambient stand-in, then sceneOutput() for the output-managed variant\n" +
+          "  fragColor = vec4(sceneOutput(color, v_fogDepth), 1.0);\n",
+          { file: 'packages/gfx/src/materials/pbr.ts', lines: '164-209', title: 'PBR_FRAGMENT_SHADER · Cook-Torrance BRDF' }
         ) +
         '<div class="prose">' +
-        '<p><strong>标准混合：</strong>片元着色器输出之后，混合阶段按 <code>C_out = C_src * S + C_dst * D</code> 合成颜色。常见的模式有 Porter-Duff source-over（<code>S = α_src</code>、<code>D = 1 - α_src</code>）、additive（<code>S = α_src</code>、<code>D = 1</code>）、multiply（<code>S = C_dst</code>、<code>D = 1 - α_src</code>）和 screen（<code>S = α_src</code>、<code>D = 1 - C_src</code>）。<strong>gfx 的实现：</strong><code>applyMaterialBlend</code>（<code>packages/gfx/src/renderer/gl/index.ts:1485-1500</code>）和批处理路径的 <code>blendFuncSeparate</code> 把 <code>additive</code> / <code>multiply</code> / <code>screen</code> 映射到 GL 的 blend factor；材质 pass 按 draw 切换 <code>GL_BLEND</code>：<code>blend: \'normal\'</code> 只在 <code>transparent: true</code> 时开启混合，非 normal 模式总是开启（<code>packages/gfx/src/renderer/base.ts:105-111</code>）。这是 gfx 的一种实现。</p>' +
+        '<p><strong>标准混合：</strong>片元着色器输出之后，混合阶段按 <code>C_out = C_src * S + C_dst * D</code> 合成颜色。常见的模式有 Porter-Duff source-over（<code>S = α_src</code>、<code>D = 1 - α_src</code>）、additive（<code>S = α_src</code>、<code>D = 1</code>）、multiply（<code>S = C_dst</code>、<code>D = 1 - α_src</code>）和 screen（<code>S = 1</code>、<code>D = 1 - C_src</code>）。<strong>gfx 的实现：</strong><code>applyMaterialBlend</code>（<code>packages/gfx/src/renderer/gl/index.ts:1627-1648</code>）和批量路径的 <code>blendFuncSeparate</code>（同文件 <code>2038-2066</code>）把 <code>additive</code> / <code>multiply</code> / <code>screen</code> 映射到 GL 的 blend factor（<code>screen</code> 为 <code>ONE, ONE_MINUS_SRC_COLOR</code>；预乘 alpha 时源 RGB 因子换成 <code>ONE</code>）；WebGPU 批量路径的 <code>BLEND</code> 表（<code>packages/gfx/src/renderer/gpu/index.ts:108-115</code>）用 <code>one</code> / <code>one-minus-src</code> 表达同样的因子。材质 pass 按 draw 切换 <code>GL_BLEND</code>：<code>blend: \'normal\'</code> 只在 <code>transparent: true</code> 时开启混合，非 normal 模式总是开启（<code>packages/gfx/src/renderer/base.ts:100-114</code>）。这是 gfx 的一种实现。</p>' +
         '<div class="diagram">' + blendModesSvg() + '<div class="diagram-caption">标准混合模式：source-over / additive / multiply / screen（青色源、琥珀色目标）</div></div>' +
-        '<p>这些着色器由 <code>ShaderProgram.compile()</code> 编译和链接。它先分别编译顶点/片元着色器，检查 <code>COMPILE_STATUS</code>，再 <code>linkProgram</code> 并检查 <code>LINK_STATUS</code>；任何一步失败都会把 GL 的错误日志打到控制台。</p>' +
+        '<p>这些着色器由 <code>ShaderProgram.compile()</code> 编译和链接。它先分别编译顶点/片元着色器，检查 <code>COMPILE_STATUS</code>，再 <code>linkProgram</code> 并检查 <code>LINK_STATUS</code>；任何一步失败都会把 GL 的错误日志打到控制台、清理已创建的对象并返回 <code>false</code>，上一次成功的 program 保持不变。</p>' +
         '<div class="diagram">' + compileFlowSvg() + '<div class="diagram-caption">ShaderProgram.compile()：编译 → 链接 → 检查状态</div></div>' +
         '<p><strong>看懂这段代码：</strong>输入是两段字符串（顶点着色器源码和片元着色器源码）；步骤：分别调用 <code>compileShader</code> 编译 → 创建 program → 把两个 shader attach 上去 → <code>linkProgram</code> 链接 → 检查 <code>LINK_STATUS</code>，失败就打印日志并返回 <code>false</code>；输出是一个可以直接 <code>useProgram</code> 的着色器程序（或失败状态）。</p>' +
         '</div>' +
@@ -1911,7 +1930,7 @@
           "      console.error('Shader program link error:', gl.getProgramInfoLog(program))\n" +
           "      return false\n" +
           "    }\n",
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '17-36', title: 'ShaderProgram.compile · 编译与链接' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '17-46（节选）', title: 'ShaderProgram.compile · 编译与链接' }
         )
       );
 
@@ -1919,10 +1938,10 @@
       html.push(
         '<div class="prose">' +
         '<h3>八、gfx 的后处理管线</h3>' +
-        '<p>gfx 现在提供了一条<strong>可选的后处理管线</strong>（<code>RenderContextOptions.post</code> 或 <code>WebGLRenderer.setPost()</code>，见 <code>packages/gfx/src/renderer/gl/index.ts:411, 572</code>）。后处理（post-processing）就是“先把场景画到一张离屏图片上，再对这张图片做二次加工”。它只在 <strong>WebGL2</strong> 上启用：场景先渲染到一个离屏 <strong>HDR</strong>（High Dynamic Range，高动态范围，颜色值可以超过 1）target（有浮点渲染目标时用 <code>rgba16f</code>，否则退回 <code>rgba8</code>），并附带一张深度纹理 <code>sceneDepth</code>；然后调用你提供的 <code>PostPipeline.render(ctx, frame)</code>，通过 <code>ctx.drawPass({ fragment, uniforms, textures, target })</code> 执行全屏 <strong>pass</strong>（一次全屏绘制），最后输出到画布。</p>' +
-        '<p><strong>标准与 gfx 的差异：</strong>后处理 pass 的片元着色器必须是 GLSL ES 3.00（声明 <code>in vec2 vUv; out vec4 fragColor;</code>）。post 开启时，渲染器把 <code>u_srgbOut</code> 强制设为 0（<code>gl/index.ts:1250</code>），场景保持线性，由 pipeline 负责 tonemap 和输出编码；内置的 copy pass 用 ACES + <code>pow(c, 1/2.2)</code> 近似 sRGB（标准 sRGB 是分段曲线，见上文）。<code>frame</code> 里还提供 <code>time</code>、<code>dt</code>、<code>near</code>、<code>far</code>、<code>shadowMap</code>、<code>shadowMatrix</code>，方便写景深、体积雾、屏幕空间阴影等效果。</p>' +
+        '<p>gfx 现在提供了一条<strong>可选的后处理管线</strong>（<code>RenderContextOptions.post</code> 或 <code>WebGLRenderer.setPost()</code> / <code>WebGPURenderer.setPost()</code>；契约类型在 <code>packages/gfx/src/renderer/post-types.ts</code>）。后处理（post-processing）就是“先把场景画到一张离屏图片上，再对这张图片做二次加工”。场景先渲染到一个离屏 <strong>HDR</strong>（High Dynamic Range，高动态范围，颜色值可以超过 1）target（GL 有浮点渲染目标时用 <code>rgba16f</code>，否则退回 <code>rgba8</code>；WebGPU 固定 <code>rgba16f</code>），并附带一张深度纹理 <code>sceneDepth</code>；然后调用你提供的 <code>PostPipeline.render(ctx, frame)</code>，通过 <code>ctx.drawPass(options)</code> 执行全屏 <strong>pass</strong>（一次全屏绘制），最后输出到画布。GL 路径需要 <strong>WebGL2</strong>（WebGL1 会警告并忽略 post，见 <code>gl/index.ts:605-608</code>）；WebGPU 路径由 <code>gpu/post.ts</code> 的 <code>GpuPostRuntime</code> / <code>GpuPostContext</code> 实现同一套 <code>PostContext</code> / <code>PostPipeline</code> 契约。</p>' +
+        '<p><strong>标准与 gfx 的差异：</strong>GL 后处理 pass 的片元着色器必须是 GLSL ES 3.00（<code>options.fragment</code>，声明 <code>in vec2 vUv; out vec4 fragColor;</code>）；WebGPU 路径必须同时提供 <code>options.wgsl</code>，模块按 <code>@vertex fn vs(@builtin(vertex_index))</code> / <code>@fragment fn fs(...)</code> 编写，binding 0 是 uniform buffer，之后每个 texture 按 <code>textures</code> 声明顺序紧跟它的 sampler（<code>post-types.ts:58-80</code>）。post 开启时，场景目标写入线性 HDR：GL 批量 / 材质路径设置 <code>u_useTonemap = 2</code>（跳过 tonemap 与输出传递）且 <code>u_srgbOut = 0</code>（<code>gl/index.ts:1377-1379, 2266-2278</code>），WebGPU 材质路径同样传 <code>useTonemap = 2</code> / <code>srgbOut = 0</code>（<code>gpu/index.ts:1806-1807</code>），由 pipeline 负责 tonemap 和输出编码；回退用的 copy pass 用 ACES + <code>pow(c, 1/2.2)</code> 近似 sRGB（标准 sRGB 是分段曲线，见上文）。<code>frame</code> 提供 <code>width</code>、<code>height</code>、<code>viewMatrix</code>、<code>projectionMatrix</code>、<code>cameraPosition</code>、<code>near</code>、<code>far</code>、<code>time</code>、<code>dt</code>、<code>shadowMap</code>、<code>shadowMatrix</code>（<code>post-types.ts:82-101</code>），方便写景深、体积雾、屏幕空间阴影等效果。WebGPU 的 <code>ctx.readPixel()</code> 是异步的：返回最近一次 resolve 的结果（滞后一帧），首次 resolve 前返回 <code>null</code>。</p>' +
         '<div class="diagram">' + postPipelineSvg() + '<div class="diagram-caption">gfx 后处理管线：场景 → 离屏 HDR target（颜色 + 深度）→ PostPipeline → 全屏 pass → 画布</div></div>' +
-        '<p><strong>看懂这段代码：</strong>输入是一张离屏渲染好的 HDR 颜色纹理 <code>tSrc</code> 和全屏 UV <code>vUv</code>；步骤：用 <code>texture(tSrc, vUv)</code> 采样颜色 → 用 ACES 曲线把高动态范围压回 0..1 → 用 <code>pow(c, 1/2.2)</code> 做近似 sRGB 编码；输出是最终显示在画布上的颜色。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是一张离屏渲染好的 HDR 颜色纹理 <code>tSrc</code> 和全屏 UV <code>vUv</code>；步骤：用 <code>texture(tSrc, vUv)</code> 采样颜色并取非负 → 用 ACES 曲线把高动态范围压回 0..1 → 用 <code>pow(c, 1/2.2)</code> 做近似 sRGB 编码；输出是最终显示在画布上的颜色。WebGPU 侧的回退 copy 用等价的 WGSL（<code>COPY_SHADER</code>，<code>gpu/post.ts:582-609</code>）。</p>' +
         '</div>' +
         T.code(
           "const COPY_FRAGMENT = `#version 300 es\n" +
@@ -1941,10 +1960,10 @@
           "  fragColor = vec4(c, 1.0);\n" +
           "}\n" +
           "`\n",
-          { file: 'packages/gfx/src/renderer/gl/post.ts', lines: '114-129', title: 'PostRuntime · 内置 copy pass（ACES + gamma）' }
+          { file: 'packages/gfx/src/renderer/gl/post.ts', lines: '55-70', title: 'PostRuntime · 回退 copy pass（ACES + gamma）' }
         ) +
         '<div class="prose">' +
-        '<p><strong>gfx 的实现：</strong><code>PostRuntime</code> 在 <code>beginFrame()</code> 里绑定 <code>sceneColor</code> 的 framebuffer 并清屏，在 <code>endFrame()</code> 里关闭深度测试 / 深度写入 / 混合 / 剔除，再调用 <code>post.render(frame)</code>（<code>gl/index.ts:1502-1556, 1562-1578</code>）。如果 pipeline 抛错，渲染器会回退到直接渲染并把场景拷贝到画布。没有安装 post 时，渲染器走原来的直接渲染路径，行为不变。</p>' +
+        '<p><strong>gfx 的实现：</strong><code>PostRuntime</code> 在 <code>beginFrame()</code> 里绑定 <code>sceneColor</code> 的 framebuffer 并清屏（<code>gl/index.ts:1715-1722</code>），在 <code>endFrame()</code> 里关闭深度测试 / 深度写入 / 混合 / 剔除，再调用 <code>post.render(frame)</code>（<code>gl/index.ts:1650-1704</code>）；WebGPU 侧由 <code>GpuPostRuntime</code> 在 <code>setPost()</code> 中安装（<code>gpu/index.ts:2357-2382</code>），并且 <code>GpuPostContext.drawPass()</code> 缺少 <code>wgsl</code> 会直接抛错（<code>gpu/post.ts:756-761</code>）。如果 pipeline 抛错，渲染器会回退到直接渲染，并用 copy pass 把场景拷贝到画布（GL：<code>gl/post.ts:523-536</code>；WebGPU：<code>gpu/post.ts:1188-1252</code>）。没有安装 post 时，渲染器走原来的直接渲染路径，行为不变。</p>' +
         '</div>'
       );
 
@@ -1980,7 +1999,7 @@
         '<li>数据流：attributes → vertex shader → <code>gl_Position</code>（WGSL 的 <code>@builtin(position)</code>）+ varyings → 光栅化插值 → fragment shader → 逐片元操作（深度 / 混合）→ 帧缓冲；uniforms 在一次 draw call 内对所有顶点和片元相同。</li>' +
         '<li>坐标空间：local → world → view → clip → NDC → screen；WebGL 的 NDC z 是 [-1, 1]、<code>gl_FragCoord</code> 原点在左下角，WebGPU 的 NDC z 是 [0, 1]、<code>@builtin(position)</code> 原点在左上角；纹理原点 WebGL 在左下、WebGPU 在左上。</li>' +
         '<li>调试：把中间值直接输出成颜色；认真看编译错误的行号；注意精度和 <code>pow</code> 的定义域。</li>' +
-        '<li>gfx 的默认着色器是这套标准流程的一个实现：顶点变换、varying 插值、光照、雾、ACES tonemap；PBR 材质使用标准的 Cook-Torrance GGX / Smith / Schlick BRDF；后处理管线（WebGL2，可选）把场景渲染到带深度纹理的 HDR target，再执行 GLSL ES 3.00 全屏 pass。</li>' +
+        '<li>gfx 的默认着色器是这套标准流程的一个实现：顶点变换、varying 插值、半球光照、雾、ACES tonemap（先于 clamp）与输出传递；PBR 材质使用标准的 Cook-Torrance GGX / Smith / Schlick BRDF；后处理管线（GL 需 WebGL2、WebGPU 由 <code>GpuPostRuntime</code> 实现同一契约，可选）把场景渲染到带深度纹理的 HDR target，再执行 GLSL ES 3.00 / WGSL 全屏 pass。</li>' +
         '</ul></div>'
       );
 

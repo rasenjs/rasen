@@ -366,7 +366,7 @@
             '    color *= hemi + u_sun * diff * shadowFactor;',
             '  }',
           ].join('\n'),
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '286-295', title: '片元着色器中的 N·L' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '299-308', title: '片元着色器中的 N·L' }
         ) +
         '<div class="prose">' +
         '<p>标准的右手系 <code>lookAt</code> 视图矩阵（OpenGL 约定，相机看向 −z）是叉积和点积的经典组合：<code>zAxis = normalize(eye − target)</code> 是相机背后的方向，<code>up × zAxis</code> 得到右方向 <code>xAxis</code>，<code>zAxis × xAxis</code> 得到上方向 <code>yAxis</code>；最后用点积把相机位置平移到原点。<strong>gfx 的实现</strong>（<code>Mat4x4f.lookAt</code>）与这个标准一致：</p>' +
@@ -386,7 +386,7 @@
             '    ])',
             '  }',
           ].join('\n'),
-          { file: 'packages/math/src/mat4x4.ts', lines: '297-308', title: 'lookAt：用叉积构建相机基' }
+          { file: 'packages/math/src/mat4x4.ts', lines: '324-335', title: 'lookAt：用叉积构建相机基' }
         ) +
 
         '<div class="summary"><h4>本章要点</h4><ul>' +

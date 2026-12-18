@@ -93,7 +93,7 @@
     '<text x="370" y="128" fill="#93a4c3" font-size="9">modeT ≤ 0</text>',
     '<text x="180" y="162" fill="#93a4c3" font-size="9">modeT ≤ 0</text>',
     '<text x="560" y="14" fill="#93a4c3" font-size="9">再次 los</text>',
-    '<text x="20" y="190" fill="#93a4c3" font-size="11" text-anchor="start">Gull 攻击子状态（state.atk）</text>',
+    '<text x="20" y="190" fill="#93a4c3" font-size="11" text-anchor="start">Gull 攻击子状态（state.attack）</text>',
     '<rect x="20" y="200" width="80" height="36" rx="8" fill="rgba(76,201,240,0.10)" stroke="#4cc9f0" stroke-opacity="0.55"/>',
     '<text x="60" y="223" fill="#e8eefb" font-size="11">idle</text>',
     '<rect x="140" y="200" width="80" height="36" rx="8" fill="rgba(255,183,3,0.10)" stroke="#ffb703" stroke-opacity="0.55"/>',
@@ -104,7 +104,7 @@
     '<text x="240" y="216" fill="#93a4c3" font-size="9">0.55s</text>',
     '<text x="360" y="216" fill="#93a4c3" font-size="9">3 发</text>',
     '<text x="346" y="235" fill="#93a4c3" font-size="9">打完 → idle</text>',
-    '<text x="20" y="258" fill="#93a4c3" font-size="11" text-anchor="start">Hound 交战子状态（state.es）</text>',
+    '<text x="20" y="258" fill="#93a4c3" font-size="11" text-anchor="start">Hound 交战子状态（state.action）</text>',
     '<rect x="10" y="268" width="64" height="34" rx="8" fill="rgba(76,201,240,0.10)" stroke="#4cc9f0" stroke-opacity="0.55"/>',
     '<text x="42" y="290" fill="#e8eefb" font-size="10">move</text>',
     '<rect x="94" y="268" width="64" height="34" rx="8" fill="rgba(76,201,240,0.10)" stroke="#4cc9f0" stroke-opacity="0.55"/>',
@@ -169,7 +169,8 @@
     '<text x="480" y="126" fill="#cfe0fb" font-size="11">cos β = (L1² + L2² − u²) / (2·L1·L2)</text>',
     '<text x="480" y="154" fill="#cfe0fb" font-size="11">大腿方向 = φ ± α，φ = atan2(Ty, Tx)</text>',
     '<text x="480" y="182" fill="#cfe0fb" font-size="11">膝盖弯曲角 = π − β</text>',
-    '<text x="480" y="210" fill="#93a4c3" font-size="9">Saltline：g = α，x = β，hip = g − p，knee = −(π − x)</text>',
+    '<text x="480" y="210" fill="#93a4c3" font-size="9">Saltline：hip = hipAngle − elevation</text>',
+    '<text x="480" y="222" fill="#93a4c3" font-size="9">knee = −(π − kneeAngle)</text>',
     '<text x="480" y="236" fill="#93a4c3" font-size="10">三维版本先用 l0 求外展角 abd，再在矢状面解 2-bone</text>',
     '</g>',
     '</svg>',
@@ -224,15 +225,15 @@
     '  private slots = new Map<string, Map<string, SlotEntry[]>>()',
     '',
     '  bone(name: string, parent: string | null, x = 0, y = 0, z = 0): BoneDef {',
-    '    const p = parent ? this.bones[this.index[parent]] : null',
-    '    if (parent && !p) throw new Error(`rig: unknown parent bone ${parent}`)',
+    '    const parentBone = parent ? this.bones[this.index[parent]] : null',
+    '    if (parent && !parentBone) throw new Error(`rig: unknown parent bone ${parent}`)',
     '    const world: [number, number, number] = [',
-    '      x + (p ? p.world[0] : 0),',
-    '      y + (p ? p.world[1] : 0),',
-    '      z + (p ? p.world[2] : 0),',
+    '      x + (parentBone ? parentBone.world[0] : 0),',
+    '      y + (parentBone ? parentBone.world[1] : 0),',
+    '      z + (parentBone ? parentBone.world[2] : 0),',
     '    ]',
     '    const def: BoneDef = { name, parent, local: [x, y, z], world, children: [] }',
-    '    if (p) p.children.push(name)',
+    '    if (parentBone) parentBone.children.push(name)',
     '    this.index[name] = this.bones.length',
     '    this.bones.push(def)',
     '    return def',
@@ -243,10 +244,21 @@
     '      state.senseT -= dt',
     '      if (state.senseT <= 0) {',
     '        state.senseT = 0.11 + rng() * 0.08',
-    '        // ... distance + view-cone dot test, then physics.lineOfSight(...)',
+    '        let los = false',
+    '        if (player.alive !== false) {',
+    '          // ... distance / view-cone dot test, then physics.lineOfSight(state.sensor, eye)',
+    '        }',
     '        state.los = los',
     '      }',
-    '      // ... update seeT / noSeeT / lastKnown / exposure from state.los',
+    '      if (state.los) {',
+    '        state.seeT += dt',
+    '        state.noSeeT = 0',
+    '        // ... lastKnown = player.pos; exposure += dt * ENEMY_TUNING.exposureUp',
+    '      } else {',
+    '        state.noSeeT += dt',
+    '        state.seeT = Math.max(0, state.seeT - dt * 0.6)',
+    '        // ... exposure -= dt * ENEMY_TUNING.exposureDown',
+    '      }',
     '      if (state.mode === \'engage\') {',
     '        if (state.noSeeT > ENEMY_TUNING.loseSight || player.alive === false) {',
     '          state.mode = \'search\'',
@@ -269,63 +281,65 @@
   ].join('\n');
 
   var GULL_STEER_SRC = [
-    '  const Co = state.tmpCo',
-    '  Co.x = (E - state.pos.x) * 2.2 - state.vel.x * 2.4',
-    '  Co.y = (w - state.pos.y) * 5 - state.vel.y * 3.6',
-    '  Co.z = (S - state.pos.z) * 2.2 - state.vel.z * 2.4',
+    '  const accel = state.scratchAccel',
+    '  accel.x = (targetX - state.pos.x) * 2.2 - state.vel.x * 2.4',
+    '  accel.y = (targetY - state.pos.y) * 5 - state.vel.y * 3.6',
+    '  accel.z = (targetZ - state.pos.z) * 2.2 - state.vel.z * 2.4',
     '  state.feeler = (state.feeler + 1) % 3',
-    '  const z = Math.hypot(state.vel.x, state.vel.z)',
-    '  if (state.feeler === 0 && z > 0.6) {',
-    '    // ... forward whisker: raycast along velocity, push away from hit normal',
-    '    const V = physics.raycast(state.pos, Bs, P)',
-    '    if (V) {',
-    '      const Y = 1 - V.dist / P',
-    '      state.avoid.x = V.normal.x * 26 * Y',
-    '      state.avoid.y = V.normal.y * 26 * Y + 9 * Y',
-    '      state.avoid.z = V.normal.z * 26 * Y',
-    '      if (Y > 0.5) { state.orbitDir = -state.orbitDir; state.flipT = 2.5 }',
+    '  const horizontalSpeed = Math.hypot(state.vel.x, state.vel.z)',
+    '  // Feeler 0: horizontal obstacle probe; 1: ground probe; 2: ceiling probe.',
+    '  if (state.feeler === 0 && horizontalSpeed > 0.6) {',
+    '    const dir = state.scratchDir',
+    '    dir.x = state.vel.x / horizontalSpeed; dir.y = 0; dir.z = state.vel.z / horizontalSpeed',
+    '    const probeLen = 2.2 + horizontalSpeed * 0.5',
+    '    const hit = physics.raycast(state.pos, dir, probeLen)',
+    '    if (hit) {',
+    '      const strength = 1 - hit.dist / probeLen',
+    '      state.avoid.x = hit.normal.x * 26 * strength',
+    '      state.avoid.y = hit.normal.y * 26 * strength + 9 * strength',
+    '      state.avoid.z = hit.normal.z * 26 * strength',
+    '      if (strength > 0.5) { state.orbitDir = -state.orbitDir; state.flipT = 2.5 }',
     '    }',
     '  } else if (state.feeler === 1) {',
-    '    // ... down whisker: keep altitude above ground',
-    '    const P = physics.raycast(state.pos, DOWN, 2.4)',
-    '    if (P && !state.hoverFixed) state.avoid.y += (2.4 - P.dist) * 10',
+    '    const groundHit = physics.raycast(state.pos, DOWN, 2.4)',
+    '    if (groundHit && !state.hoverFixed) state.avoid.y += (2.4 - groundHit.dist) * 10',
     '  } else if (state.feeler === 2) {',
-    '    // ... up whisker: ceiling avoidance',
+    '    // ... ceiling probe (runs every 0.35 s)',
     '  }',
-    '  Co.x += state.avoid.x; Co.y += state.avoid.y; Co.z += state.avoid.z',
+    '  accel.x += state.avoid.x; accel.y += state.avoid.y; accel.z += state.avoid.z',
     '  const avoidDecay = Math.exp(-6 * dt)',
     '  state.avoid.x *= avoidDecay; state.avoid.y *= avoidDecay; state.avoid.z *= avoidDecay',
   ].join('\n');
 
   var GULL_GIMBAL_SRC = [
-    '  const $o = state.tmp$o',
-    '  $o.x = ou.x - state.sensor.x',
-    '  $o.y = ou.y - state.sensor.y',
-    '  $o.z = ou.z - state.sensor.z',
-    '  const X = $o.x * T - $o.z * D',
-    '  const ne = $o.x * D + $o.z * T',
-    '  const re = $o.y',
-    '  const $ = Math.atan2(X, ne)',
-    '  const ue = clamp(Math.atan2(-re, Math.hypot(X, ne)), -0.5, 1.5)',
-    '  const me = 1 - Math.exp(-9 * dt)',
-    '  state.gy += wrapAngle($ - state.gy) * me',
-    '  state.gp += (ue - state.gp) * me',
-    '  state.anim.gimbalYaw.value = state.gy',
-    '  state.anim.ballPitch.value = state.gp - state.pitch',
-    '  state.anim.gunPitch.value = clamp(state.gp, -0.2, 1.3) - state.pitch',
+    '  const toTarget = state.scratchToTarget',
+    '  toTarget.x = aimPoint.x - state.sensor.x',
+    '  toTarget.y = aimPoint.y - state.sensor.y',
+    '  toTarget.z = aimPoint.z - state.sensor.z',
+    '  const localX = toTarget.x * aimCosYaw - toTarget.z * aimSinYaw',
+    '  const localZ = toTarget.x * aimSinYaw + toTarget.z * aimCosYaw',
+    '  const localY = toTarget.y',
+    '  const gimbalYawTarget = Math.atan2(localX, localZ)',
+    '  const gimbalPitchTarget = clamp(Math.atan2(-localY, Math.hypot(localX, localZ)), -0.5, 1.5)',
+    '  const gimbalBlend = 1 - Math.exp(-9 * dt)',
+    '  state.gimbalYaw += wrapAngle(gimbalYawTarget - state.gimbalYaw) * gimbalBlend',
+    '  state.gimbalPitch += (gimbalPitchTarget - state.gimbalPitch) * gimbalBlend',
+    '  state.anim.gimbalYaw.value = state.gimbalYaw',
+    '  state.anim.ballPitch.value = state.gimbalPitch - state.pitch',
+    '  state.anim.gunPitch.value = clamp(state.gimbalPitch, -0.2, 1.3) - state.pitch',
   ].join('\n');
 
   var MATH_SPRING_SRC = [
     'export function springStep(',
-    '  s: Spring,',
+    '  spring: Spring,',
     '  target: number,',
     '  stiffness: number,',
     '  damping: number,',
     '  dt: number',
     '): number {',
-    '  s.v += ((target - s.x) * stiffness - s.v * damping) * dt',
-    '  s.x += s.v * dt',
-    '  return s.x',
+    '  spring.v += ((target - spring.x) * stiffness - spring.v * damping) * dt',
+    '  spring.x += spring.v * dt',
+    '  return spring.x',
     '}',
   ].join('\n');
 
@@ -340,100 +354,116 @@
     '  l1: number,',
     '  l2: number',
     '): LegIK {',
-    '  const l = e * e + t * t',
-    '  const c = Math.sqrt(Math.max(l - l0 * l0, 1e-6))',
-    '  out.abd = Math.atan2(t, e) - Math.atan2(-c, side * l0)',
+    '  const radial = e * e + t * t',
+    '  const lateral = Math.sqrt(Math.max(radial - l0 * l0, 1e-6))',
+    '  out.abd = Math.atan2(t, e) - Math.atan2(-lateral, side * l0)',
     '  // ... wrap abd to [-PI, PI]',
-    '  let u = Math.hypot(c, n)',
-    '  const h = (l1 + l2) * 0.995',
-    '  const f = Math.abs(l1 - l2) + 0.03',
-    '  out.reach = u / (l1 + l2)',
-    '  if (u > h) u = h',
-    '  else if (u < f) u = f',
-    '  const p = Math.atan2(n, c)',
-    '  const d = (l1 * l1 + u * u - l2 * l2) / (2 * l1 * u)',
-    '  const v = (l1 * l1 + l2 * l2 - u * u) / (2 * l1 * l2)',
-    '  const g = Math.acos(clamp(d, -1, 1))',
-    '  const x = Math.acos(clamp(v, -1, 1))',
-    '  out.hip = g - p',
-    '  out.knee = -(Math.PI - x)',
+    '  let reach = Math.hypot(lateral, n)',
+    '  const maxReach = (l1 + l2) * 0.995',
+    '  const minReach = Math.abs(l1 - l2) + 0.03',
+    '  out.reach = reach / (l1 + l2)',
+    '  if (reach > maxReach) reach = maxReach',
+    '  else if (reach < minReach) reach = minReach',
+    '  const elevation = Math.atan2(n, lateral)',
+    '  const hipCos = (l1 * l1 + reach * reach - l2 * l2) / (2 * l1 * reach)',
+    '  const kneeCos = (l1 * l1 + l2 * l2 - reach * reach) / (2 * l1 * l2)',
+    '  const hipAngle = Math.acos(hipCos < -1 ? -1 : hipCos > 1 ? 1 : hipCos)',
+    '  const kneeAngle = Math.acos(kneeCos < -1 ? -1 : kneeCos > 1 ? 1 : kneeCos)',
+    '  out.hip = hipAngle - elevation',
+    '  out.knee = -(Math.PI - kneeAngle)',
     '  return out',
     '}',
   ].join('\n');
 
   var HOUND_WALK_SRC = [
     'function updateHoundWalk(state: HoundState, dt: number): void {',
-    '  const D = Math.sin(state.yaw) * state.speed + state.push.x',
-    '  const C = Math.cos(state.yaw) * state.speed + state.push.z',
-    '  const G = state.speed > 0.15 || Math.abs(state.yawRate) > 0.25',
-    '  if (state.sw < 0) {',
-    '    state.idleT = G ? 0 : state.idleT + dt',
-    '    const j = state.speed + Math.abs(state.yawRate) * 0.5',
-    '    const N = clamp(0.27 - j * 0.026, 0.14, 0.27)',
-    '    let Q = -1, K = 0',
-    '    for (let F = 0; F < 2; F++) {',
-    '      // ... footTarget(...) predicts each foot\'s ideal landing spot',
-    '      const X = Math.max(...PAIRS[F].map((ne) => Math.hypot(state.tmpPs.x - state.feet[ne].p.x, state.tmpPs.z - state.feet[ne].p.z)))',
-    '      if (F !== state.lastPair) X *= 1.25',
-    '      if (X > K) { K = X; Q = F }',
+    '  const velX = Math.sin(state.yaw) * state.speed + state.push.x',
+    '  const velZ = Math.cos(state.yaw) * state.speed + state.push.z',
+    '  const moving = state.speed > 0.15 || Math.abs(state.yawRate) > 0.25',
+    '  if (state.swingPair < 0) {',
+    '    state.idleT = moving ? 0 : state.idleT + dt',
+    '    const travel = state.speed + Math.abs(state.yawRate) * 0.5',
+    '    const lead = clamp(0.27 - travel * 0.026, 0.14, 0.27)',
+    '    let bestPair = -1, bestReach = 0',
+    '    for (let pairIndex = 0; pairIndex < 2; pairIndex++) {',
+    '      let reach = 0',
+    '      for (const leg of PAIRS[pairIndex]) {',
+    '        footTarget(state.scratchPos, leg, state.pos.x + velX * lead, state.pos.z + velZ * lead, state.yaw + state.yawRate * lead)',
+    '        const footReach = Math.hypot(state.scratchPos.x - state.feet[leg].cur.x, state.scratchPos.z - state.feet[leg].cur.z)',
+    '        if (footReach > reach) reach = footReach',
+    '      }',
+    '      if (pairIndex !== state.lastPair) reach *= 1.25',
+    '      if (reach > bestReach) { bestReach = reach; bestPair = pairIndex }',
     '    }',
-    '    const ie = G ? 0.09 : state.idleT > 0.25 ? 0.035 : 1e9',
-    '    if (Q >= 0 && K > ie) {',
-    '      state.sw = Q; state.swT = 0; state.swDur = N',
-    '      state.lift = 0.065 + Math.min(0.09, j * 0.02)',
-    '      // ... record from/to for both feet in PAIRS[Q], sample ground height',
+    '    const threshold = moving ? 0.09 : state.idleT > 0.25 ? 0.035 : 1e9',
+    '    if (bestPair >= 0 && bestReach > threshold) {',
+    '      state.swingPair = bestPair; state.swingT = 0; state.swingDur = lead',
+    '      state.lift = 0.065 + Math.min(0.09, travel * 0.02)',
+    '      // ... record from/cur and predict to with 1.5x lead, sample ground height',
     '    }',
     '  } else {',
-    '    state.swT += dt / state.swDur',
-    '    const j = state.swT >= 1 ? 1 : state.swT',
-    '    const N = j * j * (3 - 2 * j)',
-    '    // ... lerp each foot in PAIRS[state.sw] from -> to, add sin(PI*j)*lift on y',
-    '    if (state.swT >= 1) {',
-    '      hooks?.onStep?.(state, state.feet[PAIRS[state.sw][0]].p, \'hound\', state.speed)',
-    '      state.sY.v -= 0.12 + state.speed * 0.03',
-    '      state.lastPair = state.sw; state.sw = -1',
+    '    state.swingT += dt / state.swingDur',
+    '    const progress = state.swingT >= 1 ? 1 : state.swingT',
+    '    const eased = progress * progress * (3 - 2 * progress)',
+    '    for (const leg of PAIRS[state.swingPair]) {',
+    '      const foot = state.feet[leg]',
+    '      foot.cur.x = foot.from.x + (foot.to.x - foot.from.x) * eased',
+    '      foot.cur.y = foot.from.y + (foot.to.y - foot.from.y) * eased + Math.sin(Math.PI * progress) * state.lift',
+    '      foot.cur.z = foot.from.z + (foot.to.z - foot.from.z) * eased',
+    '    }',
+    '    if (state.swingT >= 1) {',
+    '      const frontFoot = state.feet[PAIRS[state.swingPair][0]]',
+    '      hooks?.onStep?.(state, frontFoot.cur, \'hound\', state.speed)',
+    '      state.bobSpring.v -= 0.12 + state.speed * 0.03',
+    '      state.lastPair = state.swingPair; state.swingPair = -1',
     '    }',
     '  }',
     '}',
   ].join('\n');
 
   var HOUND_POSE_SRC = [
-    '  const D = Math.cos(state.yaw)',
-    '  const C = Math.sin(state.yaw)',
-    '  const G = (state.feet[0].p.y + state.feet[1].p.y) * 0.5',
-    '  const j = (state.feet[2].p.y + state.feet[3].p.y) * 0.5',
-    '  const N = (state.feet[0].p.y + state.feet[2].p.y) * 0.5',
-    '  const Q = (state.feet[1].p.y + state.feet[3].p.y) * 0.5',
-    '  const K = (G + j) * 0.5 - state.pos.y',
-    '  const ie = dt > 0 ? (state.speed - state.prevSpeed) / dt : 0',
-    '  let F = Math.atan2(j - G, 0.8) * 0.6 + clamp(ie * 0.006, -0.07, 0.07)',
-    '  let X = Math.atan2(N - Q, 0.55) * 0.6 + clamp(state.yawRate * state.speed * 0.02, -0.12, 0.12)',
-    '  let ne = K * 0.45 - Math.min(0.05, state.speed * 0.011)',
+    'function updateHoundPose(state: HoundState, dt: number): void {',
+    '  const cosYaw = Math.cos(state.yaw), sinYaw = Math.sin(state.yaw)',
+    '  const frontHeight = (state.feet[0].cur.y + state.feet[1].cur.y) * 0.5',
+    '  const rearHeight = (state.feet[2].cur.y + state.feet[3].cur.y) * 0.5',
+    '  const leftHeight = (state.feet[0].cur.y + state.feet[2].cur.y) * 0.5',
+    '  const rightHeight = (state.feet[1].cur.y + state.feet[3].cur.y) * 0.5',
+    '  const avgFootLift = (frontHeight + rearHeight) * 0.5 - state.pos.y',
+    '  const accel = dt > 0 ? (state.speed - state.prevSpeed) / dt : 0',
+    '  let pitchTarget = Math.atan2(rearHeight - frontHeight, 0.8) * 0.6 + clamp(accel * 0.006, -0.07, 0.07)',
+    '  let rollTarget = Math.atan2(leftHeight - rightHeight, 0.55) * 0.6 + clamp(state.yawRate * state.speed * 0.02, -0.12, 0.12)',
+    '  let liftTarget = avgFootLift * 0.45 - Math.min(0.05, state.speed * 0.011)',
     '  if (state.alive) {',
-    '    springStep(state.sY, ne, 160, 17, dt)',
-    '    springStep(state.sP, F, 130, 15, dt)',
-    '    springStep(state.sR, X, 130, 15, dt)',
-    '    springStep(state.sL, 0, 110, 13, dt)',
+    '    springStep(state.bobSpring, liftTarget, 160, 17, dt)',
+    '    springStep(state.pitchSpring, pitchTarget, 130, 15, dt)',
+    '    springStep(state.rollSpring, rollTarget, 130, 15, dt)',
+    '    springStep(state.swaySpring, 0, 110, 13, dt)',
     '  }',
-    '  const $ = state.sL.x',
-    '  const ue = HOUND_MODEL.stand + state.sY.x - state.crouch',
-    '  const me = state.sP.x',
-    '  const ee = state.sR.x',
-    '  // ... write root/body/turret signals ...',
-    '  for (let L = 0; L < 4; L++) {',
-    '    const Z = state.feet[L].p',
-    '    const J = Z.x - state.pos.x',
-    '    const oe = Z.y + HOUND_MODEL.footR * 0.6 - state.pos.y',
-    '    const fe = Z.z - state.pos.z',
-    '    const le = J * D - fe * C - $',
-    '    const R = oe - ue',
-    '    const I = J * C + fe * D',
-    '    // ... rotate (le, R, I) by pitch me and roll ee -> (k, ce, ae)',
-    '    solveLegIK(state.ik, k - HOUND_MODEL.side[L] * HOUND_MODEL.hipX, ce - HOUND_MODEL.hipY, ae - HOUND_MODEL.fore[L] * HOUND_MODEL.hipZ, HOUND_MODEL.side[L], HOUND_MODEL.l0, HOUND_MODEL.L1, HOUND_MODEL.L2 - HOUND_MODEL.footR * 0.6)',
-    '    state.anim.legs[L].abdZ.value = state.ik.abd',
-    '    state.anim.legs[L].thighX.value = state.ik.hip',
-    '    state.anim.legs[L].shinX.value = state.ik.knee',
+    '  const bob = state.alive ? Math.sin(state.t * 1.7 + state.phase) * 0.004 : 0',
+    '  const bodySway = state.swaySpring.x',
+    '  const bodyY = HOUND_MODEL.stand + state.bobSpring.x - state.crouch + bob',
+    '  const pitch = state.pitchSpring.x, roll = state.rollSpring.x',
+    '  // ... write root/body/turret signals; antenna springs use 60/5',
+    '  const cosPitch = Math.cos(pitch), sinPitch = Math.sin(pitch)',
+    '  const cosRoll = Math.cos(roll), sinRoll = Math.sin(roll)',
+    '  for (let leg = 0; leg < 4; leg++) {',
+    '    const footPos = state.feet[leg].cur',
+    '    const footDx = footPos.x - state.pos.x',
+    '    const footDy = footPos.y + HOUND_MODEL.footR * 0.6 - state.pos.y',
+    '    const footDz = footPos.z - state.pos.z',
+    '    const legX = footDx * cosYaw - footDz * sinYaw - bodySway',
+    '    const legY = footDy - bodyY',
+    '    const legZ = footDx * sinYaw + footDz * cosYaw',
+    '    const pitchedY = legY * cosPitch + legZ * sinPitch',
+    '    const pitchedZ = -legY * sinPitch + legZ * cosPitch',
+    '    const rolledX = legX * cosRoll + pitchedY * sinRoll',
+    '    const rolledY = -legX * sinRoll + pitchedY * cosRoll',
+    '    solveLegIK(state.legIK, rolledX - HOUND_MODEL.side[leg] * HOUND_MODEL.hipX, rolledY - HOUND_MODEL.hipY, pitchedZ - HOUND_MODEL.fore[leg] * HOUND_MODEL.hipZ, HOUND_MODEL.side[leg], HOUND_MODEL.hipOffset, HOUND_MODEL.thighLength, HOUND_MODEL.shinLength - HOUND_MODEL.footR * 0.6)',
+    '    state.anim.legs[leg].abdZ.value = state.legIK.abd',
+    '    state.anim.legs[leg].thighX.value = state.legIK.hip',
+    '    state.anim.legs[leg].shinX.value = state.legIK.knee',
     '  }',
+    '}',
   ].join('\n');
 
   var ASTAR_SRC = [
@@ -560,47 +590,50 @@
   ].join('\n');
 
   var CONE_WGSL_SRC = [
-    'struct Uniforms {',
-    '  viewProj: mat4x4<f32>,',
-    '  model: mat4x4<f32>,',
-    '  cameraPos: vec4<f32>,',
-    '  color: vec4<f32>,',
-    '  gain: f32,',
-    '  _pad0: f32,',
-    '  _pad1: f32,',
-    '  _pad2: f32,',
+    '// sceneWgsl(...) declares u_color/u_gain inside MaterialUniforms and appends',
+    '// the scene built-ins (u_viewProj, u_model, u_cameraPos, ...):',
+    'struct MaterialUniforms {',
+    '  u_color: vec4<f32>,',
+    '  u_gain: vec4<f32>,',
+    '  // ... scene built-ins injected by sceneWgsl()',
     '};',
-    '@group(0) @binding(0) var<uniform> u: Uniforms;',
+    '@group(0) @binding(0) var<uniform> u: MaterialUniforms;',
     '',
-    'struct VOut {',
-    '  @builtin(position) pos: vec4<f32>,',
-    '  @location(0) t: f32,',
-    '  @location(1) n: vec3<f32>,',
-    '  @location(2) v: vec3<f32>,',
+    'struct ConeIn {',
+    '  @location(0) a_position: vec3<f32>,',
+    '  @location(1) a_normal: vec3<f32>,',
+    '  @location(2) a_uv: vec2<f32>,',
     '};',
     '',
-    '@vertex',
-    'fn vs_main(',
-    '  @location(0) position: vec3<f32>,',
-    '  @location(1) normal: vec3<f32>,',
-    '  @location(2) uv: vec2<f32>,',
-    ') -> VOut {',
-    '  var o: VOut;',
-    '  let world = u.model * vec4<f32>(position, 1.0);',
-    '  o.n = (u.model * vec4<f32>(normal, 0.0)).xyz;',
-    '  o.v = u.cameraPos.xyz - world.xyz;',
-    '  o.t = 1.0 - uv.y;',
-    '  o.pos = u.viewProj * world;',
-    '  return o;',
+    'struct ConeOut {',
+    '  @builtin(position) position: vec4<f32>,',
+    '  @location(0) vT: f32,',
+    '  @location(1) vN: vec3<f32>,',
+    '  @location(2) vV: vec3<f32>,',
+    '};',
+    '',
+    '@vertex fn vertexMain(input: ConeIn) -> ConeOut {',
+    '  var out: ConeOut;',
+    '  let world = u.u_model * vec4<f32>(input.a_position, 1.0);',
+    '  out.vN = (u.u_model * vec4<f32>(input.a_normal, 0.0)).xyz;',
+    '  out.vV = u.u_cameraPos.xyz - world.xyz;',
+    '  out.vT = 1.0 - input.a_uv.y;',
+    '  out.position = u.u_viewProj * world;',
+    '  return out;',
     '}',
     '',
-    '@fragment',
-    'fn fs_main(in: VOut) -> @location(0) vec4<f32> {',
-    '  var f = abs(dot(normalize(in.n), normalize(in.v)));',
+    'struct ConeFsIn {',
+    '  @location(0) vT: f32,',
+    '  @location(1) vN: vec3<f32>,',
+    '  @location(2) vV: vec3<f32>,',
+    '};',
+    '',
+    '@fragment fn fragmentMain(input: ConeFsIn) -> @location(0) vec4<f32> {',
+    '  var f = abs(dot(normalize(input.vN), normalize(input.vV)));',
     '  f = f * f * (3.0 - 2.0 * f);',
-    '  let t = clamp(in.t, 0.0, 1.0);',
+    '  let t = clamp(input.vT, 0.0, 1.0);',
     '  let k = pow(1.0 - t, 1.7) * (0.35 + 0.65 * smoothstep(0.0, 0.06, t));',
-    '  return vec4<f32>(u.color.rgb * (u.gain * f * k), 1.0);',
+    '  return vec4<f32>(u.u_color.xyz * (u.u_gain.x * f * k), 1.0);',
     '}',
   ].join('\n');
 
@@ -680,12 +713,12 @@
         '<div class="grid-3">' +
         [
           { tag: 'src/enemies/math.ts', title: '数学工具', body: '角度归一化 <code>wrapAngle</code>、向量归一化、<code>springStep</code>（阻尼弹簧）和 <code>solveLegIK</code>（三维腿部 IK，反向运动学）。' },
-          { tag: 'src/enemies/rig.ts · models.ts', title: '骨骼与模型', body: '<code>RigBuilder</code> 建立骨骼层级并把几何体按骨骼/材质分组；<code>HOUND_MODEL</code> / <code>GULL_MODEL</code> 保存尺寸常量与旋翼、云台位置。' },
-          { tag: 'src/enemies/gull.tsx', title: 'Gull 飞行无人机', body: '悬停/绕圈转向、三条射线触须避障、云台注视、旋翼与频闪、攻击子状态机、死亡坠落。' },
-          { tag: 'src/enemies/hound.tsx', title: 'Hound 四足步行者', body: '巡逻/调查/交战子状态机、A* 路径跟随、选射击位、四足步态、身体姿态弹簧、腿部 IK、受击与死亡。' },
+          { tag: 'src/enemies/rig.tsx · models.ts', title: '骨骼与模型', body: '<code>RigBuilder</code> 建立骨骼层级并把几何体按骨骼/材质分组；<code>HOUND_MODEL</code> / <code>GULL_MODEL</code> 保存尺寸常量与旋翼、云台位置。' },
+          { tag: 'src/enemies/Gull.tsx', title: 'Gull 飞行无人机', body: '悬停/绕圈转向、三条射线触须避障、云台注视、旋翼与频闪、攻击子状态机、死亡坠落。' },
+          { tag: 'src/enemies/Hound.tsx', title: 'Hound 四足步行者', body: '巡逻/调查/交战子状态机、A* 路径跟随、选射击位、四足步态、身体姿态弹簧、腿部 IK、受击与死亡。' },
           { tag: 'src/enemies/manager.ts', title: '共享管理器', body: '感知节流与视锥判定、模式切换、攻击 token（令牌，限制同时开火数量）仲裁、rally（集结同伴）、共享 RNG（随机数生成器）与物理接口。' },
-          { tag: 'src/world/physics.ts', title: '物理与导航', body: 'AABB（轴对齐包围盒）射线、视线检测、0.5 m 导航网格、A* + 路径平滑（string-pull，把折线拉直）。' },
-          { tag: 'src/game/enemies.ts', title: '游戏层系统', body: '敌人池、子弹更新、射线命中检测（球/胶囊/椭球）、弱点部位、残骸回收。' },
+          { tag: 'src/port/physics.ts', title: '物理与导航', body: 'AABB（轴对齐包围盒）射线、视线检测、0.5 m 导航网格、A* + 路径平滑（string-pull，把折线拉直）。' },
+          { tag: 'src/enemies/system.ts', title: '游戏层系统', body: '敌人池、子弹更新、射线命中检测（球/胶囊/椭球）、弱点部位、残骸回收。' },
           { tag: 'src/enemies/effects.tsx', title: '专属材质效果', body: '旋翼半透明圆盘与探照灯加色锥体，用小型自定义着色器实现。' },
           { tag: 'src/enemies/index.ts', title: '公共 API', body: '<code>createEnemy</code> / <code>activateEnemy</code> / <code>updateEnemy</code> / <code>damageEnemy</code>，把两种敌人统一成 <code>EnemyState</code>。' },
         ].map(function (c) {
@@ -704,7 +737,7 @@
         '<div class="diagram">' + ARCH_SVG +
         '<div class="diagram-caption">敌人子系统数据流：管理器感知 → 状态更新 → 动画信号 → 骨骼层级 → gfx 绘制</div></div>' +
         '<div class="prose"><p><strong>看懂这段代码：</strong>输入是骨骼名、父骨骼名和相对父骨骼的偏移 <code>(x, y, z)</code>；先找到父骨骼，把偏移累加到父骨骼的 <code>world</code> 上得到自己的模型空间位置，再登记父子关系。输出是一条可嵌套的骨骼链，后面用 <code>&lt;group&gt;</code> 就能一层层旋转。</p></div>' +
-        T.code(RIG_SRC, { file: 'examples/saltline/src/enemies/rig.ts', lines: '64-82', title: 'RigBuilder.bone · 骨骼层级' }) +
+        T.code(RIG_SRC, { file: 'examples/saltline/src/enemies/rig.tsx', lines: '71-89', title: 'RigBuilder.bone · 骨骼层级' }) +
         '<div class="prose">' +
         '<p>注意 <code>bone()</code> 同时记录 <code>local</code>（相对父骨骼）和 <code>world</code>（累加后的模型空间位置）。<code>world</code> 只用于建模时把几何体从模型空间平移到骨骼局部空间；运行时真正的变换由 <code>&lt;group&gt;</code> 的嵌套旋转/平移完成。Hound 的腿就是一条链：<code>body → abd → thigh → shin</code>，Gull 的云台是 <code>body → gimbalYaw → ball → lamp</code>。</p>' +
         '</div>'
@@ -730,9 +763,9 @@
         '<p>攻击 token 由 <code>manager.requestToken()</code> 仲裁：默认最多 2 个（存活敌人 &gt; 5 时 3 个），两次授予至少间隔 1.25 s，并尽量避免同一类型连续抢到 token。Gull 和 Hound 各自还有独立的<strong>攻击子状态机</strong>（见下图下半部分）。</p>' +
         '</div>' +
         '<div class="diagram">' + FSM_SVG +
-        '<div class="diagram-caption">上半：共享模式状态机（manager.think）；下半：Gull 的 atk 与 Hound 的 es 攻击子状态</div></div>' +
+        '<div class="diagram-caption">上半：共享模式状态机（manager.think）；下半：Gull 的 state.attack 与 Hound 的 state.action 攻击子状态</div></div>' +
         '<div class="prose"><p><strong>看懂这段代码：</strong>输入是 <code>dt</code>、玩家位置和当前模式。第一步做“感知节流”：每 0.11–0.19s 才测一次距离、视锥和视线，结果写进 <code>state.los</code>；第二步根据看见/看不见更新 <code>seeT</code>、<code>noSeeT</code>、<code>lastKnown</code> 和 <code>exposure</code>；第三步按优先级切换模式：交战且丢失视线 → search，看见且确认时间够 → engage 并集结同伴，其他模式倒计时结束 → patrol。</p></div>' +
-        T.code(MANAGER_THINK_SRC, { file: 'examples/saltline/src/enemies/manager.ts', lines: '174-224 (trimmed)', title: 'manager.think · 感知与模式切换' }) +
+        T.code(MANAGER_THINK_SRC, { file: 'examples/saltline/src/enemies/manager.ts', lines: '180-230 (trimmed)', title: 'manager.think · 感知与模式切换' }) +
         '<div class="prose">' +
         '<p>下面的演示把感知和状态机放在一张俯视图里：拖动玩家圆点，观察视锥、遮挡墙、<code>seeT</code>/<code>noSeeT</code> 和模式切换。点击“制造噪音”相当于 <code>alertEnemies()</code> / <code>provoke()</code>，会把敌人直接推入 investigate。</p>' +
         '</div>' +
@@ -769,18 +802,18 @@
         'Saltline Gull：水平 k<sub>p</sub>=2.2, k<sub>d</sub>=2.4；垂直 k<sub>p</sub>=5, k<sub>d</sub>=3.6' +
         '</div>' +
         '<p>避障常用<strong>触须（whisker / feeler）</strong>：沿速度方向、下方、上方轮流发射短射线，命中越近，排斥力越大。朝向则用 <code>atan2</code> 求目标偏航角，再用<strong>角速度上限</strong>限制转向速度，避免瞬间转身。云台/炮塔的“注视”本质是把目标向量变换到本地坐标系，再求偏航角和俯仰角。</p>' +
-        '<p><strong>Saltline 的实现：</strong><code>updateGullAlive()</code> 先根据模式选期望点 <code>(E, w, S)</code>：</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>updateGullAlive()</code> 先根据模式选期望点 <code>(targetX, targetY, targetZ)</code>：</p>' +
         '<ul>' +
-        '<li><strong>patrol</strong>：绕 <code>home</code> 以 <code>patrolR</code> 为半径盘旋，高度回到 <code>home.y</code>（或固定悬停高度）。</li>' +
-        '<li><strong>investigate / search</strong>：绕 <code>lastKnown</code> 以 4.5 m 半径盘旋，高度取 <code>min(alt, 5.5)</code>。</li>' +
-        '<li><strong>engage</strong>：绕玩家以 <code>orbitR</code>（12–25 m 内随机）盘旋，角速度 <code>orbitDir &times; 3.6 / orbitR</code>（开火时降到 0.9）；每隔 3–8 s 随机反转方向或调整半径；丢失视线超过 1.5 s 则飞向 <code>lastKnown</code> 上方。</li>' +
+        '<li><strong>patrol</strong>：绕 <code>home</code> 以 <code>patrolRadius</code> 为半径盘旋，高度回到 <code>home.y</code>（或固定悬停高度）。</li>' +
+        '<li><strong>investigate / search</strong>：绕 <code>lastKnown</code> 以 4.5 m 半径盘旋，高度取 <code>Math.min(altitude, 5.5)</code>。</li>' +
+        '<li><strong>engage</strong>：绕玩家以 <code>orbitRadius</code>（初始 14–22 m，之后在 13–23 m 内随机调整）盘旋，角速度 <code>orbitDir &times; 3.6 / orbitRadius</code>（开火时降到 0.9）；每隔 3–8 s 随机反转方向或调整半径；丢失视线超过 1.5 s 则飞向 <code>lastKnown</code> 上方。</li>' +
         '</ul>' +
-        '<p>然后计算 PD 转向力 <code>Co</code>，叠加三条触须的避障力（每帧轮换一条：0 前方、1 下方、2 上方），避障力按 <code>exp(-6&middot;dt)</code> 衰减；总加速度夹到 <code>accel = 11</code>，速度夹到当前最大速度 <code>M</code>（巡逻 3，交战 8）。位置更新前还会沿三个坐标轴各做一次射线检测，撞墙则反弹 25% 并回退。受损（HP &lt; 50%）时叠加正弦抖动，并周期性冒烟。</p>' +
-        '<p><strong>看懂这段代码：</strong>输入是期望点 <code>(E, w, S)</code> 和当前速度；前三行是 PD 转向力（比例项把位置拉向目标，微分项用速度“踩刹车”）；后面按 <code>feeler</code> 轮换三条触须，命中时把法线方向乘上“越近越强”的系数写进 <code>state.avoid</code>。输出是这一帧的加速度和避障力。</p>' +
+        '<p>然后计算 PD 转向力 <code>accel</code>，叠加三条触须的避障力（每帧轮换一条：0 前方、1 下方、2 上方），避障力按 <code>exp(-6&middot;dt)</code> 衰减；总加速度夹到 <code>GULL_TUNING.accel = 11</code>，速度夹到当前最大速度 <code>maxSpeed</code>（巡逻 3，调查/搜索 5.5，交战 8）。位置更新前还会沿三个坐标轴各做一次扫掠射线检测，撞墙则反弹 25% 并回退。受损（HP &lt; 50%）时叠加正弦抖动，并周期性冒烟。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是期望点 <code>(targetX, targetY, targetZ)</code> 和当前速度；前三行是 PD 转向力（比例项把位置拉向目标，微分项用速度“踩刹车”）；后面按 <code>feeler</code> 轮换三条触须，命中时把法线方向乘上“越近越强”的系数写进 <code>state.avoid</code>。输出是这一帧的加速度和避障力。</p>' +
         '</div>' +
-        T.code(GULL_STEER_SRC, { file: 'examples/saltline/src/enemies/gull.tsx', lines: '424-464 (trimmed)', title: 'updateGullAlive · PD 转向 + 触须避障' }) +
+        T.code(GULL_STEER_SRC, { file: 'examples/saltline/src/enemies/Gull.tsx', lines: '433-474 (trimmed)', title: 'updateGullAlive · PD 转向 + 触须避障' }) +
         '<div class="prose">' +
-        '<p><strong>动画演示：Gull 悬停与旋翼。</strong>下面把 PD 转向、旋翼转速、云台注视和探照灯放在一张俯视图里：Gull 会追着绕圈的目标点飞，四个旋翼按 <code>41 &times; thr &times; dt</code> 旋转，云台始终指向目标。拖动“目标半径 / 悬停高度”滑块，观察速度、加速度和云台角度如何变化。</p>' +
+        '<p><strong>动画演示：Gull 悬停与旋翼。</strong>下面把 PD 转向、旋翼转速、云台注视和探照灯放在一张俯视图里：Gull 会追着绕圈的目标点飞，四个旋翼按 <code>41 &times; throttle &times; dt</code> 旋转，云台始终指向目标。拖动“目标半径 / 悬停高度”滑块，观察速度、加速度和云台角度如何变化。</p>' +
         '</div>' +
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">动画</span><h3>Gull 悬停：PD 转向、旋翼与云台</h3><span class="demo-hint">Canvas2D · 实时物理</span></div>' +
@@ -792,11 +825,11 @@
         '<div class="readout" id="ch22-gull-readout"></div>' +
         '</div>' +
         '<div class="prose">' +
-        '<p><strong>云台注视：</strong>目标点 <code>ou</code> 减去传感器位置得到世界向量，再用当前偏航角 <code>yaw</code> 的旋转矩阵投影到本地：<code>X = dx&middot;cos(yaw) &minus; dz&middot;sin(yaw)</code>（右）、<code>ne = dx&middot;sin(yaw) + dz&middot;cos(yaw)</code>（前）、<code>re = dy</code>（上）。于是偏航角 <code>atan2(X, ne)</code>，俯仰角 <code>atan2(&minus;re, &radic;(X&sup2;+ne&sup2;))</code>，再用指数平滑 <code>1 &minus; exp(&minus;9&middot;dt)</code> 逼近，避免云台抖动。</p>' +
+        '<p><strong>云台注视：</strong>目标点 <code>aimPoint</code> 减去传感器位置得到世界向量 <code>toTarget</code>，再用当前偏航角 <code>yaw</code> 的旋转矩阵投影到本地：<code>localX = dx&middot;cos(yaw) &minus; dz&middot;sin(yaw)</code>（右）、<code>localZ = dx&middot;sin(yaw) + dz&middot;cos(yaw)</code>（前）、<code>localY = dy</code>（上）。于是偏航目标 <code>atan2(localX, localZ)</code>，俯仰目标 <code>clamp(atan2(&minus;localY, &radic;(localX&sup2;+localZ&sup2;)), &minus;0.5, 1.5)</code>，再用指数平滑 <code>1 &minus; exp(&minus;9&middot;dt)</code> 逼近，避免云台抖动。</p>' +
         '</div>' +
-        T.code(GULL_GIMBAL_SRC, { file: 'examples/saltline/src/enemies/gull.tsx', lines: '582-596', title: 'updateGullAlive · 云台 look-at' }) +
+        T.code(GULL_GIMBAL_SRC, { file: 'examples/saltline/src/enemies/Gull.tsx', lines: '597-615', title: 'updateGullAlive · 云台 look-at' }) +
         '<div class="prose">' +
-        '<p><strong>旋翼与频闪：</strong>四个旋翼的旋转角按 <code>41 &times; thr &times; dt</code> 累加（<code>thr</code> 是推力/油门，0 到 1），相邻旋翼方向相反、转速略有差异（1.03 / 0.98 / 1.01），看起来更自然；<code>thr</code> 随垂直加速度和水平速度变化。频闪灯用 <code>(t &times; 0.9 + phase &times; 0.1) % 1</code> 的相位窗口控制缩放信号（1 或 1e-4）。探照灯锥体则是一个加色混合的自定义着色器。</p>' +
+        '<p><strong>旋翼与频闪：</strong>四个旋翼的旋转角按 <code>41 &times; throttle &times; dt</code> 累加（<code>throttle</code> 是推力/油门，约 0 到 1.4），相邻旋翼方向相反、转速略有差异（1.03 / 0.98 / 1.01），看起来更自然；<code>throttle</code> 随垂直加速度和水平速度变化。频闪灯用 <code>(time &times; 0.9 + phase &times; 0.1) % 1</code> 的相位窗口（0–0.05 与 0.13–0.18 全亮，0.5–0.56 白灯亮）控制缩放信号（1 或 1e-4）。探照灯锥体则是一个加色混合的自定义着色器。</p>' +
         '</div>' +
         T.shaderTabs({
           title: '探照灯锥体着色器（effects.tsx）',
@@ -804,7 +837,7 @@
           webgpu: CONE_WGSL_SRC,
           webgl2: '// --- vertex shader ---\n' + CONE_VERTEX_SRC + '\n\n// --- fragment shader ---\n' + CONE_FRAGMENT_SRC,
           webgl1: CONE_GL1_SRC,
-          note: 'Saltline 原版是 GLSL ES 3.00（WebGL2）。WGSL 版本把 <code>mat3(u_model) * a_normal</code> 写成 <code>(u.model * vec4(normal, 0.0)).xyz</code>（忽略平移），并把 uniform 打包进一个 16 字节对齐的 struct。WebGL1 的 GLSL ES 1.00 完全能表达这个效果：只需把 <code>in/out</code> 换成 <code>attribute/varying</code>、<code>fragColor</code> 换成 <code>gl_FragColor</code>；加色混合与关闭深度写入是管线状态，不是着色器特性。部分低端 WebGL1 设备片元着色器不支持 <code>highp</code>，可降级为 <code>mediump</code>。'
+          note: 'Saltline 原版是 GLSL ES 3.00（WebGL2）。WGSL 版本由 <code>sceneWgsl()</code> 生成 <code>MaterialUniforms</code> 与 <code>u</code> uniform 块：<code>u_color</code>/<code>u_gain</code> 按 <code>vec4&lt;f32&gt;</code> 槽位声明，场景内建（<code>u.u_viewProj</code>、<code>u.u_model</code>、<code>u.u_cameraPos</code>）自动追加；法线用 <code>(u.u_model * vec4(normal, 0.0)).xyz</code> 变换（忽略平移），顶点/片元通过 <code>ConeIn</code>/<code>ConeOut</code>/<code>ConeFsIn</code> 传递 <code>@location</code>。WebGL1 的 GLSL ES 1.00 完全能表达这个效果：只需把 <code>in/out</code> 换成 <code>attribute/varying</code>、<code>fragColor</code> 换成 <code>gl_FragColor</code>；加色混合与关闭深度写入是管线状态，不是着色器特性。部分低端 WebGL1 设备片元着色器不支持 <code>highp</code>，可降级为 <code>mediump</code>。'
         }) +
         '<div class="prose">' +
         '<p>着色器本身很轻：<code>f = |dot(N, V)|</code> 是视线与法线的夹角余弦（正对视线处更亮、轮廓边缘更暗），再用 <code>f&sup2;(3&minus;2f)</code> 做 smoothstep 软化；<code>t = 1 &minus; uv.y</code> 沿锥体长度从 0 到 1，<code>(1&minus;t)<sup>1.7</sup></code> 让光锥向远端衰减，<code>smoothstep(0, 0.06, t)</code> 在灯口附近压暗避免过曝。</p>' +
@@ -837,12 +870,12 @@
         '大腿方向 = &phi; &plusmn; &alpha;，&phi; = atan2(F<sub>y</sub>, F<sub>x</sub>)；膝盖弯曲角 = &pi; &minus; &beta;' +
         '</div>' +
         '<p>夹紧 u 很重要：目标太远时腿会“拉直”（u 上限 0.995&middot;(L1+L2) 留一点弯曲余量），太近时膝盖会折叠到极限（下限 |L1&minus;L2|+&epsilon;）。<code>acos</code> 的参数也必须夹到 [-1, 1]，否则浮点误差会产生 <code>NaN</code>。</p>' +
-        '<p><strong>Saltline 的实现：</strong><code>solveLegIK()</code> 处理的是三维腿：髋关节先有一个横向偏移 <code>l0</code>（外展连杆），先用 <code>atan2</code> 求外展角 <code>abd</code>（腿向侧面张开的角），把脚投影到矢状面（sagittal plane：身体前后方向的竖直平面）后得到距离 <code>u = hypot(c, n)</code>，再在矢状面里做上面的两骨骼余弦定理。输出 <code>abd</code>、<code>hip</code>、<code>knee</code> 三个角度和 <code>reach = u/(l1+l2)</code>（用于调试/诊断）。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>solveLegIK()</code> 处理的是三维腿：髋关节先有一个横向偏移 <code>l0</code>（外展连杆），先用 <code>atan2</code> 求外展角 <code>abd</code>（腿向侧面张开的角），把脚投影到矢状面（sagittal plane：身体前后方向的竖直平面）后得到距离 <code>reach = Math.hypot(lateral, n)</code>，再在矢状面里做上面的两骨骼余弦定理。输出 <code>abd</code>、<code>hip</code>、<code>knee</code> 三个角度和 <code>reach = reach/(l1+l2)</code>（用于调试/诊断）；<code>hipAngle</code> 减去仰角 <code>elevation</code> 得到 <code>hip</code>，<code>knee = &minus;(&pi; &minus; kneeAngle)</code>。</p>' +
         '</div>' +
         '<div class="diagram">' + IK_SVG +
         '<div class="diagram-caption">两骨骼 IK 的三角形：L1、L2、u 三条边已知，用余弦定理求髋角 α 与膝内角 β</div></div>' +
-        '<div class="prose"><p><strong>看懂这段代码：</strong>输入是脚相对髋的坐标 <code>(e, t, n)</code> 和腿长 <code>l0/l1/l2</code>；先算外展角 <code>abd</code>，再把脚投影到矢状面得到 <code>u</code> 并夹到可达范围，然后用余弦定理求 <code>g</code>（髋角）和 <code>x</code>（膝内角）。输出是三个关节角度 <code>abd / hip / knee</code>。</p></div>' +
-        T.code(MATH_IK_SRC, { file: 'examples/saltline/src/enemies/math.ts', lines: '58-87 (trimmed)', title: 'solveLegIK · 三维腿部 IK' }) +
+        '<div class="prose"><p><strong>看懂这段代码：</strong>输入是脚相对髋的坐标 <code>(e, t, n)</code> 和腿长 <code>l0/l1/l2</code>；先算外展角 <code>abd</code>，再把脚投影到矢状面得到 <code>reach</code> 并夹到可达范围，然后用余弦定理求 <code>hipAngle</code>（髋角）和 <code>kneeAngle</code>（膝内角）。输出是三个关节角度 <code>abd / hip / knee</code> 与 <code>reach</code>。</p></div>' +
+        T.code(MATH_IK_SRC, { file: 'examples/saltline/src/enemies/math.ts', lines: '77-106 (trimmed)', title: 'solveLegIK · 三维腿部 IK' }) +
         '<div class="prose">' +
         '<p>下面的演示是二维矢状面版本（对应 Saltline 里 <code>l0 = 0</code> 的平面情形）。拖动目标点，观察三角形如何随目标位置变化；把目标拖到可达圆之外，看 <code>u</code> 如何被夹紧、腿如何伸直。切换“膝盖反向”相当于改变 <code>&phi; &plusmn; &alpha;</code> 的符号。</p>' +
         '</div>' +
@@ -865,9 +898,9 @@
         '阻尼比 &zeta; = c / (2&middot;&radic;(k&middot;m))，固有频率 &omega;<sub>0</sub> = &radic;(k/m)<br>' +
         '&zeta; &lt; 1 欠阻尼（会过冲回弹）；&zeta; = 1 临界阻尼；&zeta; &gt; 1 过阻尼（慢但不回弹）' +
         '</div>' +
-        '<p><strong>Saltline 的实现：</strong><code>springStep()</code> 就是上面两行半隐式欧拉（质量 m = 1）。Hound 的身体用四个弹簧：<code>sY</code>（身体高度，k=160, c=17）、<code>sP</code>（俯仰，130/15）、<code>sR</code>（侧倾，130/15）、<code>sL</code>（前后位移，110/13）；天线另用 <code>sA</code>/<code>sA2</code>（60/5）。目标值来自四只脚的高度：前后脚平均高度差决定俯仰，左右脚平均高度差决定侧倾，四脚平均高度决定身体高度；落地时还会给 <code>sY.v</code> 一个向下的冲量，产生“踩地一沉”的效果。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>springStep()</code> 就是上面两行半隐式欧拉（质量 m = 1）。Hound 的身体用四个弹簧：<code>bobSpring</code>（身体高度，k=160, c=17）、<code>pitchSpring</code>（俯仰，130/15）、<code>rollSpring</code>（侧倾，130/15）、<code>swaySpring</code>（前后位移，110/13）；天线另用 <code>antennaSpring</code>/<code>antennaRollSpring</code>（60/5）。目标值来自四只脚的高度：前后脚平均高度差决定俯仰，左右脚平均高度差决定侧倾，四脚平均高度决定身体高度；落地时还会给 <code>bobSpring.v</code> 一个向下的冲量，产生“踩地一沉”的效果。</p>' +
         '</div>' +
-        T.code(MATH_SPRING_SRC, { file: 'examples/saltline/src/enemies/math.ts', lines: '39-49', title: 'springStep · 半隐式欧拉' }) +
+        T.code(MATH_SPRING_SRC, { file: 'examples/saltline/src/enemies/math.ts', lines: '45-55', title: 'springStep · 半隐式欧拉' }) +
 
         '<div class="prose">' +
         '<h4>3. 程序化步态：脚什么时候抬、抬到哪</h4>' +
@@ -878,29 +911,29 @@
         '<li><strong>摆动插值</strong>：用 smoothstep（<code>s(t) = 3t&sup2; &minus; 2t&sup3;</code>，起止速度为零的平滑曲线）让起脚/落脚速度为零；垂直方向叠加 <code>sin(&pi;t)&middot;lift</code> 的抬脚弧线。</li>' +
         '<li><strong>交替约束</strong>：优先选误差更大的那一组，但给上一组刚走过的另一组加权，避免同一组连续迈步。</li>' +
         '</ul>' +
-        '<p><strong>Saltline 的实现：</strong><code>HOUND_MODEL</code> 给出腿的尺寸：<code>L1=0.4</code>、<code>L2=0.42</code>、<code>l0=0.075</code>、<code>footX=0.275</code>、<code>footZ=[0.37, 0.37, -0.42, -0.42]</code>、<code>side=[1,-1,1,-1]</code>、<code>fore=[1,1,-1,-1]</code>。步态分组是 <code>PAIRS = [[0,3],[1,2]]</code>（左前+右后、右前+左后）。<code>updateHoundWalk()</code> 每帧：</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>HOUND_MODEL</code> 给出腿的尺寸：<code>thighLength=0.4</code>、<code>shinLength=0.42</code>、<code>hipOffset=0.075</code>、<code>footX=0.275</code>、<code>footZ=[0.37, 0.37, -0.42, -0.42]</code>、<code>side=[1,-1,1,-1]</code>、<code>fore=[1,1,-1,-1]</code>。步态分组是 <code>PAIRS = [[0,3],[1,2]]</code>（左前+右后、右前+左后）。<code>updateHoundWalk()</code> 每帧：</p>' +
         '<ol>' +
-        '<li>算摆动时长 <code>N = clamp(0.27 &minus; j&middot;0.026, 0.14, 0.27)</code>，<code>j = speed + |yawRate|&middot;0.5</code>：跑得越快、转得越急，迈步越快。</li>' +
+        '<li>算摆动时长 <code>lead = clamp(0.27 &minus; travel&middot;0.026, 0.14, 0.27)</code>，<code>travel = speed + |yawRate|&middot;0.5</code>：跑得越快、转得越急，迈步越快。</li>' +
         '<li>对两组分别计算“理想落点”（身体位置 + 速度 &times; N，朝向 + 角速度 &times; N）与实际脚位置的最大水平误差；非上一组误差 &times; 1.25。</li>' +
-        '<li>误差超过阈值（移动时 0.09 m，静止 0.25 s 后 0.035 m）就开始摆动：记录 <code>from</code>，把 <code>to</code> 设为 1.5&times;N 后的预测落点，并采样地面高度。</li>' +
-        '<li>摆动期间 <code>swT += dt / swDur</code>，用 smoothstep 插值水平位置，叠加 <code>sin(&pi;j)&middot;lift</code> 抬脚；落地时触发 <code>onStep</code> 钩子并给身体弹簧一个向下冲量。</li>' +
+        '<li>误差超过阈值（移动时 0.09 m，静止 0.25 s 后 0.035 m）就开始摆动：记录 <code>from</code>，把 <code>to</code> 设为 1.5&times;lead 后的预测落点 <code>foot.to</code>，并采样地面高度。</li>' +
+        '<li>摆动期间 <code>swingT += dt / swingDur</code>，用 smoothstep 插值水平位置，叠加 <code>sin(&pi;&middot;progress)&middot;lift</code> 抬脚；落地时触发 <code>onStep</code> 钩子并给 <code>bobSpring.v</code> 一个向下冲量。</li>' +
         '</ol>' +
-        '<p><strong>看懂这段代码：</strong>输入是身体速度、朝向和四只脚的当前位置。分支一（<code>sw &lt; 0</code>，没有脚在摆动）：预测两组脚各自的理想落点，选误差更大的一组开始摆动；分支二（有脚在摆动）：用 smoothstep 把脚从 <code>from</code> 插值到 <code>to</code>，并叠加 <code>sin(&pi;j) &middot; lift</code> 的抬脚弧线，落地时给身体弹簧一个向下冲量。输出是四只脚的新位置。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是身体速度、朝向和四只脚的当前位置。分支一（<code>swingPair &lt; 0</code>，没有脚在摆动）：预测两组脚各自的理想落点，选误差更大的一组开始摆动；分支二（有脚在摆动）：用 smoothstep 把脚从 <code>from</code> 插值到 <code>to</code>，并叠加 <code>sin(&pi;&middot;progress) &middot; lift</code> 的抬脚弧线，落地时给 <code>bobSpring</code> 一个向下冲量。输出是四只脚的当前位置 <code>cur</code>。</p>' +
         '</div>' +
-        T.code(HOUND_WALK_SRC, { file: 'examples/saltline/src/enemies/hound.tsx', lines: '1063-1136 (trimmed)', title: 'updateHoundWalk · 对角小跑步态' }) +
+        T.code(HOUND_WALK_SRC, { file: 'examples/saltline/src/enemies/Hound.tsx', lines: '1117-1193 (trimmed)', title: 'updateHoundWalk · 对角小跑步态' }) +
         '<div class="prose">' +
-        '<p>脚的位置算好后，<code>updateHoundPose()</code> 把每只脚从世界坐标变换到身体局部坐标：先按偏航角旋转，减去身体前后位移 <code>sL.x</code> 和高度 <code>stand + sY.x &minus; crouch</code>，再按身体俯仰 <code>sP.x</code>、侧倾 <code>sR.x</code> 旋转，最后减去髋关节偏移，送入 <code>solveLegIK()</code>。结果写入 <code>anim.legs[L].abdZ / thighX / shinX</code> 三个信号，驱动 <code>abd → thigh → shin</code> 骨骼链。</p>' +
+        '<p>脚的位置算好后，<code>updateHoundPose()</code> 把每只脚从世界坐标变换到身体局部坐标：先按偏航角旋转，减去身体前后位移 <code>swaySpring.x</code> 和高度 <code>HOUND_MODEL.stand + bobSpring.x &minus; crouch</code>，再按身体俯仰 <code>pitchSpring.x</code>、侧倾 <code>rollSpring.x</code> 旋转，最后减去髋关节偏移，送入 <code>solveLegIK()</code>。结果写入 <code>anim.legs[leg].abdZ / thighX / shinX</code> 三个信号，驱动 <code>abd → thigh → shin</code> 骨骼链。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是四只脚的世界坐标和身体弹簧状态。前半段用四脚高度差算出身体俯仰 <code>F</code>、侧倾 <code>X</code>、高度 <code>ne</code>，再用四个弹簧平滑；后半段对每条腿做“世界 → 身体局部”的坐标变换，调用 <code>solveLegIK</code> 得到三个关节角并写进动画信号。输出是四条腿的骨骼旋转。</p>' +
         '</div>' +
-        T.code(HOUND_POSE_SRC, { file: 'examples/saltline/src/enemies/hound.tsx', lines: '1139-1213 (trimmed)', title: 'updateHoundPose · 身体弹簧 + 四腿 IK' }) +
+        T.code(HOUND_POSE_SRC, { file: 'examples/saltline/src/enemies/Hound.tsx', lines: '1195-1282 (trimmed)', title: 'updateHoundPose · 身体弹簧 + 四腿 IK' }) +
         '<div class="prose">' +
-        '<p>下面的演示把步态和弹簧放在一起：俯视图里 Hound 沿圆周行走，四只脚按 <code>PAIRS</code> 对角小跑；左上角实时画出身体高度弹簧 <code>sY.x</code> 的响应曲线。拖动“刚度/阻尼”滑块，观察阻尼比 &zeta; 如何改变过冲和回弹；拖动“速度”观察步频与抬脚高度如何变化。</p>' +
+        '<p>下面的演示把步态和弹簧放在一起：俯视图里 Hound 沿圆周行走，四只脚按 <code>PAIRS</code> 对角小跑；左上角实时画出身体高度弹簧 <code>bobSpring.x</code> 的响应曲线。拖动“刚度/阻尼”滑块，观察阻尼比 &zeta; 如何改变过冲和回弹；拖动“速度”观察步频与抬脚高度如何变化。</p>' +
         '</div>' +
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">实时</span><h3>程序化步态 + 阻尼弹簧</h3><span class="demo-hint">俯视四足 · Canvas2D</span></div>' +
         '<div class="demo-body">' +
         '<div class="stage"><canvas id="ch22-gait-canvas"></canvas>' +
-        '<div class="stage-caption"><span>对角小跑 PAIRS=[[0,3],[1,2]] · 左上为 sY 弹簧曲线</span><span id="ch22-gait-caption">ζ = 0.67</span></div></div>' +
+        '<div class="stage-caption"><span>对角小跑 PAIRS=[[0,3],[1,2]] · 左上为 bobSpring 弹簧曲线</span><span id="ch22-gait-caption">ζ = 0.67</span></div></div>' +
         '<div class="controls" id="ch22-gait-controls"></div>' +
         '</div>' +
         '<div class="readout" id="ch22-gait-readout"></div>' +
@@ -918,16 +951,16 @@
         '&nbsp;&nbsp;等价于 max(dx, dz) + (&radic;2 &minus; 1)&middot;min(dx, dz)（不高估，可采纳）' +
         '</div>' +
         '<p>实现要点：<strong>开放集（open）</strong>用优先队列（通常是二叉堆）按 <code>f</code> 取最小；<strong>关闭集（closed）</strong>记录已扩展节点；对角移动要<strong>禁止穿角</strong>（两侧正交格有障碍就不能斜穿）；找到路径后通常做<strong>路径平滑</strong>（string-pull）：从当前点尽量找最远的、视线可直达的路径点，把折线拉直。</p>' +
-        '<p><strong>Saltline 的实现：</strong><code>physics.ts</code> 用 0.5 m 网格（x 从 -40 到 31、z 从 -32 到 30，共 142&times;124 格）。<code>rebuildNav()</code> 把顶面不低于 0.47 m 且底面不高于 1.5 m、非 <code>noNav</code>/<code>bulletOnly</code> 的 AABB（轴对齐包围盒，用最小/最大角点表示的盒子）按 0.5 m 余量标记为阻挡，并封住边界和码头线。A* 用两个 <code>Uint32Array</code> 代际计数器（<code>seenGen</code> / <code>closedGen</code>，用“第几轮搜索”代替每次清空数组）代替每次清空数组；开放集是并行数组实现的二叉堆（<code>openHeap</code> / <code>openF</code>，一种每次能快速取出最小值的树形结构）；扩展上限 9000 个节点防止卡死。路径平滑用 <code>clearCells()</code> 做 supercover Bresenham 视线检查（一种逐格检查线段经过哪些格子的算法），从后往前找最远可直达点。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>port/physics.ts</code> 用 0.5 m 网格（x 从 -40 到 31、z 从 -32 到 30，共 142&times;124 格）。<code>rebuildNav()</code> 把顶面不低于 0.47 m 且底面不高于 1.5 m、非 <code>noNav</code>/<code>bulletOnly</code> 的 AABB（轴对齐包围盒，用最小/最大角点表示的盒子）按 0.5 m 余量标记为阻挡，并封住边界和码头线。A* 用两个 <code>Uint32Array</code> 代际计数器（<code>seenGen</code> / <code>closedGen</code>，用“第几轮搜索”代替每次清空数组）代替每次清空数组；开放集是并行数组实现的二叉堆（<code>openHeap</code> / <code>openF</code>，一种每次能快速取出最小值的树形结构）；扩展上限 9000 个节点防止卡死。路径平滑用 <code>clearCells()</code> 做 supercover Bresenham 视线检查（一种逐格检查线段经过哪些格子的算法），从后往前找最远可直达点。</p>' +
         '</div>' +
         '<div class="diagram">' + ASTAR_SVG +
         '<div class="diagram-caption">A*：f = g + h；青=open，紫=closed，黄=最终路径；对角移动禁止穿角</div></div>' +
         '<div class="prose"><p><strong>看懂这段代码：</strong>输入是起点格和终点格。先定义启发式 <code>heuristic</code>（octile 距离：直走 1、斜走 √2 的估计），把起点放进二叉堆；循环里每次弹出 <code>f</code> 最小的格子，标记为 closed，再检查 8 个邻居：跳过墙、已关闭和“穿角”的斜走，算出新代价 <code>g</code>，如果更优就记录来路并压入堆。找到终点后沿 <code>cameFrom</code> 倒推回起点，反转得到路径。</p></div>' +
-        T.code(ASTAR_SRC, { file: 'examples/saltline/src/world/physics.ts', lines: '547-595 (trimmed)', title: 'aStar · 二叉堆 + octile 启发式' }) +
+        T.code(ASTAR_SRC, { file: 'examples/saltline/src/port/physics.ts', lines: '547-595 (trimmed)', title: 'aStar · 二叉堆 + octile 启发式' }) +
         '<div class="prose"><p><strong>看懂这段代码：</strong>输入是世界坐标的起点和终点；先吸附到最近的可走格，调用 <code>aStar</code> 得到格子路径；然后做 string-pull：从当前格尽量往后找最远的、<code>clearCells</code> 视线可直达的格子，只保留那个拐点。输出是更少的路径点。</p></div>' +
-        T.code(FINDPATH_SRC, { file: 'examples/saltline/src/world/physics.ts', lines: '604-629 (trimmed)', title: 'nav.findPath · string-pull 路径平滑' }) +
+        T.code(FINDPATH_SRC, { file: 'examples/saltline/src/port/physics.ts', lines: '604-629 (trimmed)', title: 'nav.findPath · string-pull 路径平滑' }) +
         '<div class="prose">' +
-        '<p>Hound 的 <code>moveToGoal()</code> 每 0.6 s 左右重新规划一次路径（<code>replan</code>），沿路径点前进，距离路径点 0.55 m 内就切到下一个；如果被卡住 0.5 s 就强制重规划。下面的演示可以点击设置起点/终点/墙，单步或自动展开 A*，并切换对角移动与路径平滑。</p>' +
+        '<p>Hound 的 <code>moveToGoal()</code> 每 <code>replan + rng()&middot;0.15</code>（约 0.6–0.75 s）重新规划一次路径，沿路径点前进，距离路径点 0.55 m 内就切到下一个；如果被卡住 0.5 s 就清空 <code>planT</code> 立即重规划（交战移动时重选射击位）。下面的演示可以点击设置起点/终点/墙，单步或自动展开 A*，并切换对角移动与路径平滑。</p>' +
         '</div>' +
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">交互</span><h3>A* 网格寻路：open / closed / 路径平滑</h3><span class="demo-hint">点击格子 · Canvas2D</span></div>' +
@@ -950,16 +983,16 @@
         '判别式 &Delta; = u&sup2; &minus; q&middot;t<sub>0</sub>；&nbsp; t = (&minus;u &minus; &radic;&Delta;) / q（取较近交点）' +
         '</div>' +
         '<p><strong>胶囊体</strong>可以看成“沿线段扫过的球”：先把射线投影到线段轴上，找到射线上离线段最近的点（参数 <code>s</code> 夹到 [0,1]），再以该点为球心做射线-球检测。<strong>椭球</strong>则可以通过对坐标轴缩放变成球（Saltline 对 Gull 的 y 轴乘 2.3）。命中后按部位（<code>body</code> / <code>weak</code>）结算伤害，并给受击者施加冲量；生命值归零进入死亡状态。</p>' +
-        '<p><strong>Saltline 的实现：</strong><code>game/enemies.ts</code> 的 <code>raycast()</code> 先做粗筛（沿射线方向距离、到射线距离平方 &gt; 1.7 直接跳过），再按敌人类型精确求交：</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>enemies/system.ts</code> 的 <code>raycast()</code> 先做粗筛（沿射线方向距离、到射线距离平方 &gt; 1.7 直接跳过），再按敌人类型精确求交：</p>' +
         '<ul>' +
         '<li><strong>Gull</strong>：把 y 轴放大 2.3 倍后做半径 0.5 的球求交，等价于一个扁椭球机身；命中部位固定为 <code>body</code>。</li>' +
         '<li><strong>Hound</strong>：头部球（半径 0.155）标记为 <code>weak</code> 弱点；机身用两段胶囊（半径 0.27 和 0.25）覆盖上半身和下半身。</li>' +
         '</ul>' +
         '<p><strong>看懂这段代码：</strong>输入是射线起点 <code>origin</code>、方向 <code>dir</code> 和最大距离。Gull 分支把 y 坐标乘 2.3 把椭球“压”成球，再解二次方程 <code>disc = u² - q·t</code> 求最近交点；Hound 分支先用 <code>raySphere</code> 测头部弱点，再用两段 <code>rayCapsule</code> 测机身。输出是命中距离、部位和敌人引用。</p>' +
-        '<p>伤害结算在 <code>damageGull()</code> / <code>damageHound()</code>：扣血、触发 <code>onHit</code> 钩子、按命中方向施加冲量（Gull 直接改速度和滚转/俯仰；Hound 把冲量投影到本地坐标，分别加到 <code>sL</code>、<code>sR</code>、<code>sP</code>、<code>sY</code> 四个弹簧的速度上，其中 <code>sP</code> 冲量在弱点命中时 &times;1.6），然后调用 <code>manager.provoke()</code> 让敌人警觉并集结同伴。HP &le; 0 时进入死亡状态：Gull 失去一个旋翼、旋转坠落并爆炸；Hound 倒地、脚部滑动、冒烟，成为残骸（最多保留 5 个，超出后最旧的残骸下沉回收）。</p>' +
+        '<p>伤害结算在 <code>damageGull()</code> / <code>damageHound()</code>：扣血、触发 <code>onHit</code> 钩子、按命中方向施加冲量（Gull 直接改速度和滚转/俯仰；Hound 把冲量投影到本地坐标，分别加到 <code>swaySpring</code>、<code>rollSpring</code>、<code>pitchSpring</code>、<code>bobSpring</code> 四个弹簧的速度上，其中 <code>pitchSpring</code> 冲量在弱点命中时 &times;1.6），然后调用 <code>manager.provoke()</code> 让敌人警觉并集结同伴。HP &le; 0 时进入死亡状态：Gull 失去一个旋翼、旋转坠落并爆炸；Hound 倒地、脚部滑动、冒烟，成为残骸（最多保留 5 个，超出后最旧的残骸下沉回收）。</p>' +
         '</div>' +
-        T.code(RAYCAST_SRC, { file: 'examples/saltline/src/game/enemies.ts', lines: '295-353 (trimmed)', title: 'EnemySystem.raycast · 椭球 / 球 / 胶囊命中' }) +
-        '<div class="prose"><p><strong>看懂这段代码：</strong>输入是伤害值 <code>amount</code>、命中点、方向和部位。先扣血并触发 <code>onHit</code>；如果给了方向，就把方向投影到 Hound 的本地前后/左右轴，按伤害大小算出冲量 <code>Q</code>，分别加到四个弹簧的速度上（弱点命中时俯仰冲量 &times;1.6）；最后 <code>provoke</code> 让敌人警觉，血量归零则调用 <code>killHound</code>。输出是“是否击杀”。</p></div>' +
+        T.code(RAYCAST_SRC, { file: 'examples/saltline/src/enemies/system.ts', lines: '302-360 (trimmed)', title: 'EnemySystem.raycast · 椭球 / 球 / 胶囊命中' }) +
+        '<div class="prose"><p><strong>看懂这段代码：</strong>输入是伤害值 <code>amount</code>、命中点、方向和部位。先扣血并触发 <code>onHit</code>；如果给了方向，就把方向投影到 Hound 的本地前后/左右轴，按伤害大小算出冲量 <code>strength</code>，分别加到四个弹簧的速度上（弱点命中时 <code>pitchSpring</code> 冲量 &times;1.6）；最后 <code>provoke</code> 让敌人警觉，血量归零则调用 <code>killHound</code>。输出是“是否击杀”。</p></div>' +
         T.code([
           'export function damageHound(',
           '  state: HoundState,',
@@ -972,13 +1005,16 @@
           '  state.hp -= amount',
           '  state.hooks?.onHit?.(state, point ?? state.pos, part ?? \'body\')',
           '  if (dir) {',
-          '    const j = Math.cos(state.yaw), N = Math.sin(state.yaw)',
-          '    const Q = Math.min(1.6, amount / 28)',
-          '    const K = dir.x * N + dir.z * j, ie = dir.x * j - dir.z * N',
-          '    state.sL.v += ie * 1.4 * Q',
-          '    state.sR.v += -ie * 3.2 * Q',
-          '    state.sP.v += K * 2.4 * Q * (part === \'weak\' ? 1.6 : 1)',
-          '    state.sY.v -= 0.5 * Q',
+          '    const cosYaw = Math.cos(state.yaw)',
+          '    const sinYaw = Math.sin(state.yaw)',
+          '    const strength = Math.min(1.6, amount / 28)',
+          '    // Split the hit direction into forward and lateral components.',
+          '    const along = dir.x * sinYaw + dir.z * cosYaw',
+          '    const lateral = dir.x * cosYaw - dir.z * sinYaw',
+          '    state.swaySpring.v += lateral * 1.4 * strength',
+          '    state.rollSpring.v += -lateral * 3.2 * strength',
+          '    state.pitchSpring.v += along * 2.4 * strength * (part === \'weak\' ? 1.6 : 1)',
+          '    state.bobSpring.v -= 0.5 * strength',
           '  }',
           '  state.manager.provoke(state)',
           '  if (state.hp <= 0) {',
@@ -987,16 +1023,16 @@
           '  }',
           '  return false',
           '}',
-        ].join('\n'), { file: 'examples/saltline/src/enemies/hound.tsx', lines: '651-678', title: 'damageHound · 伤害与弹簧冲量' }) +
+        ].join('\n'), { file: 'examples/saltline/src/enemies/Hound.tsx', lines: '674-702', title: 'damageHound · 伤害与弹簧冲量' }) +
         '<div class="prose">' +
         '<p>注意受击冲量不是直接改动画，而是改<strong>弹簧速度</strong>：身体会自然回弹、晃动，和步态产生的弹簧运动叠加在一起。这就是“物理量驱动动画”的好处——不需要为受击单独做动画片段。</p>' +
-        '<p><strong>动画演示：受击反应。</strong>下面把 <code>damageHound</code> 的四个弹簧画成侧视图：点“命中身体 / 命中弱点”，观察身体高度 <code>sY</code>、俯仰 <code>sP</code>、侧倾 <code>sR</code>、前后位移 <code>sL</code> 如何回弹；拖动“刚度 / 阻尼”滑块，看阻尼比如何改变晃动。</p>' +
+        '<p><strong>动画演示：受击反应。</strong>下面把 <code>damageHound</code> 的四个弹簧画成侧视图：点“命中身体 / 命中弱点”，观察身体高度 <code>bobSpring</code>、俯仰 <code>pitchSpring</code>、侧倾 <code>rollSpring</code>、前后位移 <code>swaySpring</code> 如何回弹；拖动“刚度 / 阻尼”滑块，看阻尼比如何改变晃动。</p>' +
         '</div>' +
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">动画</span><h3>受击反应：弹簧冲量与回弹</h3><span class="demo-hint">Canvas2D · 实时弹簧</span></div>' +
         '<div class="demo-body">' +
         '<div class="stage"><canvas id="ch22-hit-canvas" class="tall"></canvas>' +
-        '<div class="stage-caption"><span>侧视 Hound：身体随 sY / sP / sR / sL 晃动；下方为弹簧曲线</span><span id="ch22-hit-caption">—</span></div></div>' +
+        '<div class="stage-caption"><span>侧视 Hound：身体随 bobSpring / pitchSpring / rollSpring / swaySpring 晃动；下方为弹簧曲线</span><span id="ch22-hit-caption">—</span></div></div>' +
         '<div class="controls" id="ch22-hit-controls"></div>' +
         '</div>' +
         '<div class="readout" id="ch22-hit-readout"></div>' +
@@ -1014,7 +1050,7 @@
           { t: '触须（whisker / feeler）', d: '沿速度、下方、上方轮流发射的短射线，命中越近排斥力越大，用来避障。' },
           { t: '云台（gimbal）', d: '可以独立旋转的底座/炮塔；look-at 是把目标向量转到本地坐标，再求偏航角和俯仰角。' },
           { t: 'IK（反向运动学）', d: 'Inverse Kinematics，已知脚的位置反推关节角度；两骨骼链用余弦定理求髋角和膝角。' },
-          { t: '矢状面 / 外展', d: '矢状面是身体前后方向的竖直平面；外展（abduction）是腿向侧面张开的动作，用 l0 连杆和 abd 角表示。' },
+          { t: '矢状面 / 外展', d: '矢状面是身体前后方向的竖直平面；外展（abduction）是腿向侧面张开的动作，用 l0（HOUND_MODEL.hipOffset）连杆和 abd 角表示。' },
           { t: '弹簧-阻尼 / 阻尼比 ζ', d: 'a = k(target − x) − c·v；ζ = c/(2√(km)) 决定过冲：ζ<1 会回弹，ζ=1 最快停下，ζ>1 更慢。' },
           { t: '半隐式欧拉', d: '先用加速度更新速度、再用新速度更新位置的积分方法；每帧拆成小步更稳定。' },
           { t: '程序化步态 / 对角小跑', d: '不靠动画片段，每帧预测落脚点并抬起偏差最大的脚；对角小跑（trot）是左前+右后、右前+左后两组交替。' },
@@ -1342,8 +1378,8 @@
         var zeta = c / (2 * Math.sqrt(k));
         var omega = Math.sqrt(k);
         gaitReadoutEl.innerHTML =
-          '<span class="kv"><span class="k">sY.x</span><span class="v">' + T.fmt(gait.sY.x, 4) + ' m</span></span>' +
-          '<span class="kv"><span class="k">sY.v</span><span class="v">' + T.fmt(gait.sY.v, 3) + ' m/s</span></span>' +
+          '<span class="kv"><span class="k">bobSpring.x</span><span class="v">' + T.fmt(gait.sY.x, 4) + ' m</span></span>' +
+          '<span class="kv"><span class="k">bobSpring.v</span><span class="v">' + T.fmt(gait.sY.v, 3) + ' m/s</span></span>' +
           '<span class="kv"><span class="k">ζ</span><span class="v ' + (zeta < 0.7 ? 'warn' : 'good') + '">' + T.fmt(zeta, 2) + '</span></span>' +
           '<span class="kv"><span class="k">ω₀</span><span class="v">' + T.fmt(omega, 1) + ' rad/s</span></span>' +
           '<span class="kv"><span class="k">步数</span><span class="v">' + gait.steps + '</span></span>' +
@@ -1381,7 +1417,7 @@
         }
         ctx.font = '10px ui-monospace, Menlo, monospace';
         ctx.fillStyle = '#93a4c3';
-        ctx.fillText('sY.x (body height)', gx0 + 8, gy0 + 13);
+        ctx.fillText('bobSpring.x (body height)', gx0 + 8, gy0 + 13);
         ctx.fillStyle = '#4cc9f0';
         ctx.fillText(T.fmt(gait.sY.x, 3) + ' m', gx0 + gw - 58, gy0 + 13);
 
@@ -2631,10 +2667,10 @@
         function updateReadout() {
           var zeta = state.damping / (2 * Math.sqrt(state.stiffness));
           readoutEl.innerHTML =
-            '<span class="kv"><span class="k">sY.x (高度)</span><span class="v">' + T.fmt(sim.sY.x, 4) + ' m</span></span>' +
-            '<span class="kv"><span class="k">sP.x (俯仰)</span><span class="v">' + T.fmt(T.rad(sim.sP.x), 2) + '°</span></span>' +
-            '<span class="kv"><span class="k">sR.x (侧倾)</span><span class="v">' + T.fmt(T.rad(sim.sR.x), 2) + '°</span></span>' +
-            '<span class="kv"><span class="k">sL.x (前后)</span><span class="v">' + T.fmt(sim.sL.x, 4) + ' m</span></span>' +
+            '<span class="kv"><span class="k">bobSpring.x (高度)</span><span class="v">' + T.fmt(sim.sY.x, 4) + ' m</span></span>' +
+            '<span class="kv"><span class="k">pitchSpring.x (俯仰)</span><span class="v">' + T.fmt(T.rad(sim.sP.x), 2) + '°</span></span>' +
+            '<span class="kv"><span class="k">rollSpring.x (侧倾)</span><span class="v">' + T.fmt(T.rad(sim.sR.x), 2) + '°</span></span>' +
+            '<span class="kv"><span class="k">swaySpring.x (前后)</span><span class="v">' + T.fmt(sim.sL.x, 4) + ' m</span></span>' +
             '<span class="kv"><span class="k">阻尼比 ζ</span><span class="v ' + (zeta < 0.7 ? 'warn' : 'good') + '">' + T.fmt(zeta, 2) + '</span></span>' +
             '<span class="kv"><span class="k">HP</span><span class="v ' + (state.hp <= 0 ? 'bad' : '') + '">' + T.fmt(state.hp, 0) + ' / 100</span></span>';
           if (captionEl) captionEl.textContent = 'ζ = ' + T.fmt(zeta, 2) + ' · HP ' + T.fmt(state.hp, 0);
@@ -2700,7 +2736,7 @@
           plot(sim.histP, '#ffb703');
           plot(sim.histY, '#4cc9f0');
           ctx.fillStyle = '#93a4c3'; ctx.font = '10px ui-monospace, monospace'; ctx.textAlign = 'left';
-          ctx.fillText('sP (黄) / sY (青)', gx + 6, gy + 14);
+          ctx.fillText('pitchSpring (黄) / bobSpring (青)', gx + 6, gy + 14);
           ctx.textAlign = 'right';
           ctx.fillText('±' + T.fmt(yMax, 3), gx + gw, gy + 14);
           ctx.textAlign = 'left';

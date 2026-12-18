@@ -130,8 +130,8 @@
     // render target
     '<rect x="270" y="24" width="150" height="86" rx="8" fill="rgba(255,183,3,0.08)" stroke="#ffb703" stroke-opacity="0.6"/>' +
     svgText(345, 46, '反射目标 FBO', '#ffb703', 11, 'middle') +
-    svgText(345, 64, 'RGBA16F / RGBA8', '#93a4c3', 10, 'middle') +
-    svgText(345, 80, 'mipmap + depth24', '#93a4c3', 10, 'middle') +
+    svgText(345, 64, 'rgba16f · linear', '#93a4c3', 10, 'middle') +
+    svgText(345, 80, 'mipmaps 开启', '#93a4c3', 10, 'middle') +
     svgText(345, 98, '每两帧更新一次', '#93a4c3', 10, 'middle') +
     svgArrow(160, 294, 266, 110, '#ffb703', 'ch20-m-arrow3') +
     // formulas (below the mirror plane, left of the mirrored object)
@@ -158,7 +158,7 @@
     svgBox(190, 40, 150, 62, 'rgba(124,92,255,0.12)', 'rgba(124,92,255,0.6)') +
     svgText(265, 62, 'Batch.add()', '#e8eefb', 12) +
     svgText(265, 80, 'Map&lt;material, Geo[]&gt;', '#93a4c3', 10) +
-    svgText(265, 94, '顶点色 hv() · remap', '#93a4c3', 10) +
+    svgText(265, 94, '顶点色 tintedNoise() · remap', '#93a4c3', 10) +
     svgBox(370, 40, 150, 62, 'rgba(255,183,3,0.10)', 'rgba(255,183,3,0.55)') +
     svgText(445, 62, 'mergeGeoList', '#e8eefb', 12) +
     svgText(445, 80, '+ triangulateGeo', '#93a4c3', 10) +
@@ -177,7 +177,7 @@
     svgText(380, 168, 'bph = fract(t / period + phase)', '#93a4c3', 10) +
     svgText(380, 184, 'smoothstep 脉冲 → vBlink', '#93a4c3', 10) +
     svgBox(530, 130, 210, 62, 'rgba(61,220,151,0.08)', 'rgba(61,220,151,0.5)') +
-    svgText(635, 152, 'buildCrane({ into, dz, mat })', '#e8eefb', 11) +
+    svgText(635, 152, 'buildCrane({ into, zOffset, mat })', '#e8eefb', 11) +
     svgText(635, 168, 'remap + minSize 过滤', '#93a4c3', 10) +
     svgText(635, 184, '把远景吊机并入 skyline', '#93a4c3', 10) +
     // arrows
@@ -196,19 +196,19 @@
     '<svg viewBox="0 0 760 240" width="760" height="240" role="img" aria-label="程序化道具构建管线">' +
     '<defs>' + svgMarker('ch20-p-arrow', '#4cc9f0') + '</defs>' +
     '<g font-family="ui-monospace, Menlo, monospace" text-anchor="middle">' +
-    svgText(20, 22, '程序化道具：builder 用 jn 累加图元 → 按材质合并 → PropResult', '#93a4c3', 11, 'start') +
+    svgText(20, 22, '程序化道具：builder 用 BasicBuilder 累加图元 → 按材质合并 → PropResult', '#93a4c3', 11, 'start') +
     svgBox(10, 40, 140, 62, 'rgba(76,201,240,0.10)', 'rgba(76,201,240,0.55)') +
     svgText(80, 62, 'buildProp(name)', '#e8eefb', 12) +
     svgText(80, 80, 'PROP_BUILDERS[name]', '#93a4c3', 10) +
     svgText(80, 94, '未知名字 → 回退盒子', '#93a4c3', 10) +
     svgBox(180, 40, 150, 62, 'rgba(124,92,255,0.12)', 'rgba(124,92,255,0.6)') +
     svgText(255, 62, 'builder(ctx, opts)', '#e8eefb', 12) +
-    svgText(255, 80, 'jn.box / cyl / beam', '#93a4c3', 10) +
+    svgText(255, 80, 'BasicBuilder.box / cyl / beam', '#93a4c3', 10) +
     svgText(255, 94, 'push/pop 矩阵栈', '#93a4c3', 10) +
     svgBox(360, 40, 150, 62, 'rgba(255,183,3,0.10)', 'rgba(255,183,3,0.55)') +
     svgText(435, 62, 'buckets', '#e8eefb', 12) +
     svgText(435, 80, 'Map&lt;material, geo[]&gt;', '#93a4c3', 10) +
-    svgText(435, 94, 'defCol · decals', '#93a4c3', 10) +
+    svgText(435, 94, 'defaultColors · decals', '#93a4c3', 10) +
     svgBox(540, 40, 200, 62, 'rgba(61,220,151,0.10)', 'rgba(61,220,151,0.55)') +
     svgText(640, 62, 'mergeGeometryParts', '#e8eefb', 12) +
     svgText(640, 80, '→ toMeshGeometry', '#93a4c3', 10) +
@@ -223,7 +223,7 @@
     svgText(380, 168, '旋转 AABB 切成小块', '#93a4c3', 10) +
     svgText(380, 184, '再取世界空间包围盒', '#93a4c3', 10) +
     svgBox(530, 130, 210, 62, 'rgba(61,220,151,0.08)', 'rgba(61,220,151,0.5)') +
-    svgText(635, 152, 'physics.ts', '#e8eefb', 11) +
+    svgText(635, 152, 'port/physics.ts', '#e8eefb', 11) +
     svgText(635, 168, 'AABB · capsule · raycast', '#93a4c3', 10) +
     svgText(635, 184, '0.5 m 导航网格 + A*', '#93a4c3', 10) +
     '<g stroke="#4cc9f0" stroke-width="1.5" fill="none" marker-end="url(#ch20-p-arrow)">' +
@@ -259,7 +259,7 @@
     svgText(675, 80, 'mergeSurfaceGeometries', '#93a4c3', 10) +
     svgText(675, 94, '→ LevelPart[] → &lt;Surface&gt;', '#93a4c3', 10) +
     svgBox(210, 130, 360, 62, 'rgba(255,183,3,0.08)', 'rgba(255,183,3,0.5)') +
-    svgText(390, 152, 'collisionBoxes → physics.ts', '#e8eefb', 11) +
+    svgText(390, 152, 'collisionBoxes → port/physics.ts', '#e8eefb', 11) +
     svgText(390, 168, 'AABB 列表 · capsule mover（3 次墙解析 + 子步进）', '#93a4c3', 10) +
     svgText(390, 184, 'slab raycast · 0.5 m 导航网格 · A* + 拉直', '#93a4c3', 10) +
     '<g stroke="#4cc9f0" stroke-width="1.5" fill="none" marker-end="url(#ch20-l-arrow)">' +
@@ -274,7 +274,7 @@
   // Shader references for T.shaderTabs
   // ---------------------------------------------------------------------------
 
-  var SEA_GLSL300 = `// examples/saltline/src/world/ground/water.ts:89-107 (SEA_VERTEX, complete)
+  var SEA_GLSL300 = `// examples/saltline/src/port/sea.ts:128-145 (SEA_VERTEX, complete)
 #version 300 es
 precision highp float;
 in vec3 a_position;
@@ -293,7 +293,7 @@ void main() {
   gl_Position = u_viewProj * u_model * vec4(transformed, 1.0);
 }
 
-// examples/saltline/src/world/ground/water.ts:236-275 (SEA_FRAGMENT excerpt)
+// examples/saltline/src/port/sea.ts:276-317 (SEA_FRAGMENT excerpt)
   vec2 sxz = vGWorld.xz;
   float sd = length(u_cameraPos - vGWorld); gSDist = sd;
   vec2 slopeA = vec2(0.0), slopeB = vec2(0.0);
@@ -479,7 +479,7 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }`;
 
-  var ASPHALT_GLSL300 = `// examples/saltline/src/world/ground/asphalt.ts:279-380 (APRON_FRAGMENT excerpt)
+  var ASPHALT_GLSL300 = `// examples/saltline/src/port/apron.ts:281-379 (APRON_FRAGMENT excerpt)
   float depth = 0.5 - mk.r + (sn - 0.5) * 0.11 + (d1.g - 0.5) * 0.03 + (grain - 0.5) * 0.012 + groove * 0.04 + crack * 0.02 - paint * 0.01;
   float puddle = smoothstep(0.0, 0.035, depth) * uWetG;                 // mirror weight (~5 cm ramp)
   float deep = smoothstep(0.0, 0.22, depth);                           // 0 at the rim (bed shows) .. 1 a hand deep
@@ -684,7 +684,7 @@ void main() {
   gl_FragColor = vec4(radiance * F0, 1.0);
 }`;
 
-  var RAIN_GLSL300 = `// examples/saltline/src/world/ground/water.ts:426-465 (RAIN_VERTEX, complete)
+  var RAIN_GLSL300 = `// examples/saltline/src/port/sea.ts:484-519 (RAIN_VERTEX, complete)
 #version 300 es
 precision highp float;
 in vec3 a_position;
@@ -721,7 +721,7 @@ void main() {
   gl_Position = kill > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : u_viewProj * u_model * vec4(wp, 1.0);
 }
 
-// examples/saltline/src/world/ground/water.ts:530-570 (SPLASH_VERTEX excerpt)
+// examples/saltline/src/port/sea.ts:594-637 (SPLASH_VERTEX excerpt)
 // Splash uses the same camera-wrapped trick, but snaps to a 4 m grid and
 // reads the puddle mask with textureLod(uMask, muv, 0.0) to decide whether a
 // splash is allowed (puddles) or rare (dry asphalt).`;
@@ -845,7 +845,7 @@ void main() {
   gl_FragColor = vec4(vCol, vA * x * e);
 }`;
 
-  var LAMP_GLSL300 = `// examples/saltline/src/world/backdrop/lamp.tsx:14-38 (LAMP_VERTEX + LAMP_FRAGMENT)
+  var LAMP_GLSL300 = `// examples/saltline/src/port/lamps.tsx:14-39 (LAMP_VERTEX + LAMP_FRAGMENT)
 #version 300 es
 in vec3 a_position;
 in vec3 a_color;
@@ -1026,19 +1026,19 @@ void main() {
 
         '<div class="prose">' +
         '<p>Saltline 是一个用 Rasen（<code>@rasenjs/gfx</code> + <code>@rasenjs/reactive-signals</code> + <code>@rasenjs/dom</code>）写的程序化港口 FPS。它没有外部模型和贴图：海面、湿沥青、天际线、船、吊机、集装箱、叉车、关卡，全部由代码在启动时生成。</p>' +
-        '<p>这一章按<strong>行业标准 → Saltline 实现</strong>的顺序拆解世界构建。每一节先讲通用概念和数学（Gerstner 波、法线求导、PBR 粗糙度、平面反射矩阵、程序化几何合并、实例化/放置），再看 Saltline 在 <code>examples/saltline/src/world/</code> 里做了什么选择。Saltline 只是这些标准的一种实现，不是规则本身。</p>' +
+        '<p>这一章按<strong>行业标准 → Saltline 实现</strong>的顺序拆解世界构建。每一节先讲通用概念和数学（Gerstner 波、法线求导、PBR 粗糙度、平面反射矩阵、程序化几何合并、实例化/放置），再看 Saltline 在 <code>examples/saltline/src/port/</code> 里做了什么选择。Saltline 只是这些标准的一种实现，不是规则本身。</p>' +
         '</div>' +
 
         '<div class="callout tip"><div class="callout-title">术语解释：先认识几个词（后面遇到看不懂的名词可以回来查）</div>' +
         '<p><strong>Gerstner 波</strong>：让水面顶点沿椭圆轨道（Q=1 时为圆）转动的波，波峰尖、波谷宽，比单纯上下起伏的正弦波更像海浪。<strong>法线</strong>：表面朝外的方向，决定光往哪反射。<strong>粗糙度</strong>（roughness）：表面有多“毛”，0 像镜子，1 像粉笔。<strong>菲涅尔</strong>（Fresnel）：视线越贴着水面看，反射越强——斜看湖面反光更明显就是这个效应。<strong>平面反射</strong>（planar reflection）：把场景从“镜子里的相机”再画一遍，贴到地面上。<strong>FBO</strong>（Framebuffer Object，帧缓冲对象）：显卡里的一块离屏画布，可以先画到它上面，再当纹理采样。<strong>AABB</strong>（Axis-Aligned Bounding Box，轴对齐包围盒）：边和坐标轴平行的长方体，碰撞检测最快。<strong>程序化几何</strong>：不用建模软件，直接用代码拼盒子、圆柱等图元。<strong>合并</strong>（merge）：把很多小网格烘成一个大网格，减少 draw call（绘制调用）；<strong>实例化</strong>（instancing）：同一份网格画很多次，每次换一个变换矩阵。</p></div>' +
 
         '<div class="grid-3">' +
-        '<div class="card"><div class="card-tag">ground/</div><h4>地面：海面 + 湿沥青</h4><p>Gerstner 波位移与解析法线、码头墙泡沫、相机包裹的雨丝与溅水；湿沥青用高度场水洼、粗糙度渐变和平面反射。</p><div class="src-ref">src/world/ground/water.ts · asphalt.ts · reflection.ts</div></div>' +
-        '<div class="card"><div class="card-tag">backdrop/</div><h4>远景：天际线、船、吊机、灯</h4><p>程序化图元按材质合并成批次；船体用参数曲面放样；吊机可 remap 后并入远景；灯和鸥用顶点着色器做闪烁/振翅。</p><div class="src-ref">src/world/backdrop/geometry.ts · ships.ts · cranes.ts · sky.ts · lamp.tsx</div></div>' +
-        '<div class="card"><div class="card-tag">props/</div><h4>程序化道具</h4><p>本地几何内核（BufferGeometry 子集）+ builder 累加器 <code>jn</code> + 注册表；每个道具输出按材质合并的 <code>PropPart[]</code>、碰撞盒和贴花。</p><div class="src-ref">src/world/props/geometry.ts · props-geometry.ts · registry.ts · props.ts</div></div>' +
-        '<div class="card"><div class="card-tag">level/</div><h4>关卡构建</h4><p><code>LevelBuilder</code> 把布局函数里的盒子、圆柱、梁、管、道具累加到材质桶，最后合并成 <code>LevelPart[]</code>，同时收集碰撞盒、贴花和可行走金属区域。</p><div class="src-ref">src/world/level/builder.ts · placement.ts · buildings.ts · level.ts</div></div>' +
-        '<div class="card"><div class="card-tag">physics.ts</div><h4>碰撞与导航</h4><p>AABB 列表、胶囊体移动（3 次墙解析 + 子步进）、slab raycast、0.5 m 导航网格 + A* 与拉直。渲染几何和碰撞数据来自同一份布局代码，但走两条独立通道。</p><div class="src-ref">src/world/physics.ts</div></div>' +
-        '<div class="card"><div class="card-tag">标准 vs 实现</div><h4>读源码的心态</h4><p>Gerstner 波、GGX、Schlick 菲涅尔、平面反射矩阵、mipmap LOD、AABB 都是通用技术；Saltline 的具体参数、命名（如把波数叫 <code>freq</code>）和取舍只是它的实现。</p><div class="src-ref">examples/saltline/src/world/</div></div>' +
+        '<div class="card"><div class="card-tag">port/</div><h4>地面：海面 + 湿沥青</h4><p>Gerstner 波位移与解析法线、码头墙泡沫、相机包裹的雨丝与溅水；湿沥青用高度场水洼、粗糙度渐变和平面反射。</p><div class="src-ref">src/port/sea.ts · apron.ts · reflection.ts · ground-geometry.ts · Ground.tsx</div></div>' +
+        '<div class="card"><div class="card-tag">port/</div><h4>远景：天际线、船、吊机、灯</h4><p>程序化图元按材质合并成批次；船体用参数曲面放样；吊机可 remap 后并入远景；灯和鸥用顶点着色器做闪烁/振翅。</p><div class="src-ref">src/port/backdrop-geometry.ts · backdrop.ts · ships.ts · cranes.ts · skyline.ts · lamps.tsx · Backdrop.tsx</div></div>' +
+        '<div class="card"><div class="card-tag">port/</div><h4>程序化道具</h4><p>本地几何内核（BufferGeometry 子集）+ builder 累加器 <code>BasicBuilder</code> + 注册表；每个道具输出按材质合并的 <code>PropPart[]</code>、碰撞盒和贴花。</p><div class="src-ref">src/port/props/geometry.ts · props-geometry.ts · detail-geometry.ts · registry.ts · context.ts · props.ts</div></div>' +
+        '<div class="card"><div class="card-tag">port/</div><h4>关卡构建</h4><p><code>LevelBuilder</code> 把布局函数里的盒子、圆柱、梁、管、道具累加到材质桶，最后合并成 <code>LevelPart[]</code>，同时收集碰撞盒、贴花和可行走金属区域。</p><div class="src-ref">src/port/builder.ts · placement.ts · buildings.ts · level.ts</div></div>' +
+        '<div class="card"><div class="card-tag">physics.ts</div><h4>碰撞与导航</h4><p>AABB 列表、胶囊体移动（3 次墙解析 + 子步进）、slab raycast、0.5 m 导航网格 + A* 与拉直。渲染几何和碰撞数据来自同一份布局代码，但走两条独立通道。</p><div class="src-ref">src/port/physics.ts</div></div>' +
+        '<div class="card"><div class="card-tag">标准 vs 实现</div><h4>读源码的心态</h4><p>Gerstner 波、GGX、Schlick 菲涅尔、平面反射矩阵、mipmap LOD、AABB 都是通用技术；Saltline 的具体参数、命名（如把波数叫 <code>frequency</code>）和取舍只是它的实现。</p><div class="src-ref">examples/saltline/src/port/</div></div>' +
         '</div>' +
 
         // =====================================================================
@@ -1063,9 +1063,9 @@ void main() {
         '<div class="diagram-caption">Gerstner 波：顶点沿椭圆轨道运动（水平半轴 Q·A，竖直半轴 A；Q=1 时为圆）；水平位移 Q·A·cos θ 让波峰变尖；法线由解析斜率（含 J 分母）得到</div></div>' +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的实现：</strong><code>water.ts</code> 用 <code>makeWaves()</code> 把「方向 x/z、周期、振幅」转成 <code>{ x, z, amp, freq, omega }</code>。注意这里的 <code>freq</code> 实际是波数 k = 2π/period，<code>omega = √(9.81 · freq)</code> 就是深水色散关系。它定义了两组波：<code>B1</code> 是 4 个主波（周期 9.5 s 到 2 s，振幅 0.06 到 0.016 m），<code>Db</code> 是 7 个近处细节波（周期 1.31 s 到 0.21 s）。</p>' +
-        '<p>顶点着色器里，<code>SEA_DISPLACE_GLSL</code> 由 <code>B1</code> 在构建时生成：每个波做一次 <code>sin</code> 竖直位移和 <code>cos</code> 水平位移，水平系数固定为 <code>amp * 0.6</code>（相当于 Q = 0.6）。片元着色器里，<code>SEA_SLOPE_A_GLSL</code> 和 <code>SEA_SLOPE_B_GLSL</code> 用同样的相位算解析斜率，再叠加三张滚动法线贴图的细节，最后 <code>N = normalize(vec3(-gNxz.x, 1.0, -gNxz.y))</code>。这里的斜率省略了上面公式里的 <code>/ J</code>——这是实时着色器常用的近似（省一次除法，也避免 J→0 时法线爆炸）；本章的侧视演示则保留 <code>/ J</code> 来展示波峰挤压。</p>' +
-        '<p>海面网格不是均匀的：<code>createSeaGeometry()</code> 用 <code>gv(start, end, step, growth, maxStep)</code> 生成<strong>变密度网格</strong>——靠近码头（x = 27.5）步长 0.75 m，向外按 1.075 倍增长，最远到 880 m，最大步长 120 m。远处顶点稀疏，省顶点也省片元；近处足够密，能表现短波。位移幅度还用 <code>vSAmp = 1 - smoothstep(50, 220, distance(swp.xz, vec2(30, 0)))</code> 在远处衰减到 0，避免远海网格太稀时出现锯齿。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>sea.ts</code> 用 <code>makeWaves()</code> 把「方向 x/z、周期、振幅」转成 <code>{ dirX, dirZ, amplitude, frequency, angularFrequency }</code>。注意这里的 <code>frequency</code> 实际是波数 k = 2π/period，<code>angularFrequency = √(9.81 · frequency)</code> 就是深水色散关系。它定义了两组波：<code>SWELL_WAVES</code> 是 4 个主波（周期 9.5 s 到 2 s，振幅 0.06 到 0.016 m），<code>DETAIL_WAVES</code> 是 7 个近处细节波（周期 1.31 s 到 0.21 s）。</p>' +
+        '<p>顶点着色器里，<code>SEA_DISPLACE_GLSL</code> 由 <code>SWELL_WAVES</code> 在构建时生成：每个波做一次 <code>sin</code> 竖直位移和 <code>cos</code> 水平位移，水平系数固定为 <code>amplitude * 0.6</code>（相当于 Q = 0.6）。片元着色器里，<code>SEA_SLOPE_A_GLSL</code> 和 <code>SEA_SLOPE_B_GLSL</code> 用同样的相位算解析斜率，再叠加三张滚动法线贴图的细节，最后 <code>N = normalize(vec3(-gNxz.x, 1.0, -gNxz.y))</code>。这里的斜率省略了上面公式里的 <code>/ J</code>——这是实时着色器常用的近似（省一次除法，也避免 J→0 时法线爆炸）；本章的侧视演示则保留 <code>/ J</code> 来展示波峰挤压。</p>' +
+        '<p>海面网格不是均匀的：<code>createSeaGeometry()</code> 用 <code>growPositions(start, end, step, growth, maxStep)</code> 生成<strong>变密度网格</strong>——靠近码头（x = 27.5）步长 0.75 m，向外按 1.075 倍增长，最远到 880 m，最大步长 120 m。远处顶点稀疏，省顶点也省片元；近处足够密，能表现短波。位移幅度还用 <code>vSAmp = 1 - smoothstep(50, 220, distance(swp.xz, vec2(30, 0)))</code> 在远处衰减到 0，避免远海网格太稀时出现锯齿。</p>' +
         '</div>' +
 
         '<div class="prose">' +
@@ -1076,50 +1076,67 @@ void main() {
           'function makeWaves(\n' +
           '  defs: ReadonlyArray<readonly [number, number, number, number]>\n' +
           '): Wave[] {\n' +
-          '  return defs.map(([x, z, period, amp]) => {\n' +
-          '    const len = Math.hypot(x, z)\n' +
-          '    const nx = x / len\n' +
-          '    const nz = z / len\n' +
-          '    const freq = (2 * Math.PI) / period\n' +
-          '    const omega = Math.sqrt(9.81 * freq)\n' +
-          '    return { x: nx, z: nz, amp, freq, omega }\n' +
+          '  return defs.map(([x, z, period, amplitude]) => {\n' +
+          '    const length = Math.hypot(x, z)\n' +
+          '    const dirX = x / length\n' +
+          '    const dirZ = z / length\n' +
+          '    const frequency = (2 * Math.PI) / period\n' +
+          '    const angularFrequency = Math.sqrt(9.81 * frequency)\n' +
+          '    return { dirX, dirZ, amplitude, frequency, angularFrequency }\n' +
           '  })\n' +
           '}\n\n' +
-          'const B1 = makeWaves([\n' +
+          'const SWELL_WAVES = makeWaves([\n' +
           '  [-0.92, 0.39, 9.5, 0.06],\n' +
           '  [-0.75, -0.66, 5.7, 0.04],\n' +
           '  [-0.99, 0.12, 3.3, 0.026],\n' +
           '  [-0.5, 0.87, 2, 0.016],\n' +
+          '])\n\n' +
+          'const DETAIL_WAVES = makeWaves([\n' +
+          '  [-0.8, 0.6, 1.31, 0.02],\n' +
+          '  [-0.95, -0.31, 0.83, 0.014],\n' +
+          '  [-0.35, -0.94, 0.57, 0.01],\n' +
+          '  [-0.6, 0.8, 0.39, 0.007],\n' +
+          '  [-1, 0.05, 0.27, 0.005],\n' +
+          '  [0.3, 0.95, 0.47, 0.006],\n' +
+          '  [-0.86, -0.51, 0.21, 0.0035],\n' +
           '])',
-          { file: 'examples/saltline/src/world/ground/water.ts', lines: '32-50', title: 'makeWaves / B1' }
+          { file: 'examples/saltline/src/port/sea.ts', lines: '43-73', title: 'makeWaves / SWELL_WAVES / DETAIL_WAVES' }
         ) +
 
         T.code(
-          'const SEA_DISPLACE_GLSL = B1.map(\n' +
-          '  (w) =>\n' +
-          '    `  { float ph = ${fi(w.freq)} * dot(vec2(${fi(w.x)}, ${fi(w.z)}), swp.xz) - ${fi(w.omega)} * uTime; sdisp.y += ${fi(w.amp)} * sin(ph); sdisp.xz += vec2(${fi(w.x)}, ${fi(w.z)}) * (${fi(w.amp * 0.6)} * cos(ph)); }`\n' +
+          'const SEA_DISPLACE_GLSL = SWELL_WAVES.map(\n' +
+          '  (wave) =>\n' +
+          '    `  { float ph = ${formatFloat(wave.frequency)} * dot(vec2(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}), swp.xz) - ${formatFloat(wave.angularFrequency)} * uTime; sdisp.y += ${formatFloat(wave.amplitude)} * sin(ph); sdisp.xz += vec2(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}) * (${formatFloat(wave.amplitude * 0.6)} * cos(ph)); }`\n' +
           ').join(\'\\n\')\n\n' +
-          'const SEA_SLOPE_A_GLSL = B1.map(\n' +
-          '  (w) =>\n' +
-          '    `  slopeA += vec2(${fi(w.x)}, ${fi(w.z)}) * (${fi(w.amp * w.freq)} * cos(${fi(w.freq)} * dot(vec2(${fi(w.x)}, ${fi(w.z)}), sxz) - ${fi(w.omega)} * uTime));`\n' +
+          'const SEA_SLOPE_A_GLSL = SWELL_WAVES.map(\n' +
+          '  (wave) =>\n' +
+          '    `  slopeA += vec2(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}) * (${formatFloat(wave.amplitude * wave.frequency)} * cos(${formatFloat(wave.frequency)} * dot(vec2(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}), sxz) - ${formatFloat(wave.angularFrequency)} * uTime));`\n' +
+          ').join(\'\\n\')\n\n' +
+          'const SEA_SLOPE_B_GLSL = DETAIL_WAVES.map(\n' +
+          '  (wave) =>\n' +
+          '    `  slopeB += vec2(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}) * (${formatFloat(wave.amplitude * wave.frequency)} * cos(${formatFloat(wave.frequency)} * dot(vec2(${formatFloat(wave.dirX)}, ${formatFloat(wave.dirZ)}), sxz) - ${formatFloat(wave.angularFrequency)} * uTime));`\n' +
           ').join(\'\\n\')',
-          { file: 'examples/saltline/src/world/ground/water.ts', lines: '64-78', title: '构建期生成 GLSL' }
+          { file: 'examples/saltline/src/port/sea.ts', lines: '82-95', title: '构建期生成 GLSL' }
         ) +
 
         '<div class="prose">' +
-        '<p>CPU 侧也有同一套波：<code>seaHeight(x, z, time)</code> 只累加 <code>B1</code> 的竖直位移，并用同样的 <code>smoothstep(50, 220, ...)</code> 衰减。它给玩法逻辑（比如船体起伏、落水判定）提供海面高度，和 GPU 顶点着色器保持一致。</p>' +
+        '<p>CPU 侧也有同一套波：<code>seaHeight(x, z, time)</code> 只累加 <code>SWELL_WAVES</code> 的竖直位移，并用同样的 <code>smoothstep(50, 220, ...)</code> 衰减。它给玩法逻辑（比如船体起伏、落水判定）提供海面高度，和 GPU 顶点着色器保持一致。</p>' +
         '</div>' +
 
         T.code(
           'export function seaHeight(x: number, z: number, time: number): number {\n' +
-          '  const n = 1 - smoothstep(50, 220, Math.hypot(x - 30, z))\n' +
-          '  let s = 0\n' +
-          '  for (const w of B1) {\n' +
-          '    s += w.amp * Math.sin(w.freq * (w.x * x + w.z * z) - w.omega * time)\n' +
+          '  const waveEnvelope = 1 - smoothstep(50, 220, Math.hypot(x - 30, z))\n' +
+          '  let height = 0\n' +
+          '  for (const wave of SWELL_WAVES) {\n' +
+          '    height +=\n' +
+          '      wave.amplitude *\n' +
+          '      Math.sin(\n' +
+          '        wave.frequency * (wave.dirX * x + wave.dirZ * z) - wave.angularFrequency * time\n' +
+          '      )\n' +
           '  }\n' +
-          '  return WORLD_BOUNDS.seaY + s * n\n' +
+          '  return WORLD_BOUNDS.seaY + height * waveEnvelope\n' +
           '}',
-          { file: 'examples/saltline/src/world/ground/water.ts', lines: '80-88', title: 'seaHeight' }
+          { file: 'examples/saltline/src/port/sea.ts', lines: '113-125', title: 'seaHeight' }
         ) +
 
         '<div class="prose">' +
@@ -1137,11 +1154,11 @@ void main() {
           '  float band = 1.0 - smoothstep(0.0, 0.2 + fn2.g * fn2.g * 2.2, de);\n' +
           '  float foam = clamp(band * smoothstep(0.5, 0.68, fn.a * 0.55 + fn.r * 0.25 + fn2.g * 0.3 + band * 0.2), 0.0, 1.0) * step(-0.3, de);\n' +
           '  float scum = (1.0 - smoothstep(0.0, 5.0, de)) * smoothstep(0.4, 0.7, fn2.g);',
-          { file: 'examples/saltline/src/world/ground/water.ts', lines: '247-258', title: '泡沫与浮沫' }
+          { file: 'examples/saltline/src/port/sea.ts', lines: '286-295', title: '泡沫与浮沫' }
         ) +
 
         '<div class="prose">' +
-        '<p><strong>雨与溅水：</strong>雨丝不是 CPU 粒子，而是一张静态四边形列表（<code>createRainGeometry(9000 * rainScale, rng)</code>），每个顶点带一个随机种子 <code>a_color</code>。顶点着色器把种子映射到 26×15×26 m 的盒子里的初始位置，加上速度乘时间，再用 <code>mod</code> 把位置<strong>包裹到相机周围</strong>：</p>' +
+        '<p><strong>雨与溅水：</strong>雨丝不是 CPU 粒子，而是一张静态四边形列表（<code>createRainGeometry(Math.round(9000 * rainScale), rng.fork())</code>，<code>rainScale</code> 来自质量预设的 <code>rain</code> 且下限 0.15），每个顶点带一个随机种子 <code>a_color</code>。顶点着色器把种子映射到 26×15×26 m 的盒子里的初始位置，加上速度乘时间，再用 <code>mod</code> 把位置<strong>包裹到相机周围</strong>：</p>' +
         '</div>' +
 
         '<div class="formula">' +
@@ -1158,7 +1175,7 @@ void main() {
           '  float kill = 0.0;\n' +
           '  if (fract(a_color.w * 7.13 + a_color.x) > uRain) kill = 1.0;\n' +
           '  if (p.y < (p.x > 30.0 ? -1.6 : 0.0)) kill = 1.0;',
-          { file: 'examples/saltline/src/world/ground/water.ts', lines: '439-446', title: 'RAIN_VERTEX 相机包裹' }
+          { file: 'examples/saltline/src/port/sea.ts', lines: '499-506', title: 'RAIN_VERTEX 相机包裹' }
         ) +
 
         '<div class="prose">' +
@@ -1195,22 +1212,22 @@ void main() {
 
         T.shaderTabs({
           title: '海面着色器：Gerstner 位移 + 解析法线 + 泡沫',
-          file: 'examples/saltline/src/world/ground/water.ts',
+          file: 'examples/saltline/src/port/sea.ts',
           webgpu: SEA_WGSL,
           webgl2: SEA_GLSL300,
           webgl1: SEA_GLSL100,
-          note: '<strong>WebGL2 标签：</strong>是 <code>water.ts</code> 的真实节选（<code>SEA_VERTEX</code> 完整，<code>SEA_FRAGMENT</code> 节选斜率/泡沫/法线部分）。Saltline 的着色器是 GLSL ES 3.00，依赖 <code>texture()</code>、<code>textureLod()</code> 和 <code>fwidth()</code> 等 WebGL2 特性。<br>' +
+          note: '<strong>WebGL2 标签：</strong>是 <code>port/sea.ts</code> 的真实节选（<code>SEA_VERTEX</code> 完整，<code>SEA_FRAGMENT</code> 节选斜率/泡沫/法线部分）。Saltline 的着色器是 GLSL ES 3.00，海面片元使用 <code>texture()</code>；溅水顶点着色器还用了 <code>textureLod()</code>（湿沥青片元则使用 <code>fwidth()</code>），这些都需要 WebGL2 特性。<br>' +
             '<strong>WebGL1 回退：</strong>海面本身只用 <code>texture2D</code> 和解析斜率，可以完整移植到 GLSL ES 1.00（见 WebGL1 标签）；但 Saltline 的溅水着色器在顶点着色器里用了 <code>textureLod(uMask, muv, 0.0)</code>，WebGL1 顶点着色器没有 <code>textureLod</code>，需要改用 <code>texture2DLod</code>（GLSL ES 1.00 顶点着色器内置）或 <code>texture2D</code>。<br>' +
             '<strong>WebGPU 差异：</strong>WGSL 用 <code>@location</code> 代替 <code>in/out</code>，uniform 必须放进 16 字节对齐的结构体 + bind group；<code>textureSampleLevel</code> 对应 <code>textureLod</code>；WGSL 的 <code>smoothstep</code> 要求 low &lt; high，Saltline 里 <code>smoothstep(1.0, 0.55, y)</code> 这种反向写法要改写成 <code>1.0 - smoothstep(0.55, 1.0, y)</code>；WGSL 的 <code>%</code> 是截断余数，不是 GLSL 的 <code>mod</code>，包裹要用 <code>floor</code>。',
         }) +
 
         T.shaderTabs({
           title: '雨丝着色器：相机包裹 + 屏幕空间宽度',
-          file: 'examples/saltline/src/world/ground/water.ts',
+          file: 'examples/saltline/src/port/sea.ts',
           webgpu: RAIN_WGSL,
           webgl2: RAIN_GLSL300,
           webgl1: RAIN_GLSL100,
-          note: '<strong>WebGL2 标签：</strong>是 <code>RAIN_VERTEX</code> 的真实节选（完整顶点着色器 + 溅水说明）。<br>' +
+          note: '<strong>WebGL2 标签：</strong>是 <code>port/sea.ts</code> 的 <code>RAIN_VERTEX</code> 真实节选（完整顶点着色器 + 溅水说明；完整 GLSL 还包含带 ACES/sRGB 输出的片元着色器）。<br>' +
             '<strong>WebGL1 回退：</strong>雨丝只用 <code>attribute/varying</code> 和 <code>mod</code>，GLSL ES 1.00 可直接运行（见 WebGL1 标签）；溅水需要把 <code>textureLod(uMask, muv, 0.0)</code> 换成 <code>texture2D(uMask, muv)</code>。<br>' +
             '<strong>WebGPU 差异：</strong>WGSL 没有 <code>mod</code>，用 <code>rel - box * floor(rel / box)</code> 实现 GLSL 的 <code>mod</code>；<code>select(f, t, cond)</code> 对应三元运算符；<code>smoothstep</code> 同样要求 low &lt; high；顶点属性用 <code>@location</code> 声明，uniform 用结构体 + bind group。',
         }) +
@@ -1233,11 +1250,12 @@ void main() {
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的实现：</strong><code>asphalt.ts</code> 的 <code>APRON_FRAGMENT</code> 把整个湿沥青表面写成一个自包含的 GLSL ES 3.00 片元着色器。它采样四类数据：</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>apron.ts</code> 的 <code>APRON_FRAGMENT</code> 把整个湿沥青表面写成一个自包含的 GLSL ES 3.00 片元着色器。它采样六张纹理：</p>' +
         '<ul>' +
-        '<li><strong>唯一遮罩 <code>uMask</code></strong>（80×80 m，<code>MASK_RECT</code>）：R 通道是水洼高度，G 是湿度/干燥度，B 是油污，A 是磨损。CPU 侧 <code>generateMask()</code> 用 26 个椭圆水洼 <code>PUDDLE_SPOTS</code> 加 fbm 噪声生成。</li>' +
+        '<li><strong>唯一遮罩 <code>uMask</code></strong>（80×80 m，<code>MASK_RECT</code>）：R 通道是水洼高度，G 是湿度/干燥度，B 是油污，A 是磨损。CPU 侧 <code>generateMask()</code> 用 26 个椭圆水洼 <code>PUDDLE_SPOTS</code>、fbm、排水槽与码头边缘干堤生成。</li>' +
         '<li><strong>平铺细节 <code>uDetail</code> / <code>uDetailN</code></strong>：颗粒、裂缝、法线扰动。</li>' +
         '<li><strong>标线画布 <code>uMarks</code></strong>：黄色/白色停车线、斑马线，带磨损和剥落。</li>' +
+        '<li><strong>噪声纹理 <code>uNoise</code></strong>：用于程序化噪声采样。</li>' +
         '<li><strong>反射纹理 <code>uRefl</code></strong>：平面反射预通道的输出（见下一节）。</li>' +
         '</ul>' +
         '<p>水洼不是二值开关，而是一条连续渐变：<code>depth</code> 从负到正依次经过 damp（潮湿）→ soak（浸透）→ puddle（积水）。<code>puddle</code> 是镜面权重，<code>deep</code> 控制水底颜色变暗，<code>soak</code> 把粗糙度压到 0.2，<code>film</code> 是薄水膜。法线扰动在积水处被 <code>1 - puddle</code> 压掉，所以水洼表面几乎平整；雨滴涟漪 <code>gRipple()</code> 只在近处、有水的地方叠加。</p>' +
@@ -1266,12 +1284,12 @@ void main() {
           '  rough = mix(rough, 0.13, film * 0.8);\n' +
           '  rough += smoothstep(10.0, 80.0, gDist) * 0.04;\n' +
           '  rough = mix(clamp(rough, 0.1, 1.0), 0.055, puddle);',
-          { file: 'examples/saltline/src/world/ground/asphalt.ts', lines: '279-299', title: '水洼与粗糙度渐变' }
+          { file: 'examples/saltline/src/port/apron.ts', lines: '281-301', title: '水洼与粗糙度渐变' }
         ) +
 
         '<div class="prose">' +
         '<p>反射部分：<code>uReflMatrix</code> 把镜面上的世界点 <code>(x, 0, z)</code> 投影到反射纹理的 UV；<code>tilt</code> 用表面斜率做一点偏移（被 clamp 到 ±0.12），让水洼边缘的反射轻微扭曲；<code>lod</code> 由粗糙度决定——水洼用 <code>lodP</code>（接近 0，清晰），潮湿沥青用 <code>lodD</code>（2–7.5，模糊），并沿竖直方向做 3 次采样拉伸，模拟粗糙表面的拉长反射。最后用 <code>DFGApprox</code>（split-sum 环境 BRDF 的近似）把反射辐射度乘上 <code>F0 * fab.x + fab.y</code>。</p>' +
-        '<p>注意 <code>asphalt.ts</code> 文件头注释说「用解析天空反射替代渲染目标反射」，但 <code>reflection.ts</code> 现在通过 <code>renderer.setPrePass()</code> 安装了平面反射预通道；着色器里 <code>pw = mix(..., 1.0, max(gPuddle, gSoak)) * uReflOn</code> 在解析天空 <code>skyRefl()</code> 和平面反射 <code>pr</code> 之间混合。当 <code>uReflOn = 0</code>（关闭反射、质量档位为 0 或预通道未激活）时，回退到解析天空。</p>' +
+        '<p>注意 <code>apron.ts</code> 文件头注释说「用解析天空反射替代渲染目标反射」，但 <code>reflection.ts</code> 现在通过 <code>renderer.setPrePass()</code> 安装了平面反射预通道；着色器里 <code>pw = mix(..., 1.0, max(gPuddle, gSoak)) * uReflOn</code> 在解析天空 <code>skyRefl()</code> 和平面反射 <code>pr</code> 之间混合。当 <code>uReflOn = 0</code>（<code>groundReflection.active</code> 为 false、<code>state.reflections</code> 关闭、质量档位 <code>planar</code> 为 0 或预通道未激活）时，回退到解析天空。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是镜面世界点 <code>vGWorld</code>、相机位置和粗糙度；先用 <code>uReflMatrix</code> 把镜面点投影成反射纹理坐标 <code>ruv</code>，再按表面斜率加一点 <code>tilt</code> 扭曲；然后根据粗糙度算 mipmap 级别 <code>lod</code>，沿竖直方向采样 3 次取平均（模拟粗糙表面的拉长模糊）；最后用 <code>DFGApprox</code> 算菲涅尔权重，把反射辐射度 <code>pr</code> 和解析天空 <code>envRad</code> 按 <code>pw</code> 混合。</p>' +
         '</div>' +
 
@@ -1303,7 +1321,7 @@ void main() {
           '  vec3 envRad = skyRefl(reflect(-V, N), gRough, shadow) * uEnvIntensity;\n' +
           '  vec3 radiance = mix(envRad, pr, pw);\n' +
           '  vec3 envSpec = radiance * FssEss;',
-          { file: 'examples/saltline/src/world/ground/asphalt.ts', lines: '344-378', title: '平面反射采样与 LOD' }
+          { file: 'examples/saltline/src/port/apron.ts', lines: '347-379', title: '平面反射采样与 LOD' }
         ) +
 
         '<div class="demo">' +
@@ -1322,7 +1340,7 @@ void main() {
 
         T.shaderTabs({
           title: '湿沥青着色器：水洼遮罩 + 粗糙度 LOD 反射',
-          file: 'examples/saltline/src/world/ground/asphalt.ts',
+          file: 'examples/saltline/src/port/apron.ts',
           webgpu: ASPHALT_WGSL,
           webgl2: ASPHALT_GLSL300,
           webgl1: ASPHALT_GLSL100,
@@ -1362,23 +1380,27 @@ void main() {
         '<ul>' +
         '<li><strong>镜像相机：</strong>从 <code>view</code> 矩阵反推出相机位置 <code>(camX, camY, camZ)</code> 和前向/上方向，然后用 <code>lookAtInto(mirrorView, camX, -camY, camZ, camX + fwdX, -camY - fwdY, camZ + fwdZ, upX, -upY, upZ)</code> 构造镜像视图矩阵。</li>' +
         '<li><strong>反射矩阵：</strong><code>BIAS</code> 是 4×4 矩阵，对角线 0.5、平移 (0.5, 0.5, 0.5)；<code>reflMatrix = BIAS · mirrorProj · mirrorView</code>。注意它在斜裁剪<strong>之前</strong>计算，和原版一致。</li>' +
-        '<li><strong>斜裁剪：</strong>在镜像视图空间里取平面 y = −0.01 上一点和法线，算出平面方程，再用 Lengyel 公式修改 <code>mirrorProj</code> 的第三行（<code>pm[2], pm[6], pm[10], pm[14]</code>）。</li>' +
-        '<li><strong>渲染目标：</strong><code>createTarget()</code> 创建 <code>RGBA16F</code>（不支持浮点颜色缓冲时回退 <code>RGBA8</code>）颜色纹理 + <code>DEPTH_COMPONENT24</code> 深度 renderbuffer；纹理过滤是 <code>LINEAR_MIPMAP_LINEAR</code>，每帧渲染后 <code>gl.generateMipmap()</code>。</li>' +
-        '<li><strong>性能：</strong>每两帧更新一次（<code>(frame++ &amp; 1) === 1</code> 时跳过），跳过的帧复用上一帧的纹理和矩阵，代价是水洼反射有一帧延迟；分辨率按质量档位 <code>planar</code> 缩放并对齐到 16/8 的倍数。</li>' +
-        '<li><strong>过滤：</strong>带 <code>reflectionHidden</code> 的绘制（地面、雨、溅水）不进入反射 Pass，避免地面反射自己；带 <code>reflectionSource</code> 的绘制用来判断场景里是否有可反射的东西。</li>' +
+        '<li><strong>斜裁剪：</strong>在镜像视图空间里取平面 y = −0.01 上一点和法线，算出平面方程，再用 Lengyel 公式修改 <code>mirrorProj</code> 的第三列（<code>projectionSource[2], [6], [10], [14]</code>）。</li>' +
+        '<li><strong>渲染目标：</strong><code>renderer.createPostTarget({ width, height, format: \'rgba16f\', filter: \'linear\', mipmaps: true })</code> 创建带 mipmap 的 HDR 目标（颜色/深度附件由 gfx 渲染器管理）；用 <code>renderer.renderMaterialDrawsTo(filteredDraws, mirrorView, mirrorProj, target, width, height)</code> 渲染，再调用 <code>renderer.generateMipmap(target)</code> 生成模糊层级。渲染期间临时把 <code>surfaceEnv.tonemap</code> 设为 0，结束后恢复。</li>' +
+        '<li><strong>性能：</strong>每两帧更新一次（<code>(frame++ &amp; 1) === 1</code> 时跳过），跳过的帧复用上一帧的纹理和矩阵，代价是水洼反射有一帧延迟；分辨率按质量档位 <code>planar</code>（来自 <code>getGroundAssets().quality</code>）缩放并对齐到 16/8 的倍数。若 <code>groundReflection.enabled</code> 关闭、没有任何 <code>reflectionSource</code> 绘制、<code>planar &lt;= 0</code> 或相机太低（<code>camY &lt; 0.03</code>），预通道会直接跳过并置 <code>active = false</code>。</li>' +
+        '<li><strong>过滤与状态：</strong>带 <code>reflectionHidden</code> 的绘制（地面、雨、溅水）不进入反射 Pass，避免地面反射自己；带 <code>reflectionSource</code> 的绘制用来判断场景里是否有可反射的东西。结果写进单例 <code>groundReflection</code>（<code>texture</code>、<code>matrix</code>、<code>scale</code>、<code>lod = log2(height / 270)</code>、<code>active</code>），湿沥青 uniform 从它读取，并在 <code>active &amp;&amp; state.reflections &amp;&amp; planar &gt; 0</code> 时才把 <code>uReflOn</code> 设为 1。</li>' +
         '</ul>' +
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是当前帧的 <code>world</code> / <code>view</code> / <code>projection</code> 矩阵；第一步从 <code>world</code> 取出相机位置、前向和上方向，把 y 取反后 <code>lookAtInto</code> 得到镜像视图矩阵 <code>mirrorView</code>；第二步 <code>BIAS · mirrorProj · mirrorView</code> 得到反射矩阵 <code>reflMatrix</code>；第三步用 Lengyel 公式改写 <code>mirrorProj</code> 的第三行，把近裁剪面斜着贴到 y = −0.01 的镜面上。输出是镜像视图矩阵、反射矩阵和改过的投影矩阵。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是当前帧的 <code>view</code> / <code>projection</code> 矩阵；代码先从 <code>view</code> 矩阵反推出相机位置 <code>camX/camY/camZ</code>，再把 <code>view</code> 求逆得到相机世界朝向，把前向/上的 y 分量取反后 <code>lookAtInto</code> 得到镜像视图矩阵 <code>mirrorView</code>；第二步 <code>BIAS · mirrorProj · mirrorView</code> 得到反射矩阵 <code>reflMatrix</code>；第三步用 Lengyel 公式改写 <code>mirrorProj</code> 的第三列，把近裁剪面斜着贴到 y = −0.01 的镜面上。输出是镜像视图矩阵、反射矩阵和改过的投影矩阵。</p>' +
         '</div>' +
 
         T.code(
-          '    // 1) Mirror the camera across the y = 0 plane.\n' +
+          '    // Mirror the camera across the y = 0 plane (the original\'s `zb`).\n' +
           '    invertInto(world, view)\n' +
-          '    const wm = world.source\n' +
-          '    const fwdX = -wm[8], fwdY = -wm[9], fwdZ = -wm[10]\n' +
-          '    const upX = wm[4], upY = wm[5], upZ = wm[6]\n' +
+          '    const worldSource = world.source\n' +
+          '    const fwdX = -worldSource[8]\n' +
+          '    const fwdY = -worldSource[9]\n' +
+          '    const fwdZ = -worldSource[10]\n' +
+          '    const upX = worldSource[4]\n' +
+          '    const upY = worldSource[5]\n' +
+          '    const upZ = worldSource[6]\n' +
           '    lookAtInto(\n' +
           '      mirrorView,\n' +
           '      camX, -camY, camZ,\n' +
@@ -1386,57 +1408,65 @@ void main() {
           '      upX, -upY, upZ\n' +
           '    )\n' +
           '    mirrorProj.source.set(projection.source)\n\n' +
-          '    // 2) Reflection matrix uses the unmodified projection.\n' +
+          '    // Reflection matrix uses the unmodified projection.\n' +
           '    multiplyInto(biasProj, BIAS, mirrorProj)\n' +
           '    multiplyInto(reflMatrix, biasProj, mirrorView)\n\n' +
-          '    // 3) Oblique near-plane clip at y = -0.01 (Lengyel).\n' +
-          '    const pm = mirrorProj.source\n' +
-          '    const mv = mirrorView.source\n' +
-          '    // ... plane point (mv * -0.01) and normal (mv[4..6]) normalized\n' +
-          '    const constant = -(planePointX * nx + planePointY * ny + planePointZ * nz)\n' +
-          '    const u0 = nx, u1 = ny, u2 = nz, u3 = constant\n' +
-          '    const h0 = (Math.sign(u0) + pm[8]) / pm[0]\n' +
-          '    const h1 = (Math.sign(u1) + pm[9]) / pm[5]\n' +
-          '    const h2 = -1\n' +
-          '    const h3 = (1 + pm[10]) / pm[14]\n' +
-          '    const scale = 2 / (u0 * h0 + u1 * h1 + u2 * h2 + u3 * h3)\n' +
-          '    pm[2] = u0 * scale\n' +
-          '    pm[6] = u1 * scale\n' +
-          '    pm[10] = u2 * scale + 1\n' +
-          '    pm[14] = u3 * scale',
-          { file: 'examples/saltline/src/world/ground/reflection.ts', lines: '261-310', title: '镜像相机与斜裁剪（节选）' }
+          '    // Oblique near-plane clip at y = -0.01 (Lengyel).\n' +
+          '    const projectionSource = mirrorProj.source\n' +
+          '    const mirrorViewSource = mirrorView.source\n' +
+          '    const planePointX = mirrorViewSource[4] * -0.01 + mirrorViewSource[12]\n' +
+          '    const planePointY = mirrorViewSource[5] * -0.01 + mirrorViewSource[13]\n' +
+          '    const planePointZ = mirrorViewSource[6] * -0.01 + mirrorViewSource[14]\n' +
+          '    // ... normalize plane normal (mirrorViewSource[4..6]) -> planeNx, planeNy, planeNz\n' +
+          '    const planeConstant = -(planePointX * planeNx + planePointY * planeNy + planePointZ * planeNz)\n' +
+          '    const clipU0 = planeNx, clipU1 = planeNy, clipU2 = planeNz, clipU3 = planeConstant\n' +
+          '    const clipH0 = (Math.sign(clipU0) + projectionSource[8]) / projectionSource[0]\n' +
+          '    const clipH1 = (Math.sign(clipU1) + projectionSource[9]) / projectionSource[5]\n' +
+          '    const clipH2 = -1\n' +
+          '    const clipH3 = (1 + projectionSource[10]) / projectionSource[14]\n' +
+          '    const clipDot = clipU0 * clipH0 + clipU1 * clipH1 + clipU2 * clipH2 + clipU3 * clipH3\n' +
+          '    const clipScale = 2 / clipDot\n' +
+          '    projectionSource[2] = clipU0 * clipScale\n' +
+          '    projectionSource[6] = clipU1 * clipScale\n' +
+          '    projectionSource[10] = clipU2 * clipScale + 1\n' +
+          '    projectionSource[14] = clipU3 * clipScale',
+          { file: 'examples/saltline/src/port/reflection.ts', lines: '226-276', title: '镜像相机与斜裁剪（节选）' }
         ) +
 
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是宽高；先检查显卡是否支持浮点颜色缓冲（<code>EXT_color_buffer_float</code>），支持就用 <code>RGBA16F</code>（每个通道 16 位半浮点，能存 HDR 亮度），否则退回 <code>RGBA8</code>。然后创建一张带 mipmap 过滤的颜色纹理、一个 <code>DEPTH_COMPONENT24</code> 深度 renderbuffer（渲染缓冲，只给显卡用、不能采样的内存），把它们挂到同一个 framebuffer 上。输出是一个 <code>ReflectionTarget</code>，后面每帧渲染完调用 <code>generateMipmap</code> 生成模糊层级。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是渲染目标尺寸和镜像相机矩阵；先用 <code>renderer.createPostTarget()</code> 创建一张 <code>rgba16f</code>、线性过滤、开启 mipmap 的离屏目标（尺寸变化时 <code>resize</code>），过滤掉带 <code>reflectionHidden</code> 的绘制后调用 <code>renderer.renderMaterialDrawsTo()</code> 从镜像相机画进目标，再用 <code>renderer.generateMipmap()</code> 生成模糊层级，最后把纹理、矩阵、缩放系数和 LOD 偏置写进 <code>groundReflection</code>。目标生命周期由 <code>installGroundReflection()</code> 返回的 disposer 释放。</p>' +
         '</div>' +
 
         T.code(
-          'function createTarget(gl: WebGL2RenderingContext, width: number, height: number): ReflectionTarget {\n' +
-          '  const floatOk =\n' +
-          '    !!gl.getExtension(\'EXT_color_buffer_float\') || !!gl.getExtension(\'EXT_color_buffer_half_float\')\n' +
-          '  const texture = gl.createTexture()!\n' +
-          '  gl.bindTexture(gl.TEXTURE_2D, texture)\n' +
-          '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)\n' +
-          '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)\n' +
-          '  // ... CLAMP_TO_EDGE wrap on S/T\n' +
-          '  gl.texImage2D(\n' +
-          '    gl.TEXTURE_2D, 0,\n' +
-          '    floatOk ? gl.RGBA16F : gl.RGBA8,\n' +
-          '    width, height, 0, gl.RGBA,\n' +
-          '    floatOk ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null\n' +
-          '  )\n' +
-          '  const depth = gl.createRenderbuffer()!\n' +
-          '  gl.bindRenderbuffer(gl.RENDERBUFFER, depth)\n' +
-          '  gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, width, height)\n' +
-          '  const framebuffer = gl.createFramebuffer()!\n' +
-          '  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)\n' +
-          '  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)\n' +
-          '  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth)\n' +
-          '  // ... unbind framebuffer / texture / renderbuffer\n' +
-          '  return { texture, framebuffer, depth, width, height, float: floatOk }\n' +
-          '}',
-          { file: 'examples/saltline/src/world/ground/reflection.ts', lines: '44-80', title: '反射渲染目标（节选）' }
+          '    const [resW, resH] = renderer.getDrawingBufferSize()\n' +
+          '    const width = Math.max(64, Math.round((resW * planar) / 16) * 16)\n' +
+          '    const height = Math.max(32, Math.round((resH * planar) / 8) * 8)\n' +
+          '    if (!target) {\n' +
+          '      target = renderer.createPostTarget({ width, height, format: \'rgba16f\', filter: \'linear\', mipmaps: true })\n' +
+          '    } else if (target.width !== width || target.height !== height) {\n' +
+          '      target.resize(width, height)\n' +
+          '    }\n\n' +
+          '    filteredDraws.length = 0\n' +
+          '    for (let i = 0; i < draws.length; i++) {\n' +
+          '      const draw = draws[i]\n' +
+          '      // Skip geometry the reflection pass should not see (e.g. the apron itself).\n' +
+          '      if (!draw.reflectionHidden) filteredDraws.push(draw)\n' +
+          '    }\n' +
+          '    const prevTonemap = surfaceEnv.tonemap\n' +
+          '    surfaceEnv.tonemap = 0\n' +
+          '    try {\n' +
+          '      renderer.renderMaterialDrawsTo(filteredDraws, mirrorView, mirrorProj, target, width, height)\n' +
+          '    } finally {\n' +
+          '      surfaceEnv.tonemap = prevTonemap\n' +
+          '    }\n' +
+          '    renderer.generateMipmap(target)\n\n' +
+          '    groundReflection.texture = target.texture\n' +
+          '    groundReflection.matrix.source.set(reflMatrix.source)\n' +
+          '    groundReflection.scale[0] = projection.source[0] * 0.5\n' +
+          '    groundReflection.scale[1] = projection.source[5] * 0.5\n' +
+          '    groundReflection.lod = Math.log2(Math.max(height, 1) / 270)\n' +
+          '    groundReflection.active = true',
+          { file: 'examples/saltline/src/port/reflection.ts', lines: '278-315', title: '反射目标创建与镜像渲染（节选）' }
         ) +
 
         '<div class="demo">' +
@@ -1480,18 +1510,18 @@ void main() {
         '<div class="diagram-caption">Backdrop：图元 → Batch 按材质分桶 → mergeGeoList + triangulateGeo → BuiltBatch；灯走 LampBatch + 顶点着色器</div></div>' +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的实现：</strong><code>backdrop/geometry.ts</code> 是一个小型程序化几何库：</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>port/backdrop-geometry.ts</code> 是一个小型程序化几何库：</p>' +
         '<ul>' +
         '<li><code>beveledBoxGeometry()</code>：3×3×3 分段的倒角盒子，边缘法线朝外，避免硬边；<code>cylinderGeometry()</code>：带世界空间 UV 的圆柱；<code>boxGeo()</code>、<code>cylGeo()</code>、<code>strutGeo()</code>、<code>beamGeo()</code> 是常用封装。</li>' +
         '<li><code>beamGeo(a, b, width, depth, bevel)</code>：在两点之间放一根矩形梁。它先算方向 <code>dir</code>，用 <code>cross(dir, up)</code> 得到 x 轴，再 <code>cross(xAxis, dir)</code> 得到 z 轴，组成基矩阵，把盒子变换过去。</li>' +
         '<li><code>catenary(a, b, sag, n)</code>：悬链线近似，<code>p.y -= sag * 4 * t * (1 - t)</code>，用来做缆绳；<code>railing()</code> 沿折线生成栏杆立柱和横杆。</li>' +
-        '<li><code>Batch</code>：<code>Map&lt;materialKey, { mat, geos }&gt;</code> 按材质分桶；<code>add()</code> 支持 <code>remap</code>（把材质映射到另一个材质并缩放 tint）、<code>minSize</code>（过滤太小的图元）、<code>dz</code>（整体平移）；如果材质需要顶点色而几何没有，就用 <code>hv()</code> 按位置生成锈迹/污渍色。最后 <code>build()</code> 对每个桶做 <code>triangulateGeo(mergeGeoList(geos))</code>，输出 <code>BuiltBatch[]</code>。</li>' +
+        '<li><code>Batch</code>：<code>Map&lt;materialKey, { mat, geos }&gt;</code> 按材质分桶；<code>add()</code> 支持 <code>remap</code>（把材质映射到另一个材质并缩放 tint）、<code>minSize</code>（过滤太小的图元）、<code>zOffset</code>（配合 remap 整体平移）；如果材质需要顶点色而几何没有，就用 <code>tintedNoise()</code> 按位置生成锈迹/污渍色。最后 <code>build()</code> 对每个桶做 <code>triangulateGeo(mergeGeoList(geos))</code>，输出 <code>BuiltBatch[]</code>。</li>' +
         '<li><code>LampBatch</code>：把每个灯的 <code>(period, phase, duty)</code> 打包进 <code>a_normal</code>，颜色放进 <code>a_color</code>，合并成一个 <code>LampGeometry</code>。</li>' +
         '</ul>' +
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是「材质 + 几何 + 可选 tint」；<code>add()</code> 先做 remap（把材质映射成远景材质并缩放颜色）、<code>minSize</code> 过滤和 <code>dz</code> 平移，再按材质 key 把几何塞进 <code>entries</code> 桶里；如果材质需要顶点色而几何没有，就用 <code>hv()</code> 按位置生成锈迹色。输出在 <code>build()</code>：每个桶调用 <code>mergeGeoList</code> 合并、<code>triangulateGeo</code> 三角化，得到 <code>BuiltBatch[]</code>——一个材质一个网格、一次 draw call。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是「材质 + 几何 + 可选 tint」；<code>add()</code> 先做 remap（把材质映射成远景材质并缩放颜色）、<code>minSize</code> 过滤和 <code>zOffset</code> 平移，再按材质 key 把几何塞进 <code>entries</code> 桶里；如果材质需要顶点色而几何没有，就用 <code>tintedNoise(x, y, z, tint)</code> 按位置生成锈迹色。输出在 <code>build()</code>：每个桶调用 <code>mergeGeoList</code> 合并、<code>triangulateGeo</code> 三角化，得到 <code>BuiltBatch[]</code>——一个材质一个网格、一次 draw call。</p>' +
         '</div>' +
 
         T.code(
@@ -1499,7 +1529,7 @@ void main() {
           '  private entries = new Map<string, { mat: MatRef; geos: Geo[] }>()\n' +
           '  tris = 0\n' +
           '  remap: ((mat: MatRef, tint?: RGB) => [MatRef, RGB?] | null) | null = null\n' +
-          '  dz = 0\n' +
+          '  zOffset = 0\n' +
           '  minSize = 0\n\n' +
           '  add(material: MatRef | null | undefined, geo: Geo | Geo[] | null | undefined, tint?: RGB): void {\n' +
           '    if (!material || !geo) return\n' +
@@ -1512,10 +1542,10 @@ void main() {
           '      // ... minSize filter using boundingBox(geo)\n' +
           '      m = mapped[0]\n' +
           '      t = mapped[1]\n' +
-          '      if (this.dz) translateGeo(geo, 0, 0, this.dz)\n' +
+          '      if (this.zOffset) translateGeo(geo, 0, 0, this.zOffset)\n' +
           '    }\n' +
           '    if (m.vertexColors && !geo.vertexColors) {\n' +
-          '      // ... fill per-vertex colors with hv(x, y, z, tint)\n' +
+          '      // ... fill per-vertex colors with tintedNoise(x, y, z, tint)\n' +
           '    }\n' +
           '    let entry = this.entries.get(m.key)\n' +
           '    if (!entry) { entry = { mat: m, geos: [] }; this.entries.set(m.key, entry) }\n' +
@@ -1532,63 +1562,63 @@ void main() {
           '    return out\n' +
           '  }\n' +
           '}',
-          { file: 'examples/saltline/src/world/backdrop/geometry.ts', lines: '1300-1373', title: 'Batch（节选）' }
+          { file: 'examples/saltline/src/port/backdrop-geometry.ts', lines: '1377-1450', title: 'Batch（节选）' }
         ) +
 
         '<div class="prose">' +
-        '<p><strong>船体放样：</strong><code>ships.ts</code> 的 <code>buildShip()</code> 不是用盒子拼船，而是用<strong>参数曲面放样</strong>（lofting：用一个函数把「纵向位置 i、高度 e、左右侧 t」映射成三维表面点）。函数 <code>fn(i, e, t)</code> 把纵向位置 <code>i</code>、高度 <code>e</code>、左右侧 <code>t = ±1</code> 映射到船体表面点：<code>yR(i)</code> 控制首尾翘起，<code>Tf(i)</code> 控制干舷高度，<code>c = sin(l·π/2)^0.72</code> 控制横截面从龙骨到甲板的圆弧过渡。法线 <code>ha()</code> 用相邻采样点的差分叉积得到，再按外侧方向翻转。最后把纵向切片和横向分段组成四边形网格，写入 <code>Batch</code>。</p>' +
-        '<p><strong>看懂这段代码：</strong>输入是三个参数 <code>(i, e, t)</code>；<code>fn</code> 先算船体宽度随高度收窄的比例 <code>c</code>，再返回表面点 <code>(x, y, z)</code>；<code>ha</code> 在 <code>i</code> 和 <code>e</code> 方向各取两个相邻点做差，叉积得到法线，并用 <code>r.x * t + r.z * 0.25 &lt; 0</code> 保证法线朝船外。输出是船体表面点和法线，供网格生成使用。</p>' +
+        '<p><strong>船体放样：</strong><code>ships.ts</code> 的 <code>buildShip()</code> 不是用盒子拼船，而是用<strong>参数曲面放样</strong>（lofting：用一个函数把「沿船体长度、高度、左右侧」映射成三维表面点）。函数 <code>hullPoint(length, y, side)</code> 把沿船体长度 <code>length</code>、高度 <code>y</code>、左右侧 <code>side = ±1</code> 映射到船体表面点：<code>HULL_CENTER_X/HALF_BEAM/HULL_START_Z</code> 等常量定基准，<code>HULL_TOP_START_Y</code> 与 <code>WATERLINE_Y/DECK_Y</code> 决定干舷与高度比例，<code>sectionLength = 17 − 8.5·heightFraction<sup>1.3</sup></code> 和 <code>beamScale = sin(alongSection·π/2)<sup>0.72</sup></code> 控制横截面从龙骨到甲板的圆弧过渡，<code>bowTaper</code> 再把船首收窄。法线 <code>hullNormal(length, y, side)</code> 用相邻 ±0.05 m 采样点的差分叉积得到，再按 <code>normal.x * side + normal.z * 0.25 &lt; 0</code> 翻转。最后把纵向切片和横向分段组成四边形网格，写入 <code>Batch</code>；<code>buildBoat()</code> 负责小型工作艇。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是 <code>(length, y, side)</code>；<code>hullPoint</code> 先算船体宽度随高度收窄的比例 <code>beamScale</code>，再返回表面点 <code>(HULL_CENTER_X + side·halfBeam, y, z)</code>；<code>hullNormal</code> 沿长度和高度各取 ±0.05 m 差分做叉积得到法线，并用 <code>normal.x * side + normal.z * 0.25 &lt; 0</code> 保证法线朝船外。输出是船体表面点和法线，供网格生成使用。</p>' +
         '</div>' +
 
         T.code(
-          'function fn(i: number, e: number, t: number): Vec3 {\n' +
-          '  const n = (bR - e) * 0.22\n' +
-          '  const s = Math.max(0, 1 - i / 22)\n' +
-          '  const o = Eo - i - n * s\n' +
-          '  const r = Math.min(1, Math.max(0, (e - Vc) / (Fs - Vc)))\n' +
-          '  const a = 17 - 8.5 * Math.pow(r, 1.3)\n' +
-          '  const l = i / a\n' +
-          '  const c = l >= 1 ? 1 : Math.pow(Math.sin((l * Math.PI) / 2), 0.72)\n' +
-          '  let u = 0.2 + (vR - 0.2) * c\n' +
-          '  const h = (i - (qn - 10)) / 10\n' +
-          '  if (h > 0) u *= 1 - 0.24 * h * h * (1 - 0.6 * r)\n' +
-          '  return new Vec3(rt + t * u, e, o)\n' +
+          'function hullPoint(length: number, y: number, side: number): Vec3 {\n' +
+          '  const zTaper = (HULL_TOP_START_Y - y) * 0.22\n' +
+          '  const sternTaper = Math.max(0, 1 - length / 22)\n' +
+          '  const z = HULL_START_Z - length - zTaper * sternTaper\n' +
+          '  const heightFraction = Math.min(1, Math.max(0, (y - WATERLINE_Y) / (DECK_Y - WATERLINE_Y)))\n' +
+          '  const sectionLength = 17 - 8.5 * Math.pow(heightFraction, 1.3)\n' +
+          '  const alongSection = length / sectionLength\n' +
+          '  const beamScale = alongSection >= 1 ? 1 : Math.pow(Math.sin((alongSection * Math.PI) / 2), 0.72)\n' +
+          '  let halfBeam = 0.2 + (HALF_BEAM - 0.2) * beamScale\n' +
+          '  const bowTaper = (length - (HULL_LENGTH - 10)) / 10\n' +
+          '  if (bowTaper > 0) halfBeam *= 1 - 0.24 * bowTaper * bowTaper * (1 - 0.6 * heightFraction)\n' +
+          '  return new Vec3(HULL_CENTER_X + side * halfBeam, y, z)\n' +
           '}\n\n' +
-          'function ha(i: number, e: number, t: number): Vec3 {\n' +
-          '  const s = fn(i + 0.05, e, t).sub(fn(Math.max(0, i - 0.05), e, t))\n' +
-          '  const o = fn(i, e + 0.05, t).sub(fn(i, e - 0.05, t))\n' +
-          '  const r = s.cross(o).normalize()\n' +
-          '  if (r.x * t + r.z * 0.25 < 0) r.negate()\n' +
-          '  return r\n' +
+          'function hullNormal(length: number, y: number, side: number): Vec3 {\n' +
+          '  const dLength = hullPoint(length + 0.05, y, side).sub(hullPoint(Math.max(0, length - 0.05), y, side))\n' +
+          '  const dHeight = hullPoint(length, y + 0.05, side).sub(hullPoint(length, y - 0.05, side))\n' +
+          '  const normal = dLength.cross(dHeight).normalize()\n' +
+          '  if (normal.x * side + normal.z * 0.25 < 0) normal.negate()\n' +
+          '  return normal\n' +
           '}',
-          { file: 'examples/saltline/src/world/backdrop/ships.ts', lines: '74-94', title: '船体参数曲面与法线' }
+          { file: 'examples/saltline/src/port/ships.ts', lines: '90-124', title: '船体参数曲面与法线' }
         ) +
 
         '<div class="prose">' +
-        '<p><strong>吊机复用：</strong><code>cranes.ts</code> 的 <code>buildCrane(lamps, opts)</code> 既能建前景的「SALTLINE 04」岸桥，也能把一份简化副本合并进远景天际线。做法是给 <code>Batch</code> 设置 <code>remap</code>（材质重映射：把原来的材质换成统一的远景材质 <code>opts.mat</code>，tint 乘上预设的远景颜色）；<code>minSize = 2.6</code> 过滤掉太小的零件；<code>dz</code> 把整台吊机平移到远处。这样同一份建模代码复用了两次，远景只多一个材质桶。</p>' +
-        '<p><strong>看懂这段代码：</strong>输入是吊机原本的材质 key 和远景材质 <code>opts.mat</code>；<code>R</code> 表把每种材质映射成一个远景颜色，<code>o.remap</code> 返回「统一材质 + 缩放后的颜色」，返回 <code>null</code> 的零件直接丢弃；<code>o.dz</code> 和 <code>o.minSize</code> 分别负责平移和过滤。输出是设置好 remap 的 <code>Batch</code>，之后照常 <code>add()</code> 和 <code>build()</code>。</p>' +
+        '<p><strong>吊机复用：</strong><code>cranes.ts</code> 的 <code>buildCrane(lamps, opts)</code> 既能建前景的「SALTLINE 04」岸桥，也能在 <code>opts.into</code> 传入目标 <code>Batch</code> 时把一份简化副本合并进远景天际线（<code>skyline.ts</code> 里传 <code>{ into, mat, zOffset: 66 }</code>）。做法是给 <code>Batch</code> 设置 <code>remap</code>（材质重映射：把原来的材质换成统一的远景材质 <code>opts.mat</code>，tint 乘上预设的远景颜色）；<code>minSize = 2.6</code> 过滤掉太小的零件；<code>zOffset</code> 把整台吊机平移到远处。这样同一份建模代码复用了两次，远景只多一个材质桶；<code>buildDistantCrane()</code> 则构造更远的剪影吊机。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是吊机原本的材质 key 和远景材质 <code>opts.mat</code>；<code>remapTable</code> 把每种材质映射成一个远景颜色，<code>batch.remap</code> 返回「统一材质 + 缩放后的颜色」，返回 <code>null</code> 的零件直接丢弃；<code>batch.zOffset</code> 和 <code>batch.minSize</code> 分别负责平移和过滤。输出是设置好 remap 的 <code>Batch</code>，之后照常 <code>add()</code> 和 <code>build()</code>。</p>' +
         '</div>' +
 
         T.code(
-          '  if (n) {\n' +
-          '    const R = new Map<string, RGB>([\n' +
-          '      [a.key, [0.2, 0.25, 0.31]],\n' +
-          '      [l.key, [0.72, 0.52, 0.12]],\n' +
-          '      [c.key, [0.78, 0.78, 0.76]],\n' +
-          '      [u.key, [0.5, 0.14, 0.1]],\n' +
-          '      [h.key, [0.5, 0.52, 0.54]],\n' +
-          '      [f.key, [0.1, 0.1, 0.11]],\n' +
-          '      [p.key, [0.7, 0.5, 0.1]],\n' +
+          '  if (isMergedCopy) {\n' +
+          '    const remapTable = new Map<string, RGB>([\n' +
+          '      [paintGrey.key, [0.2, 0.25, 0.31]],\n' +
+          '      [paintYellow.key, [0.72, 0.52, 0.12]],\n' +
+          '      [paintWhite.key, [0.78, 0.78, 0.76]],\n' +
+          '      [paintRed.key, [0.5, 0.14, 0.1]],\n' +
+          '      [steelGalv.key, [0.5, 0.52, 0.54]],\n' +
+          '      [steelDark.key, [0.1, 0.1, 0.11]],\n' +
+          '      [hazardStripes.key, [0.7, 0.5, 0.1]],\n' +
           '    ])\n' +
-          '    const I = opts.mat!\n' +
-          '    o.remap = (se, ae) => {\n' +
-          '      const k = R.get(se.key)\n' +
-          '      return k ? [I, ae ? [k[0] * ae[0], k[1] * ae[1], k[2] * ae[2]] : k] : null\n' +
+          '    const targetTint = opts.mat!\n' +
+          '    batch.remap = (remapKey, remapAlpha) => {\n' +
+          '      const remappedTint = remapTable.get(remapKey.key)\n' +
+          '      return remappedTint ? [targetTint, remapAlpha ? [remappedTint[0] * remapAlpha[0], remappedTint[1] * remapAlpha[1], remappedTint[2] * remapAlpha[2]] : remappedTint] : null\n' +
           '    }\n' +
-          '    o.dz = s\n' +
-          '    o.minSize = 2.6\n' +
+          '    batch.zOffset = zOffset\n' +
+          '    batch.minSize = 2.6\n' +
           '  }',
-          { file: 'examples/saltline/src/world/backdrop/cranes.ts', lines: '105-118', title: '远景吊机 remap' }
+          { file: 'examples/saltline/src/port/cranes.ts', lines: '113-130', title: '远景吊机 remap' }
         ) +
 
         '<div class="demo">' +
@@ -1606,8 +1636,8 @@ void main() {
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>灯与海鸥：</strong><code>lamp.tsx</code> 的 <code>LampMaterial</code> 用 <code>a_normal</code> 的三个分量存 <code>(period, phase, duty)</code>。顶点着色器算 <code>bph = fract(uTime / max(period, 0.001) + phase)</code>，用 <code>smoothstep(0, 0.06, bph) * (1 - smoothstep(duty, duty + 0.12, bph))</code> 做一个短脉冲，<code>period &lt;= 0</code> 的灯常亮。片元着色器只输出 <code>vColor * vBlink</code>，曝光和色调映射交给后处理链。海鸥 <code>GullMaterial</code> 用同一套思路：把轨道半径、角速度、相位、振翅参数打包进 <code>a_normal</code>、<code>a_uv</code>、<code>a_color</code>，顶点着色器里算圆周飞行和翅膀拍动。</p>' +
-        '<p><code>view.tsx</code> 把静态批次交给 <code>&lt;Surface&gt;</code>，动态部件用响应式 ref 驱动：<code>spreaderX/Z</code> 控制吊具摆动，<code>radarY</code> 控制雷达旋转，<code>boatY/HullX/HullZ</code> 控制船体起伏。这些 ref 在 <code>backdrop.ts</code> 的 <code>update(dt)</code> 里更新，渲染层只读 <code>.value</code>。</p>' +
+        '<p><strong>灯与海鸥：</strong><code>port/lamps.tsx</code> 的 <code>LampMaterial</code> 用 <code>a_normal</code> 的三个分量存 <code>(period, phase, duty)</code>。顶点着色器算 <code>bph = fract(uTime / max(period, 0.001) + phase)</code>，用 <code>smoothstep(0, 0.06, bph) * (1 - smoothstep(duty, duty + 0.12, bph))</code> 做一个短脉冲，<code>period &lt;= 0</code> 的灯常亮。片元着色器只输出 <code>vColor * vBlink</code>，曝光和色调映射交给后处理链。海鸥 <code>GullMaterial</code> 用同一套思路：把轨道半径、角速度、相位、振翅参数打包进 <code>a_normal</code>、<code>a_uv</code>、<code>a_color</code>，顶点着色器里算圆周飞行和翅膀拍动。</p>' +
+        '<p><code>port/Backdrop.tsx</code> 把静态批次交给 <code>&lt;Surface&gt;</code>（<code>BatchList</code>），动态部件用响应式 ref 驱动：<code>spreaderX/Z</code> 控制吊具摆动，<code>radarY</code> 控制雷达旋转，<code>boatY/HullX/HullZ</code> 控制船体起伏。这些 ref 在 <code>backdrop.ts</code> 的 <code>update(dt)</code> 里更新，渲染层只读 <code>.value</code>。</p>' +
         '</div>' +
 
         T.code(
@@ -1627,16 +1657,16 @@ void main() {
           '  vBlink = a_normal.x <= 0.0 ? 1.0 : mix(0.02, 1.0, smoothstep(0.0, 0.06, bph) * (1.0 - smoothstep(a_normal.z, a_normal.z + 0.12, bph)));\n' +
           '  vColor = a_color;\n' +
           '}`',
-          { file: 'examples/saltline/src/world/backdrop/lamp.tsx', lines: '14-30', title: 'LAMP_VERTEX' }
+          { file: 'examples/saltline/src/port/lamps.tsx', lines: '14-29', title: 'LAMP_VERTEX' }
         ) +
 
         T.shaderTabs({
           title: '航标灯着色器：顶点属性打包闪烁参数',
-          file: 'examples/saltline/src/world/backdrop/lamp.tsx',
+          file: 'examples/saltline/src/port/lamps.tsx',
           webgpu: LAMP_WGSL,
           webgl2: LAMP_GLSL300,
           webgl1: LAMP_GLSL100,
-          note: '<strong>WebGL2 标签：</strong>是 <code>lamp.tsx</code> 的真实节选（<code>LAMP_VERTEX</code> + <code>LAMP_FRAGMENT</code>）。<br>' +
+          note: '<strong>WebGL2 标签：</strong>是 <code>lamps.tsx</code> 的真实节选（<code>LAMP_VERTEX</code> 行 14-29 + <code>LAMP_FRAGMENT</code> 行 31-39）。<br>' +
             '<strong>WebGL1 回退：</strong>只用到 <code>attribute/varying</code>、<code>fract</code>、<code>smoothstep</code> 和 <code>gl_FragColor</code>，GLSL ES 1.00 可直接运行（见 WebGL1 标签）。<br>' +
             '<strong>WebGPU 差异：</strong>WGSL 用 <code>@location</code> 声明顶点输入/输出，<code>select(f, t, cond)</code> 对应三元运算符；uniform 放进 16 字节对齐的结构体 + bind group；片元输出用 <code>@location(0)</code> 返回 <code>vec4&lt;f32&gt;</code>。',
         }) +
@@ -1657,10 +1687,10 @@ void main() {
         '</div>' +
 
         '<div class="diagram">' + PROP_SVG +
-        '<div class="diagram-caption">程序化道具：builder 用 jn 累加图元 → 按材质合并 → PropResult；LevelBuilder.place 再变换到世界并生成碰撞盒/贴花</div></div>' +
+        '<div class="diagram-caption">程序化道具：builder 用 BasicBuilder 累加图元 → 按材质合并 → PropResult；LevelBuilder.place 再变换到世界并生成碰撞盒/贴花</div></div>' +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的实现：</strong><code>props/geometry.ts</code> 是一个本地<strong>几何内核</strong>（一组纯数据的几何类型 + 基础图元生成器），重新实现了 three.js 的一个子集（<code>BufferAttribute</code>、<code>BufferGeometry</code>、<code>Vector3</code>、<code>Matrix4</code>、<code>Quaternion</code>、<code>BoxGeometry</code>、<code>CylinderGeometry</code>、<code>SphereGeometry</code>、<code>LatheGeometry</code>、<code>TorusGeometry</code>、<code>TubeGeometry</code> 等），这样从原版移植的 builder 可以保留原来的顶点布局和 UV 约定，而不依赖 three.js。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>port/props/geometry.ts</code> 是一个本地<strong>几何内核</strong>（一组纯数据的几何类型 + 基础图元生成器），重新实现了 three.js 的一个子集（<code>BufferAttribute</code>、<code>BufferGeometry</code>、<code>Vector3</code>、<code>Matrix4</code>、<code>Quaternion</code>、<code>BoxGeometry</code>、<code>CylinderGeometry</code>、<code>SphereGeometry</code>、<code>LatheGeometry</code>、<code>TorusGeometry</code>、<code>TubeGeometry</code> 等），这样从原版移植的 builder 可以保留原来的顶点布局和 UV 约定，而不依赖 three.js。</p>' +
         '<ul>' +
         '<li><code>p3(width, height, depth, bevel, anchor)</code>：24 顶点的<strong>倒角盒子</strong>（bevel，把尖锐的棱切掉一小条，让边缘反光更自然），每个角有 3 个面法线，索引按面朝向自动修正绕序；<code>anchor = \'bottom\'</code> 时把盒子从中心移到地面。</li>' +
         '<li><code>boxGeometry()</code> / <code>cylinderGeometry()</code>：在标准图元上重写 UV，让纹理按世界尺寸平铺（盒子按面投影，圆柱按周长/高度）。</li>' +
@@ -1703,49 +1733,49 @@ void main() {
           '  // ... build indices with winding fixed per face, apply anchor\n' +
           '  return geo\n' +
           '}',
-          { file: 'examples/saltline/src/world/props/geometry.ts', lines: '1700-1740', title: 'p3 倒角盒子（节选）' }
+          { file: 'examples/saltline/src/port/props/geometry.ts', lines: '1722-1819', title: 'p3 倒角盒子（节选）' }
         ) +
 
         '<div class="prose">' +
-        '<p><strong>Builder 累加器 <code>jn</code>：</strong><code>props-geometry.ts</code> 的 <code>jn</code> 是每个 builder 拿到的工具对象。它维护 <code>buckets: Map&lt;material, { mat, geos, cast }&gt;</code>、一个矩阵栈 <code>stack</code> 和当前矩阵 <code>m</code>、默认颜色表 <code>defCol</code>、贴花（decal，贴在表面的小图案/标签）列表 <code>decals</code>。方法有 <code>box</code>、<code>cyl</code>、<code>tube</code>、<code>bar</code>、<code>beam</code>、<code>push/pop</code>、<code>recordDecal</code> 等；<code>add()</code> 会先应用当前矩阵，再按材质分桶，最后 <code>build()</code> 对每个桶调用 <code>mergeGeometryParts()</code> 并转成 <code>PropPart[]</code>。</p>' +
-        '<p><code>detail-geometry.ts</code> 的 <code>Kn</code> 是更复杂的 builder 基类（带随机数、push/pop、贴花、碰撞盒），供 detailed/cargo/character builders 使用。所有 builder 通过 <code>register.ts</code> 注册到 <code>PROP_BUILDERS</code>，注册顺序就是覆盖顺序：先注册基础道具，再注册 detailed、character、cargo，后面的同名 builder 会覆盖前面的。</p>' +
+        '<p><strong>Builder 累加器 <code>BasicBuilder</code>：</strong><code>props-geometry.ts</code> 的 <code>BasicBuilder</code>（原版 <code>jn</code>）是每个基础 builder 新建的工具对象。它维护 <code>buckets: Map&lt;material, { mat, geos, cast }&gt;</code>、一个矩阵栈 <code>stack</code> 和当前矩阵 <code>matrix</code>、默认颜色表 <code>defaultColors</code>、贴花（decal，贴在表面的小图案/标签）列表 <code>decals</code>。方法有 <code>material</code>、<code>box</code>、<code>cyl</code>、<code>tube</code>、<code>bar</code>、<code>beam</code>、<code>push/pop</code>、<code>decal</code>、<code>recordDecal</code> 等；<code>add()</code> 会先应用当前矩阵，再按材质分桶，最后 <code>parts()</code>（或记录贴花的 <code>group()</code>）对每个桶调用 <code>mergeGeometryParts()</code> 并转成 <code>PropPart[]</code>。</p>' +
+        '<p><code>detail-geometry.ts</code> 的 <code>DetailBuilder</code>（原版 <code>Kn</code>）是更复杂的 builder 基类（带种子随机数、push/pop、贴花），供 detailed/cargo/character builders 使用；它用 <code>finish()</code> 合并桶、施加污渍着色并接受 <code>size</code>/<code>colliders</code>。所有 builder 通过 <code>register.ts</code> 注册到 <code>PROP_BUILDERS</code>，注册顺序就是覆盖顺序：先注册基础道具，再注册 detailed、character、cargo，后面的同名 builder 会覆盖前面的。</p>' +
         '<p><code>context.ts</code> 的 <code>propContext</code> 提供 <code>mats.get(name, opts)</code>（带颜色/双面覆盖的材质缓存）、<code>mats.emissive(color, intensity)</code>、<code>mats.decal(name)</code> 和 <code>mats.label(text, opts)</code>（画布贴花/标签缓存）。<code>props.ts</code> 的 <code>buildProp(name, opts)</code> 查注册表；找不到或 builder 抛错时，用 <code>PROP_SIZES[name]</code> 生成一个占位盒子，保证关卡不会因为一个道具失败而崩掉。</p>' +
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是材质、几何和可选颜色；<code>jn</code> 维护一个矩阵栈 <code>stack</code> 和当前矩阵 <code>m</code>，<code>push/pop</code> 用来做局部变换（比如把轮子放到车身旁边再放回原点）。<code>add()</code> 先 <code>applyMatrix4</code> 把几何变换到当前坐标系，再按材质 key 放进 <code>buckets</code> 桶；<code>build()</code> 对每个桶调用 <code>mergeGeometryParts()</code>，输出 <code>PropPart[]</code>（一个材质一个合并网格）。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是材质、几何和可选颜色；<code>BasicBuilder</code> 维护一个矩阵栈 <code>stack</code> 和当前矩阵 <code>matrix</code>，<code>push/pop</code> 用来做局部变换（比如把轮子放到车身旁边再放回原点）。<code>add()</code> 先 <code>applyMatrix4</code> 把几何变换到当前坐标系，再按材质 key 放进 <code>buckets</code> 桶；<code>parts()</code>/<code>group()</code> 对每个桶调用 <code>mergeGeometryParts()</code>，输出 <code>PropPart[]</code>（一个材质一个合并网格）。</p>' +
         '</div>' +
 
         T.code(
-          'export class jn {\n' +
-          '  G: { mats: MatsContext }\n' +
-          '  buckets = new Map<unknown, Bucket>()\n' +
+          'export class BasicBuilder {\n' +
+          '  context: { mats: MatsContext }\n' +
+          '  buckets = new Map<unknown, MaterialBucket>()\n' +
           '  stack: Matrix4[] = []\n' +
-          '  m: Matrix4 | null = null\n' +
-          '  defCol = new Map<unknown, unknown>()\n' +
+          '  matrix: Matrix4 | null = null\n' +
+          '  defaultColors = new Map<unknown, unknown>()\n' +
           '  decals: PropDecal[] = []\n\n' +
-          '  constructor(G: { mats: MatsContext }) { this.G = G }\n' +
-          '  M(name: string, opts?: MaterialOverride): PropMaterial { return this.G.mats.get(name, opts) }\n\n' +
+          '  constructor(context: { mats: MatsContext }) { this.context = context }\n' +
+          '  material(name: string, opts?: MaterialOverride): PropMaterial { return this.context.mats.get(name, opts) }\n\n' +
           '  push(matrix: Matrix4): this {\n' +
-          '    this.stack.push(this.m as Matrix4)\n' +
-          '    this.m = this.m ? this.m.clone().multiply(matrix) : matrix.clone()\n' +
+          '    this.stack.push(this.matrix as Matrix4)\n' +
+          '    this.matrix = this.matrix ? this.matrix.clone().multiply(matrix) : matrix.clone()\n' +
           '    return this\n' +
           '  }\n' +
-          '  pop(): this { this.m = this.stack.pop() as Matrix4; return this }\n\n' +
+          '  pop(): this { this.matrix = this.stack.pop() as Matrix4; return this }\n\n' +
           '  add(material: PropMaterial, geo: BufferGeometry, col?: number[] | ((x: number, y: number, z: number) => number[]) | null, noCast = false): BufferGeometry {\n' +
-          '    if (this.m) geo.applyMatrix4(this.m)\n' +
+          '    if (this.matrix) geo.applyMatrix4(this.matrix)\n' +
           '    const key: unknown = typeof material === \'string\' ? material : material\n' +
           '    if (key === \'__decal__\') return geo\n' +
-          '    const color = col || this.defCol.get(material)\n' +
+          '    const color = col || this.defaultColors.get(material)\n' +
           '    if (color) colorGeometry(geo, color)\n' +
           '    let bucket = this.buckets.get(key)\n' +
           '    if (!bucket) { bucket = { mat: material, geos: [], cast: !noCast }; this.buckets.set(key, bucket) }\n' +
           '    bucket.geos.push(geo)\n' +
           '    return geo\n' +
           '  }\n' +
-          '  // ... build(): mergeGeometryParts() per bucket -> PropPart[]\n' +
+          '  // ... parts()/group(): mergeGeometryParts() per bucket -> PropPart[]\n' +
           '}',
-          { file: 'examples/saltline/src/world/props/props-geometry.ts', lines: '390-435', title: 'jn 累加器（节选）' }
+          { file: 'examples/saltline/src/port/props/props-geometry.ts', lines: '424-476, 625-633', title: 'BasicBuilder 累加器（节选）' }
         ) +
 
         T.code(
@@ -1756,13 +1786,13 @@ void main() {
           '  container40hc: [12.19, 2.9, 2.44, \'paint_green\', \'metal\'],\n' +
           '  jersey_barrier: [3, 0.81, 0.6, \'concrete\', \'concrete\'],\n' +
           '  light_mast: [0.5, 14, 0.5, \'steel_galv\', \'metal\'],\n' +
-          '  // ... 40+ entries\n' +
+          '  // ... 36 entries\n' +
           '}\n\n' +
           'export const PROP_BUILDERS: Record<string, PropBuilderFn> = {}\n\n' +
           'export function registerProp(name: string, builder: PropBuilderFn): void {\n' +
           '  PROP_BUILDERS[name] = builder\n' +
           '}',
-          { file: 'examples/saltline/src/world/props/registry.ts', lines: '11-54', title: 'PROP_SIZES / registerProp' }
+          { file: 'examples/saltline/src/port/props/registry.ts', lines: '15-60', title: 'PROP_SIZES / registerProp' }
         ) +
 
         '<div class="prose">' +
@@ -1796,7 +1826,7 @@ void main() {
           '    ],\n' +
           '  }\n' +
           '}',
-          { file: 'examples/saltline/src/world/props/props.ts', lines: '15-40', title: 'buildProp 回退' }
+          { file: 'examples/saltline/src/port/props/props.ts', lines: '24-49', title: 'buildProp 回退' }
         ) +
 
         '<div class="demo">' +
@@ -1826,7 +1856,7 @@ void main() {
         '<div class="diagram-caption">关卡：布局函数 → LevelBuilder 累加 → parts() 合并给渲染；collisionBoxes 给物理与导航</div></div>' +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的实现：</strong><code>level/builder.ts</code> 的 <code>LevelBuilder</code> 是关卡构建的核心：</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>port/builder.ts</code> 的 <code>LevelBuilder</code> 是关卡构建的核心：</p>' +
         '<ul>' +
         '<li><strong>几何累加：</strong><code>add(geo, material, { p, r })</code> 用 <code>placeGeometry()</code> 做 XYZ 欧拉旋转 + 平移，再按材质名分桶；<code>box</code>、<code>slab</code>、<code>cyl</code>、<code>tube</code>、<code>rod</code>、<code>ibeam</code>、<code>quad</code> 是常用封装。</li>' +
         '<li><strong>贴花与标签：</strong><code>decal()</code> / <code>label()</code> 记录世界空间四边形（位置 + 朝向 + 尺寸），不进入几何桶，最后交给 <code>&lt;Decal&gt;</code> 渲染。</li>' +
@@ -1835,8 +1865,8 @@ void main() {
         '<li><strong>堆叠：</strong><code>stack(x, z, items, yaw, jitter)</code> 逐层放置集装箱，每层加一点随机偏移和偏航抖动，并记录 <code>metalRects</code>（可行走金属区域）。</li>' +
         '<li><strong>合并：</strong><code>parts()</code> 对每个材质桶调用 <code>mergeSurfaceGeometries()</code>，输出 <code>LevelPart[]</code>。</li>' +
         '</ul>' +
-        '<p><code>placement.ts</code> 的 <code>placeYard</code>、<code>placeGate</code>、<code>placeQuay</code> 负责具体布局；<code>Group</code> 类提供局部坐标系（<code>box</code>/<code>cyl</code>/<code>add</code> 先做局部变换，再做组变换）；<code>rotatedCol()</code> 用旋转后的宽深投影估算 AABB。 <code>buildings.ts</code> 的 <code>buildShed()</code> 用 <code>SHED</code> 常量（X0/X1/Z0/Z1/EAVE/RIDGE/FLOOR）和 <code>roofY(z)</code> 生成仓库的墙、屋顶、天窗、卷帘门和夹层。</p>' +
-        '<p><code>level.ts</code> 的 <code>createLevel(seed)</code> 依次调用 <code>placeYard</code>、<code>placeGate</code>、<code>buildShed</code>、<code>placeQuay</code>，再放三个 relay 节点、电缆和基座，最后返回 <code>LevelData</code>：合并后的 <code>parts</code>、<code>decals</code>、<code>collisionBoxes</code>、玩家出生点、目标、敌人出生点、区域、掩体点、过场镜头路径、统计信息等。</p>' +
+        '<p><code>port/placement.ts</code> 的 <code>placeYard</code>、<code>placeGate</code>、<code>placeQuay</code> 负责具体布局；<code>Group</code> 类提供局部坐标系（<code>box</code>/<code>cyl</code>/<code>add</code> 先做局部变换，再做组变换）；<code>rotatedCol()</code> 用旋转后的宽深投影估算 AABB（<code>|sin(2·yaw)| &gt; 0.2</code> 时再乘 0.9）。<code>port/buildings.ts</code> 的 <code>buildShed()</code> 用 <code>SHED</code> 常量（X0/X1/Z0/Z1/EAVE/RIDGE/ZR/FLOOR）和 <code>roofY(z)</code> 生成仓库的墙、屋顶、天窗、卷帘门和夹层。</p>' +
+        '<p><code>port/level.ts</code> 的 <code>createLevel(seed)</code> 依次调用 <code>placeYard</code>、<code>placeGate</code>、<code>buildShed</code>、<code>placeQuay</code>，再放三个 relay 节点、电缆和基座，最后返回 <code>LevelData</code>：合并后的 <code>parts</code>、<code>decals</code>、<code>fan</code>、<code>collisionBoxes</code>、<code>playerStart</code>、<code>objectives</code>、<code>extraction</code>、<code>enemySpawns</code>、<code>zones</code>、<code>coverPoints</code>、<code>cinematicPath</code>、统计信息等。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是道具名、世界坐标 <code>(x, z)</code>、偏航角 <code>yaw</code> 和选项；<code>place()</code> 先 <code>buildProp()</code> 拿到局部几何，再用 <code>placeGeometry()</code> 旋转平移到世界并推入材质桶；贴花用 <code>placePropDecal()</code> 变换；碰撞盒用 <code>addPropColliders()</code> 变换；最后把放置记录推入 <code>placed</code> 并返回。输出是一个 <code>PlacedProp</code>，同时几何、贴花、碰撞三份数据都进了 <code>LevelBuilder</code>。</p>' +
         '</div>' +
 
@@ -1867,7 +1897,7 @@ void main() {
           '    this.placed.push(placed)\n' +
           '    return placed\n' +
           '  }',
-          { file: 'examples/saltline/src/world/level/builder.ts', lines: '539-566', title: 'LevelBuilder.place' }
+          { file: 'examples/saltline/src/port/builder.ts', lines: '553-576', title: 'LevelBuilder.place' }
         ) +
 
         '<div class="prose">' +
@@ -1906,7 +1936,7 @@ void main() {
           '      }\n' +
           '    }\n' +
           '  }',
-          { file: 'examples/saltline/src/world/level/builder.ts', lines: '429-500', title: '旋转 AABB 切块（节选）' }
+          { file: 'examples/saltline/src/port/builder.ts', lines: '443-513', title: '旋转 AABB 切块（节选）' }
         ) +
 
         '<div class="demo">' +
@@ -1936,19 +1966,19 @@ void main() {
           '  const shed = buildShed(b)\n' +
           '  const quay = placeQuay(b)\n\n' +
           '  const relayA = b.place(\'relay_node\', 1.5, 7.5, 0.35, { seed: 1 }, 0)\n' +
-          '  const relayB = b.place(\'relay_node\', shed.relayPos.x, shed.relayPos.z, ts * 0.9, { seed: 2 }, SHED.FLOOR)\n' +
+          '  const relayB = b.place(\'relay_node\', shed.relayPos.x, shed.relayPos.z, HALF_PI * 0.9, { seed: 2 }, SHED.FLOOR)\n' +
           '  const relayC = b.place(\'relay_node\', quay.relayPos.x, quay.relayPos.z, -0.2, { seed: 3 }, 0)\n\n' +
           '  // ... cableRun() along the shed floor and quay, relayPedestal()\n' +
           '  const parts = b.parts()\n' +
           '  const fanParts = buildFan()\n' +
           '  const fanAngle = ref(0)\n' +
-          '  // ... return { parts, decals, collisionBoxes, spawn, targets, ... }\n' +
+          '  // ... return { parts, decals, fan, collisionBoxes, playerStart, objectives, ... }\n' +
           '}',
-          { file: 'examples/saltline/src/world/level/level.ts', lines: '207-241', title: 'createLevel（节选）' }
+          { file: 'examples/saltline/src/port/level.ts', lines: '212-318', title: 'createLevel（节选）' }
         ) +
 
         '<div class="prose">' +
-        '<p><strong>物理与导航：</strong><code>physics.ts</code> 的 <code>createPhysics()</code> 维护一个 <code>PhysicsBox[]</code>（AABB + surface + tag + noNav/bulletOnly/playerOnly 标记）。它提供：</p>' +
+        '<p><strong>物理与导航：</strong><code>port/physics.ts</code> 的 <code>createPhysics()</code> 维护一个 <code>PhysicsBox[]</code>（AABB + surface + tag + noNav/bulletOnly/playerOnly 标记）。它提供：</p>' +
         '<ul>' +
         '<li><code>raycast(origin, dir, maxDist)</code>：<strong>射线检测</strong>（raycast，从一点沿方向发射一条线，看先撞到什么）。用 <strong>slab 法</strong>（slab method，用三对平行平面夹出射线与盒子的交点区间）求射线与所有 AABB 的最近交点，同时处理地面（y = groundY）和海面（y = seaY）两个平面；返回距离、交点、法线、表面类型和命中的盒子。</li>' +
         '<li><code>moveCapsule(pos, vel, dt, radius, height, stepUp)</code>：<strong>胶囊体</strong>（capsule，两端半球中间圆柱，用来近似人形碰撞体）移动。先按水平位移长度除以 <code>radius * 0.6</code> 做<strong>子步进</strong>（sub-stepping，把一帧的大位移拆成几小步，防止高速穿墙）；每个子步最多 3 次迭代，把胶囊体从 AABB 的最近点推开并消去朝向墙的速度分量；竖直方向处理天花板、地面和 <code>STEP_HEIGHT = 0.42</code> 的台阶。</li>' +
@@ -1969,7 +1999,7 @@ void main() {
           'const NAV_H = Math.round((NAV_MAX_Z - NAV_MIN_Z) / NAV_CELL)\n' +
           '/** Clearance kept around a box when it marks the nav grid blocked. */\n' +
           'const NAV_PAD = 0.5',
-          { file: 'examples/saltline/src/world/physics.ts', lines: '82-90', title: '物理常量' }
+          { file: 'examples/saltline/src/port/physics.ts', lines: '82-91', title: '物理常量' }
         ) +
 
         T.code(
@@ -2011,11 +2041,11 @@ void main() {
           '    // ... vertical sweep: ceiling, ground, step-up, onGround/surface\n' +
           '    return result\n' +
           '  }',
-          { file: 'examples/saltline/src/world/physics.ts', lines: '283-340', title: 'moveCapsule 子步进与墙解析（节选）' }
+          { file: 'examples/saltline/src/port/physics.ts', lines: '283-351', title: 'moveCapsule 子步进与墙解析（节选）' }
         ) +
 
         '<div class="callout tip"><div class="callout-title">读 Saltline 世界的顺序</div>' +
-        '<p>建议按数据流读：<code>ground/water.ts</code>（海面 + 雨 + 溅水）→ <code>ground/asphalt.ts</code> + <code>reflection.ts</code>（湿沥青 + 平面反射）→ <code>backdrop/geometry.ts</code>（Batch / LampBatch）→ <code>backdrop/ships.ts</code> / <code>cranes.ts</code> / <code>sky.ts</code>（具体远景）→ <code>props/geometry.ts</code> + <code>props-geometry.ts</code>（道具内核与 builder）→ <code>level/builder.ts</code> + <code>placement.ts</code> + <code>level.ts</code>（关卡）→ <code>physics.ts</code>（碰撞与导航）。先看数据结构和合并方式，再看具体参数，不容易迷路。</p></div>' +
+        '<p>建议按数据流读：<code>port/sea.ts</code>（海面 + 雨 + 溅水）→ <code>port/apron.ts</code> + <code>port/reflection.ts</code> + <code>port/ground-geometry.ts</code>/<code>ground-assets.ts</code>（湿沥青 + 平面反射 + 地面纹理）→ <code>port/backdrop-geometry.ts</code>（Batch / LampBatch）→ <code>port/backdrop.ts</code> / <code>ships.ts</code> / <code>cranes.ts</code> / <code>skyline.ts</code> / <code>lamps.tsx</code>（具体远景）→ <code>port/props/geometry.ts</code> + <code>props-geometry.ts</code> + <code>detail-geometry.ts</code>（道具内核与 builder）→ <code>port/builder.ts</code> + <code>placement.ts</code> + <code>buildings.ts</code> + <code>level.ts</code>（关卡）→ <code>port/physics.ts</code>（碰撞与导航）。先看数据结构和合并方式，再看具体参数，不容易迷路。</p></div>' +
 
         '<div class="prose"><h3>术语表（看不懂名词时回来查）</h3></div>' +
         '<div class="grid-2">' +
@@ -2037,10 +2067,10 @@ void main() {
         '<li>Gerstner 波 = 竖直 sin 位移 + 水平 cos 位移；法线由解析斜率 <code>N = normalize(−∂h/∂x, 1, −∂h/∂z)</code> 得到；深水色散 ω = √(g k)；Q·k·A → 1 时波峰自交。</li>' +
         '<li>Saltline 海面：4 个主波 + 7 个近处细节波，变密度网格，远处位移衰减；泡沫来自码头墙/船体的 SDF 距离 + 噪声；雨和溅水是静态四边形 + 顶点着色器相机包裹。</li>' +
         '<li>湿沥青：水洼高度场 → damp/soak/puddle 连续渐变 → 粗糙度 0.74 → 0.055；菲涅尔 + GGX + split-sum 环境 BRDF；反射用平面反射纹理 + 粗糙度驱动的 mipmap LOD，关闭时回退解析天空。</li>' +
-        '<li>平面反射：镜像相机 C′ = (Cx, −Cy, Cz)，反射矩阵 R = Bias·P·V′，斜裁剪近平面避免镜面以下几何；Saltline 每两帧更新一次，RGBA16F/RGBA8 + mipmap。</li>' +
+        '<li>平面反射：镜像相机 C′ = (Cx, −Cy, Cz)，反射矩阵 R = Bias·P·V′，斜裁剪近平面避免镜面以下几何；Saltline 用 <code>renderer.createPostTarget({ format: &quot;rgba16f&quot;, mipmaps: true })</code> 每两帧更新一次并生成 mipmap。</li>' +
         '<li>Backdrop：程序化图元 → Batch 按材质分桶 → mergeGeoList + triangulateGeo；LampBatch 把闪烁参数打包进顶点属性；吊机用 remap + minSize 复用到远景。</li>' +
-        '<li>程序化道具：本地几何内核（p3/box/cyl/tube/merge）+ builder 累加器 jn + 注册表 + 回退盒子；每个道具输出按材质合并的 PropPart[]、碰撞盒和贴花。</li>' +
-        '<li>关卡与物理：LevelBuilder 累加几何/碰撞/贴花，parts() 合并给渲染；旋转 AABB 切块近似；physics.ts 用 AABB + 胶囊体子步进 + slab raycast + 0.5 m 导航网格 A*。</li>' +
+        '<li>程序化道具：本地几何内核（p3/box/cyl/tube/merge）+ builder 累加器 BasicBuilder（DetailBuilder 负责细节道具）+ 注册表 + 回退盒子；每个道具输出按材质合并的 PropPart[]、碰撞盒和贴花。</li>' +
+        '<li>关卡与物理：LevelBuilder 累加几何/碰撞/贴花，parts() 合并给渲染；旋转 AABB 切块近似；port/physics.ts 用 AABB + 胶囊体子步进 + slab raycast + 0.5 m 导航网格 A*。</li>' +
         '</ul></div>'
       );
     },

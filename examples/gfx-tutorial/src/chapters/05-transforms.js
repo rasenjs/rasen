@@ -27,7 +27,8 @@
 
   /**
    * Mirrors TransformStack.push() from packages/gfx/src/transform-stack.ts:
-   * decomposed fields for the 2D fast path, plus the composed world matrix.
+   * decomposed compatibility fields (plus inherited opacity) and the
+   * composed world matrix (parent.matrix × localMatrix(T·Rz·S)).
    */
   function pushState(parent, t) {
     var tx = t.tx || 0;
@@ -81,6 +82,22 @@
     '  matrix: parent.matrix.multiply(',
     '    localMatrix({ tx, ty, tz, rotationX, rotationY, rotationZ, scaleX, scaleY, scaleZ }),',
     '  ),',
+    '}',
+  ].join('\n');
+
+  var COMPOSE_EXCERPT = [
+    'export function composeLocal2D(',
+    '  transform: TransformState,',
+    '  tx: number,',
+    '  ty: number,',
+    '  tz: number,',
+    '  rotationZ: number,',
+    '  scaleX: number,',
+    '  scaleY: number,',
+    '): Mat4x4f {',
+    '  return transform.matrix.multiply(',
+    '    localMatrix({ tx, ty, tz, rotationZ, scaleX, scaleY }),',
+    '  )',
     '}',
   ].join('\n');
 
@@ -146,7 +163,7 @@
     '<text x="20" y="106" fill="#4cc9f0" font-size="11" font-family="monospace">① pushTransform(parent)</text>' +
     '<text x="20" y="176" fill="#7c5cff" font-size="11" font-family="monospace">② pushTransform(child)</text>' +
     '<text x="20" y="246" fill="#ffb703" font-size="11" font-family="monospace">③ rect.draw()</text>' +
-    '<text x="20" y="282" fill="#93a4c3" font-size="10" font-family="monospace">   getCurrentTransform() → addShape()</text>' +
+    '<text x="20" y="282" fill="#93a4c3" font-size="10" font-family="monospace">   getCurrentTransform() → composeLocal2D() → addShape()</text>' +
     '<text x="330" y="176" fill="#7c5cff" font-size="11" font-family="monospace">④ popTransform()</text>' +
     '<text x="330" y="106" fill="#4cc9f0" font-size="11" font-family="monospace">⑤ popTransform()</text>' +
     '<rect x="450" y="20" width="220" height="290" rx="10" fill="rgba(10,16,32,0.6)" stroke="#1e2f52" stroke-width="1"/>' +
@@ -240,9 +257,9 @@
         '<div class="prose">' +
         '<h3>场景树：层级变换与前序遍历</h3>' +
         '<p><strong>标准概念：</strong>场景图（scene graph）用树来组织层级变换：每个节点有父节点和子节点，子节点的世界变换等于父节点世界变换乘以子节点局部变换。绘制时通常按深度优先、<strong>前序遍历</strong>（pre-order）访问节点，这样父节点的状态（变换、透明度等）在访问子节点时已经生效。OpenGL 固定管线时代用 <code>glPushMatrix</code> / <code>glPopMatrix</code> 维护矩阵栈；现代引擎（Three.js、Unity、Godot 等）也使用类似的层级变换或每节点世界矩阵。</p>' +
-        '<p><strong>gfx 的实现是：</strong>每个组件挂载时创建一个 <code>GfxNode</code>，挂到父节点下：<code>parent</code> 指向上级，<code>children</code> 按挂载顺序保存子节点；顶层组件的父节点是渲染根（root）。渲染器每帧从根开始调用 <code>draw()</code>，节点先执行组件提供的 <code>drawSelf</code>，再遍历 <code>children</code> 递归调用 <code>c.draw()</code>。</p>' +
+        '<p><strong>gfx 的实现是：</strong>每个组件挂载时创建一个 <code>GfxNode</code>，挂到父节点下：<code>parent</code> 指向上级，<code>children</code> 按挂载顺序保存子节点；顶层组件的父节点是渲染根（root）。渲染器每帧从根开始调用 <code>draw()</code>，节点调用组件提供的 <code>drawSelf(callback)</code>，其中 <code>callback</code> 遍历 <code>children</code> 递归调用 <code>c.draw()</code>；容器在 callback 前后压栈 / 弹栈，叶子忽略 callback。</p>' +
         '<p>gfx 的 <code>group</code> 把容器语义实现为：<code>pushTransform(自身 props)</code> → <code>drawChildren()</code> → <code>popTransform()</code>。父 group 的变换只在绘制子树期间生效；子树画完立刻弹出，不会污染后面的兄弟节点。</p>' +
-        '<p>叶子组件（<code>rect</code>、<code>circle</code>…）不调用 <code>drawChildren</code>。它们在 <code>draw</code> 里先 <code>node.getCurrentTransform()</code> 拿到当前栈顶的快照，再把自己的 <code>x / y / rotation / scale</code> 合成进去，最后 <code>node.addShape(...)</code> 提交几何。3D 材质组件则用 <code>node.getCurrentMatrix()</code> 直接读取当前世界矩阵，避免快照分配。</p>' +
+        '<p>叶子组件（<code>rect</code>、<code>circle</code>…）不调用 <code>drawChildren</code>。它们在 <code>draw</code> 里先 <code>node.getCurrentTransform()</code> 拿到当前栈顶快照，再用 <code>composeLocal2D(transform, x, y, z, rotation, scaleX, scaleY)</code> 把局部矩阵 <code>T(x,y,z)·Rz(rotation)·S(scaleX,scaleY)</code> 乘到 <code>transform.matrix</code> 上，最后 <code>node.addShape(batchKey, vertices, color, world)</code> 提交几何。3D 组件（<code>box</code> / <code>mesh</code>）走同样的 <code>transform.matrix.multiply(localMatrix(...))</code> 路径；3D 材质组件用 <code>node.getCurrentMatrix()</code> 直接读取当前世界矩阵，避免快照分配。</p>' +
         '<p><code>group.ts</code> 的文档注释里给了坦克的例子：车身 <code>rect</code> 和炮塔 <code>group</code> 都放在坦克 <code>group</code> 里。旋转坦克 group，车身和炮塔一起转；再旋转炮塔 group，炮塔在坦克旋转的基础上叠加自己的角度。</p>' +
         '</div>' +
 
@@ -270,13 +287,13 @@
         TRS_SVG +
 
         '<div class="prose">' +
-        '<p>在 gfx 的分解字段里，子节点的平移先被父级的 <code>rotationZ</code> 旋转，再乘父级的 <code>scale</code>，最后加到父级平移上。所以父 group 旋转时，子 group 会绕着父原点<strong>公转</strong>；父 group 缩放时，子 group 的位置和大小一起缩放。2D 中绕 Z 轴的旋转可以相加（<code>R(α)·R(β) = R(α+β)</code>），缩放相乘，透明度相乘。</p>' +
+        '<p>在 gfx 的分解字段里，子节点的平移先被父级的 <code>rotationZ</code> 旋转，再乘父级的 <code>scale</code>，最后加到父级平移上。所以父 group 旋转时，子 group 会绕着父原点<strong>公转</strong>；父 group 缩放时，子 group 的位置和大小一起缩放。2D 中绕 Z 轴的旋转可以相加（<code>R(α)·R(β) = R(α+β)</code>），缩放相乘，透明度相乘；这些字段现在主要保留兼容语义和 <code>opacity</code> 继承。</p>' +
         '<p>矩阵则是通用的乘法：<code>parent.matrix * localMatrix</code>，其中 <code>localMatrix</code> 按 <code>T · Rx · Ry · Rz · S</code> 的顺序组合。矩阵按列主序存储（OpenGL / WebGL 约定），界面里按行主序显示方便阅读。</p>' +
         '<h4>为什么同时保留分解字段和矩阵？</h4>' +
         '<ul>' +
-        '<li><strong>分解字段是 2D 快路径</strong>：<code>rect</code>、<code>circle</code> 等 2D 组件直接读 <code>rotationZ</code>、<code>scaleX</code>、<code>opacity</code>，用几次乘加就能算出最终变换，不需要做 4×4 矩阵乘法。</li>' +
-        '<li><strong>矩阵是通用、精确的表示</strong>：欧拉角相加只对同轴旋转成立；父级绕 X/Y 旋转时，子节点的平移也必须被完整旋转。另外，非均匀缩放叠加旋转会产生<strong>剪切（shear）</strong>，分解字段无法精确表示，此时应以 <code>matrix</code> 为准。3D 组件直接提交 <code>matrix</code>。</li>' +
-        '<li>两者在 <code>push</code> 里同时更新：2D 组件读分解字段（快路径），3D 组件读 <code>matrix</code>（通用、精确）。矩阵路径也有无分配的读取方式：<code>TransformStack.currentMatrix()</code> / <code>node.getCurrentMatrix()</code> 直接返回当前世界矩阵，不创建 <code>snapshot()</code> 对象；<code>material.ts</code> 用它读取父矩阵。</li>' +
+        '<li><strong>分解字段用于兼容与标量继承</strong>：<code>tx / ty / rotationZ / scaleX / scaleY</code> 仍随 <code>push</code> 更新（<code>rotation</code> 是 <code>rotationZ</code> 的别名），2D 组件继续读取 <code>transform.opacity</code> 做透明度继承；但它们不再用来重建几何变换。</li>' +
+        '<li><strong>矩阵是所有组件共用的精确表示</strong>：2D 组件调用 <code>composeLocal2D(transform, ...)</code> 计算 <code>transform.matrix × localMatrix(T·Rz·S)</code> 并把结果矩阵交给 <code>addShape</code>；3D 组件提交 <code>transform.matrix × localMatrix(T·Rx·Ry·Rz·S)</code>。父级绕 X/Y 旋转、非均匀缩放叠加旋转产生的<strong>剪切（shear）</strong>，分解字段无法精确表示，矩阵可以。</li>' +
+        '<li>因此“父级非均匀缩放 + 子级旋转”也能正确合成（旧版用分解字段重建会算错）。矩阵路径也有无分配的读取方式：<code>TransformStack.currentMatrix()</code> / <code>node.getCurrentMatrix()</code> 直接返回当前世界矩阵，不创建 <code>snapshot()</code> 对象；<code>material.ts</code> 用它读取父矩阵。</li>' +
         '</ul>' +
         '<p><code>pop()</code> 从栈里弹出上一个状态并恢复 <code>current</code>。因为绘制是前序遍历，push / pop 严格嵌套，栈永远成对。</p>' +
         '</div>' +
@@ -324,7 +341,12 @@
         '<h3>源码对照：gfx 的实现</h3>' +
         '<p>gfx 的 <code>TransformStack.push</code> 核心合成部分如下（省略了前面的默认值解构，例如 <code>const tx = transform.tx ?? 0</code>）：</p>' +
         '</div>' +
-        T.code(PUSH_EXCERPT, { file: 'packages/gfx/src/transform-stack.ts', lines: '143-165', title: 'TransformStack.push' }) +
+        T.code(PUSH_EXCERPT, { file: 'packages/gfx/src/transform-stack.ts', lines: '165-187', title: 'TransformStack.push' }) +
+
+        '<div class="prose">' +
+        '<p>2D 组件不再用分解字段重建变换，而是调用 <code>composeLocal2D</code> 把局部矩阵乘到父级世界矩阵上：</p>' +
+        '</div>' +
+        T.code(COMPOSE_EXCERPT, { file: 'packages/gfx/src/transform-stack.ts', lines: '118-130', title: 'composeLocal2D' }) +
 
         '<div class="prose">' +
         '<p>gfx 的 <code>group</code> 组件把容器语义实现为三步：push → drawChildren → pop。</p>' +
@@ -339,8 +361,8 @@
         '<div class="summary"><h4>本章要点</h4><ul>' +
         '<li>标准层级变换：<code>M_world = M_parent · M_local</code>（列向量、列主序）；场景图通常按前序遍历绘制，父状态在访问子节点时生效。</li>' +
         '<li>gfx 的 <code>group</code> 用 <code>pushTransform → drawChildren → popTransform</code> 实现容器语义，变换只在子树绘制期间生效。</li>' +
-        '<li>gfx 的 <code>TransformStack.push</code> 同时维护分解字段和矩阵：分解字段是 2D 快路径（旋转相加、缩放相乘、透明度相乘），矩阵是通用精确表示（<code>parent.matrix * localMatrix(T·Rx·Ry·Rz·S)</code>），并可通过 <code>getCurrentMatrix()</code> 无分配读取。</li>' +
-        '<li>非均匀缩放叠加旋转会产生剪切，分解字段无法精确表示，应以 <code>matrix</code> 为准；透明度继承在 gfx 中是逐图元 alpha 相乘，不同于 CSS / SVG 的组透明度。</li>' +
+        '<li>gfx 的 <code>TransformStack.push</code> 同时维护分解字段和矩阵：分解字段保留兼容语义（<code>opacity</code> 仍用于透明度继承），矩阵是所有几何变换的来源；2D 组件用 <code>composeLocal2D</code> 计算 <code>transform.matrix × localMatrix(T·Rz·S)</code>，3D 组件用 <code>transform.matrix × localMatrix(T·Rx·Ry·Rz·S)</code>，并可通过 <code>getCurrentMatrix()</code> 无分配读取。</li>' +
+        '<li>非均匀缩放叠加旋转会产生剪切，必须用矩阵合成（2D 与 3D 组件都已走矩阵路径）；透明度继承在 gfx 中是逐图元 alpha 相乘，不同于 CSS / SVG 的组透明度。</li>' +
         '<li>gfx 的 2D 相机把世界原点放在画布中心、y 向上；这是 gfx 的选择，不是 2D 的通用约定（Canvas 2D / DOM 是左上角原点、y 向下）。</li>' +
         '</ul></div>'
       );
@@ -367,7 +389,7 @@
         { node: 'root', action: 'root.draw()', stack: ['identity'], note: '前序遍历开始：root 没有变换，直接递归 children' },
         { node: 'parent', action: 'pushTransform(parent)', stack: ['identity', 'parent'], note: '压入父 group：平移、旋转、缩放、透明度' },
         { node: 'child', action: 'pushTransform(child)', stack: ['identity', 'parent', 'child'], note: '压入子 group：在父变换基础上继续合成' },
-        { node: 'rect', action: 'rect.draw() → addShape()', stack: ['identity', 'parent', 'child'], note: '叶子读取 getCurrentTransform()，提交矩形' },
+        { node: 'rect', action: 'rect.draw() → addShape()', stack: ['identity', 'parent', 'child'], note: '叶子读取 getCurrentTransform() → composeLocal2D()，提交矩形' },
         { node: 'child', action: 'popTransform()', stack: ['identity', 'parent'], note: '子 group 画完，弹出自己的变换' },
         { node: 'parent', action: 'popTransform()', stack: ['identity'], note: '父 group 画完，弹出自己的变换' },
       ];

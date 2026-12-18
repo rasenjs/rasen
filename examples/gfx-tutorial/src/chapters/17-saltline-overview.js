@@ -21,32 +21,33 @@
   var PIXEL_BUDGET = { low: 1e6, medium: 15e5, high: 23e5, ultra: 37e5 };
 
   var URL_PARAM_ROWS = [
-    ['?q=test|low|medium|high|ultra', '显式画质预设，优先于自动检测', 'main.tsx:68 · quality.ts:115'],
-    ['?shot', '测试模式：画质 test、关闭动态分辨率、后处理 fast 曝光、阴影每帧更新', 'main.tsx:68,88 · post/component.tsx:35'],
-    ['?show=<name>', '隔离展示一个子系统（mats/level/backdrop/ground/fx/weapon/enemies/props/render/audio）', 'main.tsx:75 · showcase/registry.ts:21'],
-    ['?bench / #bench', '基准模式：强制 noaudio + autostart', 'main.tsx:62'],
-    ['?autostart', '跳过标题画面直接开始', 'runtime.ts:469'],
-    ['?seed=<n>', '主 RNG 种子（默认 4207）', 'main.tsx:71'],
-    ['?eseed=<n>', '敌人 RNG 种子（默认 9001）', 'runtime.ts:273'],
-    ['?cam=x,y,z,tx,ty,tz', '相机位置与注视点覆盖', 'main.tsx:130'],
-    ['?fov=<deg>', '垂直 FOV 覆盖', 'main.tsx:136'],
-    ['?exposure=<n>', '曝光覆盖', 'main.tsx:137'],
-    ['?noaudio', '静音', 'runtime.ts:103'],
-    ['?noweapon', '隐藏武器视图模型', 'runtime.ts:476'],
-    ['?post=0', '关闭后处理链（保留平面反射与阴影）', 'main.tsx:86 · post/component.tsx:56'],
-    ['?ao=0 · ?vol=0 · ?bloom=0', '关闭 AO / 体积光 / Bloom', 'post/index.ts:110-112'],
-    ['?mb=1', '强制运动模糊', 'post/index.ts:113'],
-    ['?dynres=0', '关闭动态分辨率', 'main.tsx:88'],
-    ['?tex=<n>', '覆盖烘焙纹理分辨率', 'main.tsx:70'],
-    ['?wet=<n>', '覆盖场景湿度（mats showcase）', 'showcases/mats.tsx:166'],
-    ['?dt=<n>', '固定模拟步长（秒）', 'runtime.ts:501'],
-    ['?noground · ?gmat=<name>', 'showcase 地面开关 / 材质', 'main.tsx:221'],
-    ['?only=<list>', 'mats showcase 只显示指定材质', 'showcases/mats.tsx'],
-    ['?debugshadow=1', '阴影调试', 'post/index.ts:201'],
+    ['?q=test|low|medium|high|ultra', '显式画质预设，优先于自动检测', 'state.ts:33 · tools/quality.ts:118'],
+    ['?shot', '测试模式：画质 test、关闭动态分辨率、后处理 fast 曝光、阴影每帧更新', 'state.ts:33,53 · post/component.tsx:37'],
+    ['?show=<name>', '隔离展示一个子系统（mats/level/backdrop/ground/fx/weapon/enemies/props/render/audio）', 'state.ts:40 · showcases/registry.ts:21'],
+    ['?bench / #bench', '基准模式：强制 noaudio + autostart', 'state.ts:27'],
+    ['?autostart', '跳过标题画面直接开始', 'runtime.ts:471'],
+    ['?seed=<n>', '主 RNG 种子（默认 4207）', 'state.ts:36'],
+    ['?eseed=<n>', '敌人 RNG 种子（默认 9001）', 'runtime.ts:275'],
+    ['?cam=x,y,z,tx,ty,tz', '相机位置与注视点覆盖', 'state.ts:96'],
+    ['?fov=<deg>', '垂直 FOV 覆盖', 'state.ts:108'],
+    ['?exposure=<n>', '曝光覆盖', 'state.ts:109'],
+    ['?noaudio', '静音', 'state.ts:29 · runtime.ts:105'],
+    ['?noweapon', '隐藏武器视图模型', 'runtime.ts:478'],
+    ['?post=0', '关闭后处理链（保留平面反射与阴影）', 'state.ts:51 · post/component.tsx:58'],
+    ['?ao=0 · ?vol=0 · ?bloom=0', '关闭 AO / 体积光 / Bloom', 'post/index.ts:151-153'],
+    ['?mb=1', '强制运动模糊', 'post/index.ts:154'],
+    ['?dynres=0', '关闭动态分辨率', 'state.ts:53'],
+    ['?tex=<n>', '覆盖烘焙纹理分辨率', 'state.ts:35'],
+    ['?wet=<n>', '覆盖场景湿度（mats showcase）', 'showcases/mats.tsx:167'],
+    ['?dt=<n>', '固定模拟步长（秒）', 'runtime.ts:503'],
+    ['?noground · ?gmat=<name>', 'showcase 地面开关 / 材质', 'state.ts:115 · App.tsx:81'],
+    ['?only=<list>', 'mats showcase 只显示指定材质', 'showcases/mats.tsx:48'],
+    ['?debugshadow=1', '阴影调试', 'post/index.ts:245'],
+    ['?renderer=webgl2|webgpu|auto', '选择渲染后端（WebGPU 不可用时回退 WebGL2；持久化到 localStorage）', 'tools/renderer-mode.ts:36 · main.tsx:72'],
   ];
 
   var SHOWCASE_CARDS = [
-    { name: 'mats', desc: '材质目录：每个材质的竖板、地面、球体；三平面投影与贴花墙。' },
+    { name: 'mats', desc: '材质目录：每个材质的竖板、地面、球体（三平面投影）与贴花墙。' },
     { name: 'level', desc: '关卡几何：堆场、仓库、码头、碰撞体与目标点。' },
     { name: 'backdrop', desc: '远景：天空、海面、起重机、船只与灯光。' },
     { name: 'ground', desc: '地面：沥青、水洼、反射与湿度。' },
@@ -54,7 +55,7 @@
     { name: 'weapon', desc: '武器视图模型：步枪、手部、材质与动画。' },
     { name: 'enemies', desc: '敌人：Gull 与 Hound 的模型、骨架与状态机。' },
     { name: 'props', desc: '道具：集装箱、托盘、栏杆、灯柱等。' },
-    { name: 'render', desc: '渲染器：14 个 PBR 球、材质盒、后处理链。' },
+    { name: 'render', desc: '渲染器：14 个 PBR 球、倒角材质盒、木托盘、自发光体与后处理链。' },
     { name: 'audio', desc: '音频测试台：合成音效与音乐。' },
   ];
 
@@ -63,24 +64,49 @@
   // ---------------------------------------------------------------------------
 
   var CODE_MAIN_HEARTBEAT = [
-    "runFrames(rafSchedule(), (dtMs) => {",
-    "  const now = performance.now()",
-    "  const frameMs = lastFrameNow ? now - lastFrameNow : 0",
-    "  lastFrameNow = now",
-    "  dynRes.update(frameMs)",
-    "  applyResolution()",
-    "  const dt = Math.min(dtMs / 1000, 0.05)",
-    "  time.value += dt",
-    "  if (showcaseView) showcaseView.update?.(dt)",
-    "  else gameUpdate(dt)",
-    "  surfaceEnv.exposure = exposure.value",
-    "  window.__frames++",
-    "  if (window.__frames === 2) window.__ready = true",
-    "})",
+    "function startHeartbeat(): void {",
+    "  runFrames(rafSchedule(), (dtMs) => {",
+    "    const now = performance.now()",
+    "    const frameMs = lastFrameNow ? now - lastFrameNow : 0",
+    "    lastFrameNow = now",
+    "    dynRes.update(frameMs)",
+    "    applyResolution()",
+    "    const dt = Math.min(dtMs / 1000, 0.05)",
+    "    time.value += dt",
+    "    if (showcaseView) showcaseView.update?.(dt)",
+    "    else gameUpdate(dt)",
+    "    surfaceEnv.exposure = exposure.value",
+    "    window.__frames++",
+    "    if (window.__frames === 2) window.__ready = true",
+    "  })",
+    "}",
+  ].join('\n');
+
+  var CODE_APP_SCENE = [
+    "    <canvas",
+    "      id=\"view\"",
+    "      width={() => viewW.value}",
+    "      height={() => viewH.value}",
+    "      camera={() => cameraConfig()}",
+    "      contextType={backend.contextType === 'webgpu' ? 'webgpu' : 'webgl2'}",
+    "      webgpuDevice={backend.webgpuDevice ?? undefined}",
+    "      contextOptions={{ antialias: false, alpha: false, depth: true, stencil: false }}",
+  ].join('\n');
+
+  var CODE_RENDERER_MODE = [
+    "export function requestedBackend(): RendererBackend | 'auto' {",
+    "  const fromUrl = paramValue()",
+    "  if (fromUrl === 'webgpu' || fromUrl === 'gpu') return 'webgpu'",
+    "  if (fromUrl === 'webgl2' || fromUrl === 'webgl') return 'webgl2'",
+    "  if (fromUrl === 'auto') return 'auto'",
+    "  const stored = storedValue()",
+    "  if (stored === 'webgpu') return 'webgpu'",
+    "  return 'webgl2'",
+    "}",
   ].join('\n');
 
   var CODE_APPLY_RES = [
-    "function applyResolution(): void {",
+    "export function applyResolution(): void {",
     "  if (!canvasEl) canvasEl = document.querySelector('#game canvas') as HTMLCanvasElement | null",
     "  if (!canvasEl) return",
     "  const dpr = Math.min(window.devicePixelRatio || 1, 2)",
@@ -129,6 +155,39 @@
     "    guard('weapon', weapon.update, step)",
     "    guard('enemies', enemies.update, step)",
     "  }",
+    "  const interior = level.interiorBoxes && level.interiorBoxes[0]",
+    "  if (interior) {",
+    "    const p = camera.eye",
+    "    const inside =",
+    "      p.x > interior.min.x &&",
+    "      p.x < interior.max.x &&",
+    "      p.z > interior.min.z &&",
+    "      p.z < interior.max.z &&",
+    "      p.y < interior.max.y",
+    "    weaponWetness +=",
+    "      ((inside ? 0.3 : 1) - weaponWetness) *",
+    "      Math.min(1, step * (inside ? 0.25 : 0.6))",
+    "    guard('wetness', weapon.setWetness, weaponWetness)",
+    "  }",
+    "  if (game.state !== 'paused') {",
+    "    guard('fx', fxUpdate, step, camera.eye)",
+    "    guard('ground', ground.update, step)",
+    "    guard('level', level.update, step)",
+    "    guard('backdrop', backdrop.update, step)",
+    "  }",
+    "  guard('audio', audio.update, step)",
+    "  guard('hud', hud.update, step)",
+    "  if (params.noweapon) weapon.setVisible(false)",
+    "  guard('input-end', input.endFrame)",
+    "  averageFrameSeconds = averageFrameSeconds",
+    "    ? averageFrameSeconds * 0.95 + step * 0.05",
+    "    : step",
+    "  if (g.camera && typeof g.camera === 'object') {",
+    "    const scene = g.scene as { fovOverride?: { value?: number | null } } | undefined",
+    "    ;(g.camera as Record<string, unknown>).fov =",
+    "      scene?.fovOverride?.value ?? camera.fov",
+    "  }",
+    "}",
   ].join('\n');
 
   var CODE_FLOW_UPDATE = [
@@ -227,10 +286,18 @@
     "  const next = (() => {",
     "    state |= 0",
     "    state = (state + 1831565813) | 0",
-    "    let t = Math.imul(state ^ (state >>> 15), 1 | state)",
-    "    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t",
-    "    return ((t ^ (t >>> 14)) >>> 0) / 4294967296",
+    "    // Mulberry32 mixing step: xor-shift with multiplicative constants.",
+    "    let mixed = Math.imul(state ^ (state >>> 15), 1 | state)",
+    "    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed",
+    "    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296",
     "  }) as Random",
+    "  next.range = (min, max) => min + (max - min) * next()",
+    "  next.int = (min, max) => Math.floor(min + (max - min + 1) * next())",
+    "  next.pick = (items) => items[Math.floor(next() * items.length)]",
+    "  next.sign = () => (next() < 0.5 ? -1 : 1)",
+    "  next.fork = () => createRandom(Math.floor(next() * 4294967296))",
+    "  return next",
+    "}",
   ].join('\n');
 
   var CODE_QUALITY_UPDATE = [
@@ -371,7 +438,7 @@
   var CODE_MAIN_SHOWCASE = [
     "      {showcase ? (",
     "        <>",
-    "          {params.noground ? null : <Surface material={params.gmat || \"concrete\"} geometry={SHOWCASE_GROUND} castShadow={false} />}",
+    "          {params.noground || !showcaseGroundPlane ? null : <Surface material={params.gmat || \"concrete\"} geometry={SHOWCASE_GROUND} castShadow={false} />}",
     "          {showcase.Scene()}",
     "        </>",
     "      ) : (",
@@ -387,63 +454,81 @@
     {
       id: 'main',
       title: 'main.tsx',
-      sub: '入口 · 心跳 · 全局状态',
+      sub: '引导 · 后端选择 · 心跳',
       file: 'examples/saltline/src/main.tsx',
-      lines: '289-301',
-      body: '<strong>职责：</strong>解析 URL 参数、选择画质、创建 RNG / 事件总线 / 响应式 refs、创建动态分辨率控制器、定义 <code>applyResolution()</code> 与 <code>cameraConfig()</code>、声明 <code>Scene</code> / <code>App</code> 组件、挂载到 <code>#app</code>，最后启动 <code>runFrames(rafSchedule(), ...)</code> 心跳。所有全局状态在这里汇合。',
+      lines: '51-66 · 72-100',
+      body: '<strong>职责：</strong>薄引导层。解析 <code>?renderer=</code>（<code>tools/renderer-mode.ts</code>）：请求 WebGPU 时异步 <code>acquireWebGpuDevice()</code> 并把设备写入 <code>state.ts</code> 导出的 <code>backend</code>，不可用或默认则回退 WebGL2；随后 <code>mount(App(), container)</code> 挂载根组件、启动 <code>runFrames(rafSchedule(), ...)</code> 心跳、隐藏启动画面并监听 <code>resize</code> 更新 <code>viewW/viewH</code>。URL 参数、画质、RNG、事件总线与响应式状态已抽到 <code>state.ts</code>。',
       code: CODE_MAIN_HEARTBEAT,
     },
     {
-      id: 'gamescene',
-      title: 'GameScene.tsx',
+      id: 'app',
+      title: 'App.tsx · state.ts',
+      sub: '根 Scene · 共享状态 · 渲染后端',
+      file: 'examples/saltline/src/App.tsx · examples/saltline/src/state.ts',
+      lines: 'App.tsx:35-97 · state.ts:24-64,119-157',
+      body: '<strong>职责：</strong><code>App.tsx</code> 的 <code>Scene</code> 拥有响应式 <code>&lt;canvas id="view"&gt;</code>：<code>camera</code>、<code>width/height</code>、<code>contextType</code>（<code>webgl2</code> / <code>webgpu</code>，设备来自 <code>backend.webgpuDevice</code>）、renderOptions、带 <code>wgsl</code> 孪生模块的天空 <code>&lt;material&gt;</code>、<code>&lt;Post /&gt;</code>，以及 <code>showcase</code> / <code>&lt;GameScene /&gt;</code> 分支（含 <code>SHOWCASE_GROUND</code> 地面）。<code>state.ts</code> 解析 URL 参数、选择画质与烘焙分辨率、创建 <code>rng</code> / <code>events</code> / <code>showcase</code>、管理 <code>viewW/viewH/time</code> 等 refs、<code>dynRes</code> + <code>applyResolution()</code>、相机覆盖（<code>cameraOverride</code> &gt; <code>showcaseView</code> &gt; <code>gameCameraConfig()</code>）以及 <code>window.__G</code> / <code>__setShot</code> 调试钩子。',
+      code: CODE_APP_SCENE,
+    },
+    {
+      id: 'scene',
+      title: 'scene.tsx',
       sub: 'gfx 场景树 + DOM UI',
-      file: 'examples/saltline/src/game/GameScene.tsx',
-      lines: '159-176',
-      body: '<strong>职责：</strong><code>GameSceneView</code> 把关卡部件、风扇、贴花、远景、地面、特效、敌人列表、子弹、继电器灯和武器视图模型组织成 gfx 场景树；<code>GameUI</code> 把 <code>HudView</code> / <code>MenusView</code> / <code>TouchControls</code> 挂到 <code>#ui</code>。包装器负责挂载和返回清理函数。',
+      file: 'examples/saltline/src/scene.tsx',
+      lines: '94-111',
+      body: '<strong>职责：</strong><code>GameSceneView</code> 把关卡部件、风机/设施、贴花、远景、地面、特效、敌人列表（<code>listRef</code>）、子弹、继电器灯和武器视图模型组织成 gfx 场景树；<code>GameUI</code> 把 <code>Hud</code> / <code>Menus</code> / <code>TouchControls</code> 挂到 <code>#ui</code>。包装器负责挂载和返回清理函数，并导出 <code>gameUpdate(dt)</code> / <code>gameCameraConfig()</code> / <code>getGame</code>。',
       code: CODE_GAMESCENE_WRAPPER,
     },
     {
       id: 'runtime',
       title: 'runtime.ts',
       sub: 'getGame() 单例 · update(dt)',
-      file: 'examples/saltline/src/game/runtime.ts',
-      lines: '500-526',
-      body: '<strong>职责：</strong><code>getGame()</code> 懒加载单例；<code>createGameRuntime()</code> 按顺序构建 level、backdrop、ground、physics、input、camera、player、fx、enemies、combat、weapon、audio、hud、game flow；<code>update(dt)</code> 驱动每帧模拟；<code>cameraConfig()</code> 读取 <code>frameTick</code> 让相机响应式更新。',
+      file: 'examples/saltline/src/runtime.ts',
+      lines: '502-528',
+      body: '<strong>职责：</strong><code>getGame()</code> 懒加载单例；<code>createGameRuntime()</code> 按顺序构建 level、backdrop、ground、physics、input、camera、player、fx、enemies/combat、weapon、audio、hud、game flow，并暴露 <code>GameRuntime</code> 接口（含 <code>cameraTick</code>、<code>render</code>、<code>stats()</code>）；<code>update(dt)</code> 驱动每帧模拟并用 <code>guard()</code> 隔离各子系统；<code>cameraConfig()</code> 读取 <code>frameTick</code> 让相机响应式更新。',
       code: CODE_RUNTIME_UPDATE,
     },
     {
       id: 'flow',
       title: 'flow.ts',
       sub: '游戏状态机 · 波次 · 目标',
-      file: 'examples/saltline/src/game/flow.ts',
-      lines: '965-1001',
-      body: '<strong>职责：</strong>状态机 <code>title / intro / playing / paused / dead / complete</code>；<code>startRun</code> / <code>pauseGame</code> / <code>resumeGame</code>；<code>update(dt)</code> 按状态分发；<code>relayStates</code> 是响应式 ref；还负责波次、目标、撤离点、菜单和难度。',
+      file: 'examples/saltline/src/flow.ts',
+      lines: '974-1010',
+      body: '<strong>职责：</strong><code>createGameFlow()</code> 返回状态机 <code>title / intro / playing / paused / dead / complete</code>；<code>start({ skipIntro, quick })</code> / <code>pause()</code> / <code>resume()</code>；<code>update(dt)</code> 按状态分发；<code>relayStates</code> 是响应式 ref；还负责波次、目标、撤离点、菜单、<code>DIFFICULTY_TUNING</code>（Standard / Hard / Brutal）与 Mission / Holdout 模式。',
       code: CODE_FLOW_UPDATE,
     },
     {
       id: 'refs',
       title: 'reactive refs',
       sub: '模拟写入 → JSX 读取',
-      file: 'examples/saltline/src/game/runtime.ts',
-      lines: '561-572',
-      body: '<strong>职责：</strong><code>ref()</code> 来自 <code>@rasenjs/reactive-signals</code>。模拟写入 ref，JSX 读取 ref，gfx 订阅后重绘。例子：<code>time</code>、<code>viewW/viewH</code>、<code>playerPos/Yaw/Pitch</code>、<code>cameraOverride</code>、<code>fovOverride</code>、<code>exposure</code>、<code>relayStates</code>、<code>enemies.listRef</code>、子弹的 <code>view</code> 字段、HUD 的 <code>visible/objective/heading/...</code>。',
+      file: 'examples/saltline/src/state.ts · flow.ts · runtime.ts',
+      lines: 'state.ts:93-115,119-147 · runtime.ts:563-574',
+      body: '<strong>职责：</strong><code>ref()</code> 来自 <code>@rasenjs/reactive-signals</code>。<code>state.ts</code> 导出 <code>viewW/viewH/time</code>、<code>playerPos/Yaw/Pitch</code>、<code>cameraOverride</code>、<code>fovOverride</code>、<code>exposure</code>；<code>flow.ts</code> 的 <code>relayStates</code>、<code>enemies/system.ts</code> 的 <code>listRef</code>、子弹的 <code>view</code> 字段、HUD（<code>ui/hud.ts</code>）的 <code>visible/objective/heading/...</code> 也是 ref。模拟写入 ref，JSX 读取 ref，gfx 订阅后重绘。',
       code: CODE_CAMERA_CONFIG,
     },
     {
       id: 'events',
-      title: 'events.ts',
+      title: 'tools/events.ts',
       sub: '极简发布 / 订阅',
-      file: 'examples/saltline/src/events.ts',
-      lines: '11-37',
+      file: 'examples/saltline/src/tools/events.ts',
+      lines: '11-38',
       body: '<strong>职责：</strong>解耦“发生了什么”和“谁关心”。<code>on</code> 返回取消订阅函数；<code>emit</code> 对每个 handler 做 try/catch。事件例子：<code>game:state</code>、<code>enemy:spawn/hit/killed/telegraph/fire/melee/step/alert</code>、<code>quality:auto</code>、<code>input:lock</code>。',
       code: CODE_EVENTS,
     },
     {
+      id: 'renderer',
+      title: 'tools/renderer-mode.ts',
+      sub: 'WebGPU / WebGL2 后端选择',
+      file: 'examples/saltline/src/tools/renderer-mode.ts',
+      lines: '36-44 · 76-95',
+      body: '<strong>职责：</strong>解析 <code>?renderer=webgl2|webgpu|auto</code>（也读取 <code>localStorage</code> 的 <code>saltline:renderer</code>），<code>acquireWebGpuDevice()</code> 请求适配器/设备，<code>activeBackend()</code> / <code>setActiveBackend()</code> 记录运行时选择；<code>switchBackend()</code> 持久化并通过 <code>?renderer=</code> 重载页面（因为设备请求是异步的，须在同步挂载 canvas 前完成）。<code>webgpu.d.ts</code> 引入 <code>@webgpu/types</code>。',
+      code: CODE_RENDERER_MODE,
+    },
+    {
       id: 'quality',
-      title: 'quality.ts',
+      title: 'tools/quality.ts',
       sub: '动态分辨率 · 画质选择',
-      file: 'examples/saltline/src/quality.ts',
-      lines: '75-104',
+      file: 'examples/saltline/src/tools/quality.ts',
+      lines: '77-106',
       body: '<strong>职责：</strong><code>PIXEL_BUDGET</code>、<code>createDynamicResolution()</code>、<code>chooseQuality()</code>。21.5ms / 17.4ms 阈值、0.6 下限、<code>floorHits</code> 触发降档；<code>chooseQuality</code> 按显式参数 → 移动端 → WebGL 渲染器探测的顺序选择预设。',
       code: CODE_QUALITY_UPDATE,
     },
@@ -452,26 +537,26 @@
       title: 'config.ts',
       sub: '画质预设 · 世界常量',
       file: 'examples/saltline/src/config.ts',
-      lines: '97-122',
+      lines: '103-128',
       body: '<strong>职责：</strong><code>QUALITY_PRESETS</code>（test / low / medium / high / ultra）、<code>WORLD_BOUNDS</code>、<code>SUN_LIGHT</code>、<code>SKY_COLORS</code>、<code>PLAYER_DIMENSIONS</code>。每个预设是一组渲染参数的打包。',
       code: CODE_CONFIG_HIGH_ULTRA,
     },
     {
       id: 'showcase',
-      title: 'showcase/',
+      title: 'showcases/',
       sub: '?show= 隔离测试模式',
-      file: 'examples/saltline/src/showcase/registry.ts · types.ts',
-      lines: '21-41',
-      body: '<strong>职责：</strong><code>?show=&lt;name&gt;</code> 映射到模块；模块提供 <code>Scene()</code> 和 <code>view()</code>（cam / target / fov / update）。<code>main.tsx</code> 用条件分支替换 <code>GameScene</code>。注册表显式列出每个模块，因为 Rasen 编译器在编译期解析组件标签。',
+      file: 'examples/saltline/src/showcases/registry.ts · types.ts',
+      lines: '21-44 · 14-30',
+      body: '<strong>职责：</strong><code>?show=&lt;name&gt;</code> 映射到模块；模块提供 <code>Scene()</code> 和 <code>view()</code>（cam / target / fov / update）。<code>App.tsx</code> 用条件分支替换 <code>&lt;GameScene /&gt;</code>，并决定是否铺设 80×80 的 <code>SHOWCASE_GROUND</code>（<code>ground</code> showcase 自带地面；<code>?noground</code> 可关闭）。注册表显式列出每个模块，因为 Rasen 编译器在编译期解析组件标签。',
       code: CODE_REGISTRY,
     },
     {
       id: 'subsystems',
       title: '子系统',
-      sub: 'world · weapons · enemies · effects · post · audio · ui …',
-      file: 'examples/saltline/src/game/runtime.ts',
-      lines: '125-130',
-      body: '<strong>职责：</strong>世界（level / ground / backdrop / physics）、武器（rig / rifle / hands / materials）、敌人（gull / hound / manager / rig）、特效（particles / pools）、后处理（HDR / AO / 体积光 / Bloom / 运动模糊 / 调色 / FXAA）、音频（合成）、UI（HUD / menus / touch）、材质（catalog / bake / surface shader）、输入、战斗、玩家。',
+      sub: 'port · rifle · enemies · effects · post · audio · materials · ui …',
+      file: 'examples/saltline/src/runtime.ts',
+      lines: '127-173',
+      body: '<strong>职责：</strong>世界（<code>port/</code>：level / ground / backdrop / physics / skyline）、武器（<code>rifle/</code>）、敌人（<code>enemies/</code>：Gull / Hound / manager / system）、特效（<code>effects/</code>）、后处理（<code>post/</code>：HDR / AO / 体积光 / Bloom / 运动模糊 / 调色 / FXAA）、音频（<code>audio/</code> 合成）、UI（<code>ui/</code>：HUD / menus / touch）、材质（<code>materials/</code>：catalog / bake / surface shader / decals）、输入与战斗（<code>player/</code>）、工具（<code>tools/</code>：events / random / math / quality / geometry / renderer-mode）、天空（<code>sky.ts</code>）。',
       code: CODE_RUNTIME_BUILD,
     },
   ];
@@ -541,16 +626,16 @@
 
     // main.tsx
     s += '<rect x="12" y="12" width="420" height="92" rx="12" fill="rgba(76,201,240,0.08)" stroke="#4cc9f0" stroke-opacity="0.6"/>';
-    s += svgText(24, 34, 'main.tsx — 入口与心跳', { size: 13, weight: 700 });
-    s += svgBox(24, 46, 126, 52, 'URL 参数 + 画质', ['?q= ?show= ?shot', 'chooseQuality()'], '#4cc9f0', 'rgba(76,201,240,0.06)', { titleSize: 10.5, subSize: 8.8 });
-    s += svgBox(158, 46, 126, 52, '状态 + 动态分辨率', ['refs · rng · events', 'dynRes + applyResolution'], '#4cc9f0', 'rgba(76,201,240,0.06)', { titleSize: 10.5, subSize: 8.4 });
-    s += svgBox(292, 46, 128, 52, '心跳 + 挂载', ['runFrames(rafSchedule)', 'mount(App())'], '#4cc9f0', 'rgba(76,201,240,0.06)', { titleSize: 10.5, subSize: 8.8 });
+    s += svgText(24, 34, 'main.tsx — 后端引导 + 心跳', { size: 13, weight: 700 });
+    s += svgBox(24, 46, 126, 52, 'state.ts + 画质', ['?q= ?show= ?shot', 'chooseQuality() · rng'], '#4cc9f0', 'rgba(76,201,240,0.06)', { titleSize: 10.5, subSize: 8.8 });
+    s += svgBox(158, 46, 126, 52, '状态 + 动态分辨率', ['refs · events · dynRes', 'applyResolution()'], '#4cc9f0', 'rgba(76,201,240,0.06)', { titleSize: 10.5, subSize: 8.4 });
+    s += svgBox(292, 46, 128, 52, 'renderer-mode + 挂载', ['?renderer= → WebGPU/WebGL2', 'mount(App())'], '#4cc9f0', 'rgba(76,201,240,0.06)', { titleSize: 10.5, subSize: 8.3 });
 
-    // GameScene.tsx
+    // App.tsx + scene.tsx
     s += '<rect x="12" y="132" width="420" height="96" rx="12" fill="rgba(124,92,255,0.08)" stroke="#7c5cff" stroke-opacity="0.6"/>';
-    s += svgText(24, 154, 'GameScene.tsx — 场景树 + UI 覆盖层', { size: 13, weight: 700 });
-    s += svgBox(24, 164, 194, 54, 'GameSceneView', ['level · backdrop · ground · fx', 'enemies · bolts · weapon'], '#7c5cff', 'rgba(124,92,255,0.06)', { titleSize: 10.5, subSize: 8.5 });
-    s += svgBox(226, 164, 194, 54, 'GameUI → #ui', ['HudView · MenusView', 'TouchControls'], '#7c5cff', 'rgba(124,92,255,0.06)', { titleSize: 10.5, subSize: 8.5 });
+    s += svgText(24, 154, 'App.tsx + scene.tsx — 根 Scene + 场景树 / UI', { size: 13, weight: 700 });
+    s += svgBox(24, 164, 194, 54, 'App.tsx <Scene>', ['<canvas> + 天空 wgsl + <Post />', 'showcase 分支 / <GameScene />'], '#7c5cff', 'rgba(124,92,255,0.06)', { titleSize: 10.5, subSize: 8.5 });
+    s += svgBox(226, 164, 194, 54, 'GameSceneView · GameUI → #ui', ['level · port · fx · enemies', 'Hud · Menus · TouchControls'], '#7c5cff', 'rgba(124,92,255,0.06)', { titleSize: 10.5, subSize: 8.5 });
 
     // runtime.ts
     s += '<rect x="12" y="244" width="420" height="96" rx="12" fill="rgba(255,183,3,0.08)" stroke="#ffb703" stroke-opacity="0.6"/>';
@@ -561,23 +646,23 @@
     // subsystems
     s += '<rect x="12" y="368" width="420" height="84" rx="12" fill="rgba(61,220,151,0.08)" stroke="#3ddc97" stroke-opacity="0.6"/>';
     s += svgText(24, 390, '子系统（src/ 目录）', { size: 13, weight: 700 });
-    s += svgBox(24, 396, 126, 52, '世界', ['world/ · physics'], '#3ddc97', 'rgba(61,220,151,0.06)', { titleSize: 10.5, subSize: 8.2 });
-    s += svgBox(158, 396, 126, 52, '战斗', ['player/ · weapons/', 'enemies/ · combat/'], '#3ddc97', 'rgba(61,220,151,0.06)', { titleSize: 10.5, subSize: 8.2 });
-    s += svgBox(292, 396, 128, 52, '表现', ['effects/ · post/ · audio/', 'ui/ · materials/ · input/'], '#3ddc97', 'rgba(61,220,151,0.06)', { titleSize: 10.5, subSize: 8.2 });
+    s += svgBox(24, 396, 126, 52, '世界', ['port/ · physics', 'sky.ts'], '#3ddc97', 'rgba(61,220,151,0.06)', { titleSize: 10.5, subSize: 8.2 });
+    s += svgBox(158, 396, 126, 52, '战斗', ['player/ · rifle/', 'enemies/'], '#3ddc97', 'rgba(61,220,151,0.06)', { titleSize: 10.5, subSize: 8.2 });
+    s += svgBox(292, 396, 128, 52, '表现', ['effects/ · post/ · audio/', 'ui/ · materials/ · tools/'], '#3ddc97', 'rgba(61,220,151,0.06)', { titleSize: 10.5, subSize: 8.2 });
 
     // right column
-    s += svgBox(456, 132, 172, 84, 'events.ts', ['on / off / emit', 'game:state · enemy:*', 'quality:auto · input:lock'], '#ffb703', 'rgba(255,183,3,0.06)', { titleSize: 11, subSize: 8.5 });
-    s += svgBox(456, 244, 172, 96, 'reactive-signals refs', ['模拟写入 → JSX 读取', 'time · relayStates', 'enemies.listRef · HUD refs'], '#f472b6', 'rgba(244,114,182,0.06)', { titleSize: 11, subSize: 8.5 });
-    s += svgBox(456, 368, 172, 84, 'gfx <canvas>', ['GameSceneView 的 JSX 树', '订阅 ref → 重绘'], '#7c5cff', 'rgba(124,92,255,0.06)', { titleSize: 11, subSize: 8.5 });
-    s += svgBox(456, 480, 172, 84, 'WebGL2 GPU', ['场景 → HDR 后处理', '→ 屏幕'], '#3ddc97', 'rgba(61,220,151,0.06)', { titleSize: 11, subSize: 8.5 });
+    s += svgBox(456, 132, 172, 84, 'tools/events.ts', ['on / off / emit', 'game:state · enemy:*', 'quality:auto · input:lock'], '#ffb703', 'rgba(255,183,3,0.06)', { titleSize: 11, subSize: 8.5 });
+    s += svgBox(456, 244, 172, 96, 'reactive-signals refs', ['模拟写入 → JSX 读取', 'state.ts refs · relayStates', 'enemies.listRef · HUD refs'], '#f472b6', 'rgba(244,114,182,0.06)', { titleSize: 11, subSize: 8.5 });
+    s += svgBox(456, 368, 172, 84, 'gfx <canvas>', ['App.tsx <Scene> 的 JSX 树', '订阅 ref → 重绘'], '#7c5cff', 'rgba(124,92,255,0.06)', { titleSize: 11, subSize: 8.5 });
+    s += svgBox(456, 480, 172, 84, 'WebGL2 / WebGPU GPU', ['场景 → HDR 后处理', '→ 屏幕'], '#3ddc97', 'rgba(61,220,151,0.06)', { titleSize: 11, subSize: 8.5 });
 
     // key files
     s += '<rect x="12" y="480" width="420" height="96" rx="12" fill="rgba(147,164,195,0.05)" stroke="#2a3f6b" stroke-opacity="0.8"/>';
     s += svgText(24, 502, '关键文件', { size: 12, weight: 700, fill: '#cfe0fb' });
     var files = [
-      ['main.tsx — 入口 / 心跳', 'flow.ts — 状态机 / 波次', 'events.ts — 事件总线'],
-      ['GameScene.tsx — 场景树 / UI', 'quality.ts — 动态分辨率', 'random.ts — 种子 PRNG'],
-      ['runtime.ts — 运行时', 'config.ts — 预设 / 常量', 'showcase/ — 隔离模式'],
+      ['main.tsx — 引导 / 心跳', 'flow.ts — 状态机 / 波次', 'tools/events.ts — 事件总线'],
+      ['App.tsx · scene.tsx — 根 Scene', 'tools/quality.ts — 动态分辨率', 'tools/random.ts — 种子 PRNG'],
+      ['runtime.ts — 运行时', 'config.ts — 预设 / 常量', 'showcases/ — 隔离模式'],
     ];
     for (var c = 0; c < 3; c++) {
       for (var r = 0; r < 3; r++) {
@@ -1014,7 +1099,7 @@
       state.lastEvent = '等待采样窗口…';
     }
 
-    // Mirror of createDynamicResolution().update() in src/quality.ts.
+    // Mirror of createDynamicResolution().update() in src/tools/quality.ts.
     function dynUpdate(dtMs) {
       if (!state.enabled || dtMs > 1500) return false;
       state.settle -= dtMs / 1000;
@@ -1477,6 +1562,7 @@
       q: '', show: '', shot: false, bench: false, autostart: false, seed: '4207',
       cam: false, fov: 74, exposure: 1, noaudio: false, noweapon: false,
       post0: false, dynres0: false, ao0: false, vol0: false, bloom0: false, mb1: false,
+      renderer: '',
     };
 
     var PARAM_DESC = {
@@ -1497,6 +1583,7 @@
       vol: 'vol=0 关闭体积光',
       bloom: 'bloom=0 关闭 Bloom',
       mb: 'mb=1 强制运动模糊',
+      renderer: '渲染后端（webgpu 不可用时回退 WebGL2；持久化到 localStorage）',
     };
 
     function activeParams() {
@@ -1518,6 +1605,7 @@
       if (state.vol0) list.push(['vol', '0']);
       if (state.bloom0) list.push(['bloom', '0']);
       if (state.mb1) list.push(['mb', '1']);
+      if (state.renderer) list.push(['renderer', state.renderer]);
       return list;
     }
 
@@ -1569,6 +1657,13 @@
       if (postOverrides.length) postText += ' · ' + postOverrides.join(' · ');
 
       var sceneText = state.show ? 'showcase: ' + state.show : 'GameScene';
+      var backendText = state.renderer === 'webgpu'
+        ? 'WebGPU（不可用回退 WebGL2）'
+        : state.renderer === 'auto'
+          ? '自动（WebGPU → WebGL2）'
+          : state.renderer === 'webgl2'
+            ? 'WebGL2'
+            : 'WebGL2（默认）';
       var startText = (state.bench || state.shot || state.autostart) ? '跳过标题（autostart）' : '标题画面';
       var audioText = (state.bench || state.noaudio) ? '静音' : '开启';
       var camText = state.cam ? '覆盖 cam=-32,2,6,0,1,0' : '游戏相机';
@@ -1581,6 +1676,7 @@
           '<span class="kv"><span class="k">动态分辨率</span><span class="v ' + (dynReasons.length ? 'warn' : 'good') + '">' + T.escapeHtml(dynText) + '</span></span>' +
           '<span class="kv"><span class="k">后处理</span><span class="v">' + T.escapeHtml(postText) + '</span></span>' +
           '<span class="kv"><span class="k">场景</span><span class="v">' + T.escapeHtml(sceneText) + '</span></span>' +
+          '<span class="kv"><span class="k">后端</span><span class="v">' + T.escapeHtml(backendText) + '</span></span>' +
           '<span class="kv"><span class="k">启动</span><span class="v">' + T.escapeHtml(startText) + '</span></span>' +
           '<span class="kv"><span class="k">音频</span><span class="v">' + T.escapeHtml(audioText) + '</span></span>' +
           '<span class="kv"><span class="k">相机</span><span class="v">' + T.escapeHtml(camText) + '</span></span>' +
@@ -1685,6 +1781,16 @@
       {
         type: 'toggle', name: 'mb1', label: '?mb=1 强制运动模糊', value: state.mb1,
         onInput: function (v) { state.mb1 = v; update(); },
+      },
+      {
+        type: 'select', name: 'renderer', label: '?renderer= 渲染后端', value: state.renderer,
+        options: [
+          { value: '', label: '默认（WebGL2）' },
+          { value: 'auto', label: 'auto' },
+          { value: 'webgl2', label: 'webgl2' },
+          { value: 'webgpu', label: 'webgpu' },
+        ],
+        onInput: function (v) { state.renderer = v; update(); },
       },
     ]);
     update();
@@ -2077,28 +2183,31 @@
 
     var state = { selected: 'mats', ground: true, post: true };
     var SHOWCASE_INFO = {
-      mats: { scene: '材质竖板 + 地面 + 球体 + 贴花墙', camera: '展示相机（环绕材质）', update: '无' },
-      level: { scene: '堆场 / 仓库 / 码头几何 + 碰撞体', camera: '俯视关卡相机', update: '无' },
-      backdrop: { scene: '天空 + 海面 + 起重机 + 船只', camera: '远景相机', update: '无' },
-      ground: { scene: '沥青 + 水洼 + 反射 + 湿度', camera: '贴地相机', update: '无' },
-      fx: { scene: '粒子池 + 曳光 + 枪口焰 + 爆炸', camera: '特效相机', update: '有（粒子推进）' },
+      mats: { scene: '材质竖板 / 地面 / 球体（三平面）+ 贴花墙', camera: '展示相机（环绕材质）', update: '无' },
+      level: { scene: '堆场 / 仓库 / 码头几何 + 碰撞体', camera: '俯视关卡相机', update: '有（level.update）' },
+      backdrop: { scene: '天空 + 海面 + 起重机 + 船只', camera: '远景相机', update: '有（backdrop.update）' },
+      ground: { scene: '沥青 + 水洼 + 反射 + 湿度（自带地面）', camera: '贴地相机', update: '有（ground.update）' },
+      fx: { scene: '粒子池 + 曳光 + 枪口焰 + 烟雾 + 爆炸', camera: '特效相机', update: '有（粒子推进）' },
       weapon: { scene: '步枪 + 手部 + 材质 + 动画', camera: '第一人称相机', update: '有（武器动画）' },
       enemies: { scene: 'Gull / Hound 模型 + 骨架 + 状态机', camera: '敌人展示相机', update: '有（AI 状态机）' },
       props: { scene: '集装箱 / 托盘 / 栏杆 / 灯柱', camera: '道具相机', update: '无' },
-      render: { scene: '14 个 PBR 球 + 材质盒 + 后处理链', camera: '渲染测试相机', update: '无' },
-      audio: { scene: '音频测试台（无 3D 场景）', camera: '默认相机', update: '有（音频测试）' },
+      render: { scene: '14 个 PBR 球 + 倒角材质盒 + 木托盘 + 自发光 + 后处理', camera: '渲染测试相机', update: '有（后处理调色参数）' },
+      audio: { scene: '音频测试台（无 3D 场景）', camera: '默认相机', update: '有（音频引擎）' },
     };
 
     function updateReadout() {
       if (!readoutEl) return;
       var info = SHOWCASE_INFO[state.selected];
+      var groundText = state.selected === 'ground'
+        ? '自带地面（不使用 SHOWCASE_GROUND）'
+        : (state.ground ? '显示' : '?noground');
       readoutEl.innerHTML =
         '<span class="kv"><span class="k">?show=</span><span class="v">' + state.selected + '</span></span>' +
         '<span class="kv"><span class="k">Scene()</span><span class="v">' + info.scene + '</span></span>' +
         '<span class="kv"><span class="k">view() 相机</span><span class="v">' + info.camera + '</span></span>' +
         '<span class="kv"><span class="k">update(dt)</span><span class="v">' + info.update + '</span></span>' +
         '<span class="kv"><span class="k">动态分辨率</span><span class="v warn">关闭（showcase 默认）</span></span>' +
-        '<span class="kv"><span class="k">地面</span><span class="v">' + (state.ground ? '显示' : '?noground') + '</span></span>' +
+        '<span class="kv"><span class="k">地面</span><span class="v">' + groundText + '</span></span>' +
         '<span class="kv"><span class="k">后处理</span><span class="v">' + (state.post ? '开启' : '?post=0') + '</span></span>' +
         '<span class="kv"><span class="k">URL</span><span class="v">?show=' + state.selected + (state.ground ? '' : '&noground') + (state.post ? '' : '&post=0') + '</span></span>';
       if (statusEl) statusEl.textContent = state.selected;
@@ -2155,7 +2264,7 @@
         'view(): ' + info.camera,
         'update(dt): ' + info.update,
         'dynRes: 关闭（showcase 默认）',
-        'ground: ' + (state.ground ? '显示' : '?noground'),
+        'ground: ' + (state.selected === 'ground' ? '自带地面' : (state.ground ? 'SHOWCASE_GROUND 显示' : '?noground')),
         'post: ' + (state.post ? '开启' : '?post=0'),
       ];
       var lineStep = compact ? 15 : 18;
@@ -2175,7 +2284,7 @@
         onInput: function (v) { state.selected = v; updateReadout(); },
       },
       {
-        type: 'toggle', name: 'ground', label: '显示 showcase 地面', value: state.ground,
+        type: 'toggle', name: 'ground', label: '显示 SHOWCASE_GROUND 地面', value: state.ground,
         onInput: function (v) { state.ground = v; updateReadout(); },
       },
       {
@@ -2195,7 +2304,7 @@
     num: '17',
     group: 'Saltline 实战',
     title: 'Saltline 全景：一个程序化港口 FPS 的架构',
-    subtitle: '从 three.js 原版移植到 Rasen：入口、场景树、运行时、帧循环、画质分级、动态分辨率与 URL 测试模式。',
+    subtitle: '从 three.js 原版移植到 Rasen：入口、根 Scene / 共享状态、场景树、运行时、帧循环、画质分级、动态分辨率、渲染后端（WebGL2 / WebGPU）与 URL 测试模式。',
 
     render: function () {
       var html = [];
@@ -2231,8 +2340,8 @@
       html.push(
         '<div class="prose">' +
         '<p><strong>Saltline</strong> 是 Rasen 仓库里的一个完整示例：一个程序化生成的港口第一人称射击游戏（FPS）。它的原版用 three.js 写成；移植版保留同一套模拟逻辑（关卡、玩家、武器、敌人、任务流程、后处理），但把场景重建为 Rasen JSX：一个 <code>&lt;canvas&gt;</code>、响应式相机（响应式：数据变化会自动通知依赖它的视图）、<code>&lt;material&gt;</code> 天空、<code>&lt;Surface&gt;</code> 几何体。</p>' +
-        '<p>它没有外部美术资源：几何体由代码生成（<code>geometry.ts</code> 的 <code>boxGeometry</code> / <code>beveledBoxGeometry</code> / <code>planeGeometry</code>），材质纹理在启动时<strong>烘焙</strong>（bake：提前把程序化纹理算好存成图片，运行时直接采样，像提前做菜冷藏），天空用 256×256 噪声纹理 + 片元着色器生成（<code>sky.ts</code>），音效也是合成的（<code>audio/synthesis.ts</code>）。</p>' +
-        '<p>技术栈：<code>@rasenjs/gfx</code>（WebGL2 渲染器 + 后处理管线；WebGL2 是浏览器里的 3D 图形 API）、<code>@rasenjs/reactive-signals</code>（<code>ref</code> 响应式状态：一个会自动通知订阅者的变量）、<code>@rasenjs/dom</code>（<code>mount</code>）、<code>@rasenjs/animation</code>（<code>rafSchedule</code> / <code>runFrames</code>）、<code>@rasenjs/core</code>（<code>com</code> / <code>each</code>）。</p>' +
+        '<p>它没有外部美术资源：几何体由代码生成（<code>tools/geometry.ts</code> 的 <code>boxGeometry</code> / <code>beveledBoxGeometry</code> / <code>planeGeometry</code>），材质纹理在启动时<strong>烘焙</strong>（bake：提前把程序化纹理算好存成图片，运行时直接采样，像提前做菜冷藏），天空用 256×256 噪声纹理 + 片元着色器生成（<code>sky.ts</code>），音效也是合成的（<code>audio/synthesis.ts</code>）。天空、表面和贴花着色器都同时提供 GLSL ES 3.00 与 WGSL（WebGPU）两份实现，通过 <code>?renderer=</code> 选择后端。</p>' +
+        '<p>技术栈：<code>@rasenjs/gfx</code>（WebGL2 与 WebGPU 渲染器 + 后处理管线；WebGL2 是浏览器里的 3D 图形 API，WebGPU 是更新的 GPU API，使用 WGSL 着色语言，类型见 <code>webgpu.d.ts</code>）、<code>@rasenjs/reactive-signals</code>（<code>ref</code> 响应式状态：一个会自动通知订阅者的变量）、<code>@rasenjs/dom</code>（<code>mount</code>）、<code>@rasenjs/animation</code>（<code>rafSchedule</code> / <code>runFrames</code>）、<code>@rasenjs/core</code>（<code>com</code> / <code>each</code>）。</p>' +
         '<p>玩法一句话：潜入港口，切断三个上行链路继电器（堆场、仓库、码头），对付空中的 Gull 和地面的 Hound，最后跑到码头南端的船。支持 Mission / Holdout 两种模式和 Standard / Hard / Brutal 三档难度。</p>' +
         '</div>'
       );
@@ -2242,20 +2351,22 @@
         '<div class="prose">' +
         '<h3>一、架构地图：入口、场景树、运行时、子系统</h3>' +
         '<p><strong>通用做法：</strong>游戏通常分层：入口/引导层（解析配置、创建全局服务、启动循环）、场景/视图层（把状态映射成可渲染对象）、运行时/模拟层（每帧推进世界）、子系统（世界、物理、战斗、AI、特效、音频、UI）、状态层（响应式数据或事件总线）。关键原则是<strong>模拟不依赖渲染</strong>：模拟只写状态，渲染只读状态。</p>' +
-        '<p><strong>Saltline 的做法：</strong><code>main.tsx</code> → <code>GameScene.tsx</code> → <code>runtime.ts</code> → 子系统。<code>main.tsx</code> 是入口和心跳；<code>GameScene.tsx</code> 是 gfx 场景树和 DOM UI 覆盖层；<code>runtime.ts</code> 是 <code>getGame()</code> 单例，按顺序构建所有子系统并提供 <code>update(dt)</code> / <code>cameraConfig()</code>；<code>flow.ts</code> 是游戏状态机；<code>quality.ts</code> / <code>config.ts</code> 管画质；<code>events.ts</code> 是事件总线；<code>showcase/registry.ts</code> 是隔离测试模式。场景树用 <strong>JSX</strong>（用类似 HTML 的标签描述场景结构）写成。</p>' +
+        '<p><strong>Saltline 的做法：</strong><code>main.tsx</code>（后端引导/心跳）→ <code>App.tsx</code> + <code>state.ts</code>（根 <code>&lt;Scene&gt;</code> / 共享状态）→ <code>scene.tsx</code>（gfx 场景树 + DOM UI 覆盖层）→ <code>runtime.ts</code>（<code>getGame()</code> 单例，按顺序构建所有子系统并提供 <code>update(dt)</code> / <code>cameraConfig()</code>）→ 子系统。<code>flow.ts</code> 是游戏状态机；<code>tools/quality.ts</code> / <code>config.ts</code> 管画质；<code>tools/events.ts</code> 是事件总线；<code>showcases/registry.ts</code> 是隔离测试模式；<code>tools/renderer-mode.ts</code> 选择 WebGL2 / WebGPU 后端。场景树用 <strong>JSX</strong>（用类似 HTML 的标签描述场景结构）写成。</p>' +
         '</div>' +
 
         '<div class="grid-2">' +
-        '<div class="card"><div class="card-tag">src/main.tsx</div><h4>入口与心跳</h4><p>URL 参数、画质选择、RNG、事件总线、响应式 refs、动态分辨率、<code>applyResolution()</code>、<code>Scene</code> / <code>App</code>、<code>runFrames</code> 心跳、<code>mount</code>。</p></div>' +
-        '<div class="card"><div class="card-tag">src/game/GameScene.tsx</div><h4>场景树 + UI 覆盖层</h4><p><code>GameSceneView</code> 组织 gfx 场景树；<code>GameUI</code> 把 HUD、菜单、触控挂到 <code>#ui</code>；包装器负责挂载与清理。</p></div>' +
-        '<div class="card"><div class="card-tag">src/game/runtime.ts</div><h4>运行时单例</h4><p><code>getGame()</code> 懒加载；<code>createGameRuntime()</code> 构建所有子系统；<code>update(dt)</code> 驱动每帧模拟；<code>cameraConfig()</code> 提供相机。</p></div>' +
-        '<div class="card"><div class="card-tag">src/game/flow.ts</div><h4>游戏状态机</h4><p><code>title / intro / playing / paused / dead / complete</code>；波次、目标、继电器状态、撤离、菜单、难度。</p></div>' +
-        '<div class="card"><div class="card-tag">src/quality.ts · src/config.ts</div><h4>画质与动态分辨率</h4><p><code>QUALITY_PRESETS</code>、<code>PIXEL_BUDGET</code>、<code>createDynamicResolution()</code>、<code>chooseQuality()</code>。</p></div>' +
-        '<div class="card"><div class="card-tag">src/events.ts · src/random.ts · src/math.ts</div><h4>基础设施</h4><p>事件总线、mulberry32 种子 PRNG、<code>clamp / lerp / smoothstep / damp</code>。</p></div>' +
+        '<div class="card"><div class="card-tag">src/main.tsx</div><h4>引导、后端与心跳</h4><p><code>?renderer=</code> 经 <code>tools/renderer-mode.ts</code> 选择 WebGL2/WebGPU（WebGPU 设备异步获取，不可用回退 WebGL2），<code>mount(App())</code>，<code>runFrames(rafSchedule(), ...)</code> 心跳，<code>resize</code> 更新视口 ref。</p></div>' +
+        '<div class="card"><div class="card-tag">src/App.tsx · src/state.ts</div><h4>根 Scene 与共享状态</h4><p><code>App.tsx</code> 的 <code>&lt;Scene&gt;</code> 拥有响应式 <code>&lt;canvas&gt;</code>（<code>contextType</code> / <code>webgpuDevice</code>、相机、天空 <code>wgsl</code>、<code>&lt;Post /&gt;</code>、showcase 分支）；<code>state.ts</code> 解析 URL 参数、画质、RNG、事件、refs、<code>applyResolution()</code>、相机覆盖与调试钩子。</p></div>' +
+        '<div class="card"><div class="card-tag">src/scene.tsx</div><h4>场景树 + UI 覆盖层</h4><p><code>GameSceneView</code> 组织 gfx 场景树；<code>GameUI</code> 把 <code>Hud</code>、<code>Menus</code>、<code>TouchControls</code> 挂到 <code>#ui</code>；包装器负责挂载与清理；导出 <code>gameUpdate</code> / <code>gameCameraConfig</code>。</p></div>' +
+        '<div class="card"><div class="card-tag">src/runtime.ts</div><h4>运行时单例</h4><p><code>getGame()</code> 懒加载；<code>createGameRuntime()</code> 构建所有子系统；<code>update(dt)</code> 驱动每帧模拟；<code>cameraConfig()</code> 提供相机。</p></div>' +
+        '<div class="card"><div class="card-tag">src/flow.ts</div><h4>游戏状态机</h4><p><code>title / intro / playing / paused / dead / complete</code>；波次、目标、继电器状态、撤离、菜单、难度；支持 Mission / Holdout 模式与 Standard / Hard / Brutal 难度。</p></div>' +
+        '<div class="card"><div class="card-tag">src/tools/quality.ts · src/config.ts</div><h4>画质与动态分辨率</h4><p><code>QUALITY_PRESETS</code>、<code>PIXEL_BUDGET</code>、<code>createDynamicResolution()</code>、<code>chooseQuality()</code>。</p></div>' +
+        '<div class="card"><div class="card-tag">src/tools/events.ts · random.ts · math.ts</div><h4>基础设施</h4><p>事件总线、mulberry32 种子 PRNG、<code>clamp / lerp / smoothstep / damp</code>。</p></div>' +
+        '<div class="card"><div class="card-tag">src/tools/renderer-mode.ts</div><h4>渲染后端选择</h4><p><code>?renderer=webgl2|webgpu|auto</code>（持久化到 <code>localStorage</code>），<code>acquireWebGpuDevice()</code>、<code>activeBackend()</code>、<code>switchBackend()</code> 重载切换；WebGPU 不可用时记录并回退 WebGL2。</p></div>' +
         '</div>' +
 
         '<div class="demo">' +
-        '<div class="demo-head"><span class="demo-tag">交互</span><h3>架构地图：点击节点查看职责与源码</h3><span class="demo-hint">main → GameScene → runtime → 子系统</span></div>' +
+        '<div class="demo-head"><span class="demo-tag">交互</span><h3>架构地图：点击节点查看职责与源码</h3><span class="demo-hint">main → App/state → scene → runtime → 子系统</span></div>' +
         '<div class="demo-body stack">' +
         '<div class="stage">' +
         '<div class="arch-map" id="sl-arch-map"></div>' +
@@ -2264,13 +2375,13 @@
         '</div>' +
         '</div>' +
 
-        '<div class="diagram">' + buildArchSvg() + '<div class="diagram-caption">Saltline 架构：入口 → 场景树 → 运行时 → 子系统；右侧是响应式状态、事件总线与 gfx 渲染</div></div>' +
+        '<div class="diagram">' + buildArchSvg() + '<div class="diagram-caption">Saltline 架构：入口/引导 → 根 Scene（state.ts 共享状态）→ 场景树 → 运行时 → 子系统；右侧是响应式状态、事件总线与 gfx 渲染（WebGL2 / WebGPU）</div></div>' +
 
         '<div class="prose">' +
-        '<p><code>main.tsx</code> 的心跳只做三件事：算帧间隔、更新动态分辨率与画布尺寸、推进模拟。真正的每帧逻辑在 <code>runtime.update(dt)</code> 里：</p>' +
+        '<p><code>main.tsx</code> 的引导先根据 <code>?renderer=</code> 决定 WebGL2 或 WebGPU（WebGPU 异步获取设备，失败回退 WebGL2），再把 <code>App()</code> 挂到 <code>#app</code> 并启动心跳；心跳只做三件事：算帧间隔、更新动态分辨率与画布尺寸、推进模拟。真正的每帧逻辑在 <code>runtime.update(dt)</code> 里：</p>' +
         '<p><strong>看懂这段代码：</strong>输入是上一帧到这一帧的时间 <code>dt</code>（秒）；步骤是①用 <code>?dt=</code> 或传入的 <code>dt</code> 作为步长，②更新 <code>time</code> 记账和 <code>frameTick</code>，③采样输入，④调用 <code>game.update(step)</code> 状态机，⑤只有游戏处于进行中（<code>active</code>）才更新玩家/武器/敌人，⑥用 <code>guard()</code> 包住每个子系统防止一个错误拖垮整帧；输出是推进后的世界状态和响应式 ref。</p>' +
         '</div>' +
-        T.code(CODE_RUNTIME_UPDATE, { file: 'examples/saltline/src/game/runtime.ts', lines: '500-526', title: '每帧模拟入口' }) +
+        T.code(CODE_RUNTIME_UPDATE, { file: 'examples/saltline/src/runtime.ts', lines: '502-561', title: '每帧模拟入口' }) +
 
         '<div class="prose">' +
         '<p><code>runtime.update(dt)</code> 的顺序值得记住：</p>' +
@@ -2292,11 +2403,11 @@
         '<div class="prose">' +
         '<h4>响应式 refs：模拟写，视图读</h4>' +
         '<p><strong>通用做法：</strong>游戏状态可以用可变对象 + 手动同步 UI，也可以用响应式信号（signal / ref）让 UI 自动订阅。响应式的好处是“模拟写状态，视图自动更新”，不需要每帧手动 <code>setText</code> / <code>setTransform</code>；代价是要注意订阅粒度和每帧写入的开销。</p>' +
-        '<p><strong>Saltline 的做法：</strong>用 <code>@rasenjs/reactive-signals</code> 的 <code>ref</code>。<code>main.tsx</code> 里 <code>viewW</code>、<code>viewH</code>、<code>time</code>、<code>playerPos</code>、<code>playerYaw</code>、<code>playerPitch</code>、<code>cameraOverride</code>、<code>fovOverride</code>、<code>exposure</code> 都是 ref；<code>flow.ts</code> 的 <code>relayStates</code>、<code>enemies.ts</code> 的 <code>listRef</code>、子弹的 <code>view</code> 字段、<strong>HUD</strong>（Heads-Up Display，屏幕叠加信息）的 <code>visible / objective / heading / ...</code> 也是 ref。<code>GameSceneView</code> 的 JSX 属性直接读这些 ref，gfx 的响应式系统订阅后重绘。</p>' +
-        '<p><code>runtime.cameraConfig()</code> 里 <code>void frameTick.value</code> 是一个关键技巧：相机配置本身是普通对象，但每帧 <code>frameTick.value++</code> 让读取它的响应式 getter（读取属性时自动执行的函数）重新求值，于是 <code>&lt;canvas camera={() =&gt; cameraConfig()}&gt;</code> 每帧拿到新相机。</p>' +
+        '<p><strong>Saltline 的做法：</strong>用 <code>@rasenjs/reactive-signals</code> 的 <code>ref</code>。<code>state.ts</code> 里 <code>viewW</code>、<code>viewH</code>、<code>time</code>、<code>playerPos</code>、<code>playerYaw</code>、<code>playerPitch</code>、<code>cameraOverride</code>、<code>fovOverride</code>、<code>exposure</code> 都是 ref；<code>flow.ts</code> 的 <code>relayStates</code>、<code>enemies/system.ts</code> 的 <code>listRef</code>、子弹的 <code>view</code> 字段、<strong>HUD</strong>（Heads-Up Display，屏幕叠加信息，<code>ui/hud.ts</code>）的 <code>visible / objective / heading / ...</code> 也是 ref。<code>GameSceneView</code> 的 JSX 属性直接读这些 ref，gfx 的响应式系统订阅后重绘。</p>' +
+        '<p><code>runtime.cameraConfig()</code> 里 <code>void frameTick.value</code> 是一个关键技巧：相机配置本身是普通对象，但每帧 <code>frameTick.value++</code> 让读取它的响应式 getter（读取属性时自动执行的函数）重新求值，于是 <code>&lt;canvas camera={() =&gt; cameraConfig()}&gt;</code> 每帧拿到新相机。<code>state.ts</code> 的 <code>cameraConfig()</code> 在其外层处理优先级：<code>cameraOverride</code>（<code>?cam=</code>）&gt; <code>showcaseView</code> &gt; <code>gameCameraConfig()</code>，并叠加 <code>fovOverride</code>。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是全局 <code>camera</code> 状态和 <code>frameTick</code>；步骤是①读一下 <code>frameTick.value</code> 建立响应式依赖，②从 <code>window.__G</code> 取可选的 FOV 覆盖值，③调用 <code>cameraConfigFromState</code> 组装相机参数；输出是每帧重新求值的相机配置对象。</p>' +
         '</div>' +
-        T.code(CODE_CAMERA_CONFIG, { file: 'examples/saltline/src/game/runtime.ts', lines: '561-572', title: 'frameTick 驱动相机' }) +
+        T.code(CODE_CAMERA_CONFIG, { file: 'examples/saltline/src/runtime.ts', lines: '563-574', title: 'frameTick 驱动相机' }) +
 
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">动画</span><h3>响应式 ref 更新传播：模拟写 → 订阅者 → 重绘</h3><span class="demo-hint">Canvas2D · 选择 ref 并触发更新</span></div>' +
@@ -2312,27 +2423,27 @@
         '</div>' +
 
         '<div class="prose">' +
-        '<p><code>GameScene.tsx</code> 的注释提醒：JSX 编译器会把成员表达式包成 getter，所以先把 <code>game.level</code>、<code>game.fx</code> 等绑定到 <code>const</code> 再传给子组件，避免每次读取都走 getter 或丢失响应式。</p>' +
+        '<p><code>scene.tsx</code> 的注释提醒：JSX 编译器会把成员表达式包成 getter，所以先把 <code>game.level</code>、<code>game.fx</code> 等绑定到 <code>const</code> 再传给子组件，避免每次读取都走 getter 或丢失响应式。</p>' +
         '<h4>事件总线：解耦“发生了什么”和“谁关心”</h4>' +
         '<p><strong>通用做法：</strong>事件总线（pub/sub）用于解耦生产者与消费者。生产者 <code>emit</code>，消费者 <code>on</code>；<code>on</code> 通常返回取消订阅函数，防止泄漏。</p>' +
-        '<p><strong>Saltline 的做法：</strong><code>createEventBus()</code> 只有 <code>on / off / emit</code>，<code>emit</code> 对每个 handler 做 try/catch。事件例子：<code>game:state</code>（状态切换，音频订阅）、<code>enemy:spawn/hit/killed/telegraph/fire/melee/step/alert</code>（敌人 hooks 发出，HUD/音频/特效订阅）、<code>quality:auto</code>（动态分辨率降档）、<code>input:lock</code>（指针锁定变化，flow 用来暂停）。</p>' +
+        '<p><strong>Saltline 的做法：</strong><code>tools/events.ts</code> 的 <code>createEventBus()</code> 只有 <code>on / off / emit</code>，<code>emit</code> 对每个 handler 做 try/catch。事件例子：<code>game:state</code>（状态切换，音频订阅）、<code>enemy:spawn/hit/killed/telegraph/fire/melee/step/alert</code>（敌人 hooks 发出，HUD/音频/特效订阅）、<code>quality:auto</code>（动态分辨率降档）、<code>input:lock</code>（指针锁定变化，flow 用来暂停）。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是事件名和回调；步骤是①<code>on</code> 把回调存进 <code>Map</code> 并返回取消订阅函数，②<code>off</code> 从数组里删掉回调，③<code>emit</code> 遍历该事件的所有回调并逐个 try/catch；输出是解耦的消息通知。</p>' +
         '</div>' +
-        T.code(CODE_EVENTS, { file: 'examples/saltline/src/events.ts', lines: '11-37', title: '极简事件总线' }) +
+        T.code(CODE_EVENTS, { file: 'examples/saltline/src/tools/events.ts', lines: '11-38', title: '极简事件总线' }) +
 
         '<div class="prose">' +
         '<h4>种子随机与帧率无关的平滑</h4>' +
-        '<p><code>random.ts</code> 是 <strong>mulberry32</strong> 种子 <strong>PRNG</strong>（Pseudo-Random Number Generator，伪随机数生成器：用确定性算法生成看起来随机的数列）：<code>?seed=</code> 默认 4207，敌人用 <code>?eseed=</code> 默认 9001；<code>fork()</code> 派生独立流（从主随机数流分出一条互不干扰的流）。种子化让测试/截图可复现。</p>' +
+        '<p><code>tools/random.ts</code> 是 <strong>mulberry32</strong> 种子 <strong>PRNG</strong>（Pseudo-Random Number Generator，伪随机数生成器：用确定性算法生成看起来随机的数列）：<code>?seed=</code> 默认 4207，敌人用 <code>?eseed=</code> 默认 9001；<code>fork()</code> 派生独立流（从主随机数流分出一条互不干扰的流）。种子化让测试/截图可复现。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是种子 <code>seed</code>；步骤是①把种子转成 32 位整数状态，②每次调用 <code>next()</code> 用加法和乘法混合状态（<code>Math.imul</code> 做 32 位乘法），③把结果映射到 0..1；输出是可复现的随机数序列。</p>' +
         '</div>' +
-        T.code(CODE_RANDOM, { file: 'examples/saltline/src/random.ts', lines: '14-22', title: 'mulberry32' }) +
+        T.code(CODE_RANDOM, { file: 'examples/saltline/src/tools/random.ts', lines: '26-42', title: 'mulberry32' }) +
         '<div class="prose">' +
-        '<p><code>math.ts</code> 提供 <code>clamp</code>、<code>lerp</code>、<code>saturate</code>、<code>smoothstep</code>、<code>damp</code>。重点是 <code>damp</code>：</p>' +
+        '<p><code>tools/math.ts</code> 提供 <code>clamp</code>、<code>lerp</code>、<code>saturate</code>、<code>smoothstep</code>、<code>damp</code>。重点是 <code>damp</code>：</p>' +
         '<div class="formula">damp(x, target, &lambda;, dt) = target + (x &minus; target) &middot; e<sup>&minus;&lambda;&middot;dt</sup></div>' +
         '<p>这是<strong>帧率无关的指数平滑</strong>：每经过 <code>dt</code> 秒，剩余误差乘以 <code>e<sup>&minus;&lambda;&middot;dt</sup></code>。等价于 <code>lerp(x, target, 1 &minus; e<sup>&minus;&lambda;&middot;dt</sup>)</code>。<code>&lambda;</code> 越大收敛越快；<code>dt</code> 越大衰减越多，所以不同帧率下收敛速度一致。Saltline 用它做 <code>post.fade</code>、<code>post.saturation</code> 等过渡。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是当前值、目标值、收敛速度 <code>lambda</code> 和时间步长 <code>dt</code>；步骤是算剩余误差 <code>current - target</code>，乘上 <code>exp(-lambda * dt)</code> 衰减，再加回目标值；输出是向目标靠近了一步的新值。</p>' +
         '</div>' +
-        T.code(CODE_DAMP, { file: 'examples/saltline/src/math.ts', lines: '17-18', title: 'damp' })
+        T.code(CODE_DAMP, { file: 'examples/saltline/src/tools/math.ts', lines: '35-36', title: 'damp' })
       );
 
       // ---- Section 2: frame loop ----
@@ -2352,7 +2463,7 @@
         '<p><code>runFrames(rafSchedule(), ...)</code> 来自 <code>@rasenjs/animation</code>，它负责帧源和 <code>dt</code> 记账（包括隐藏标签页的钳制），心跳回调只负责推进模拟。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是 rAF 给出的帧间隔 <code>dtMs</code>；步骤是①算 <code>frameMs</code> 并更新动态分辨率，②<code>applyResolution()</code> 调整画布尺寸，③把 <code>dtMs</code> 转成秒并钳制到 0.05，④累加 <code>time.value</code>，⑤调用 <code>gameUpdate(dt)</code> 或 <code>showcaseView.update(dt)</code>，⑥同步曝光并记录帧数；输出是推进后的模拟状态和下一帧的渲染数据。</p>' +
         '</div>' +
-        T.code(CODE_MAIN_HEARTBEAT, { file: 'examples/saltline/src/main.tsx', lines: '289-301', title: '心跳' }) +
+        T.code(CODE_MAIN_HEARTBEAT, { file: 'examples/saltline/src/main.tsx', lines: '51-66', title: '心跳' }) +
 
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">实时</span><h3>帧间隔与 dt 钳制：为什么 dt 要封顶 50ms</h3><span class="demo-hint">variable dt · clamp 0.05s</span></div>' +
@@ -2412,7 +2523,7 @@
         '<p><strong>看懂这段代码：</strong>输入是预设名；步骤是①把每个渲染参数写进一个对象，②<code>high</code> 和 <code>ultra</code> 只在纹理分辨率、体积光步数、平面反射上拉开差距；输出是 <code>QUALITY_PRESETS</code> 里的一项，供 <code>applyResolution</code> 和 <code>&lt;Post&gt;</code> 读取。</p>' +
         '</div>' +
         qualityTableHtml() +
-        T.code(CODE_CONFIG_HIGH_ULTRA, { file: 'examples/saltline/src/config.ts', lines: '97-122', title: 'high / ultra 预设' }) +
+        T.code(CODE_CONFIG_HIGH_ULTRA, { file: 'examples/saltline/src/config.ts', lines: '103-128', title: 'high / ultra 预设' }) +
 
         '<div class="prose">' +
         '<p><code>PIXEL_BUDGET</code>（像素预算：后处理渲染目标允许的最大像素数）是后处理渲染目标的像素预算：<code>low: 1e6</code>、<code>medium: 1.5e6</code>、<code>high: 2.3e6</code>、<code>ultra: 3.7e6</code>；<code>test</code> 没有条目，<code>applyResolution()</code> 用 <code>?? 23e5</code> 回退。</p>' +
@@ -2450,28 +2561,28 @@
         '<p>触底与画质降档：如果 <code>scale &le; 0.6</code> 且 <code>avg &gt; 26</code>，<code>floorHits++</code>；连续 2 次触底且有下一档预设时，<code>floorHits = 0</code>、<code>scale = 0.8</code>、<code>settle = 2</code>、<code>upDelay = 4</code>，调用 <code>onQualityDrop(next)</code>。降档链是 <code>ultra → high → medium → low</code>。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是采样窗口算出的平均帧时间 <code>avg</code> 和当前 <code>scale</code>；步骤是①<code>avg &gt; 21.5</code> 时按严重程度降 0.1/0.2/0.6 并指数退避 <code>upDelay</code>，②<code>avg &lt; 17.4</code> 且冷却结束时升 0.1，③<code>scale</code> 取整到 0.1，④<code>scale ≤ 0.6</code> 且 <code>avg &gt; 26</code> 时累计 <code>floorHits</code>，连续 2 次就降画质预设；输出是新的 <code>scale</code> 和是否触发降档。</p>' +
         '</div>' +
-        T.code(CODE_QUALITY_UPDATE, { file: 'examples/saltline/src/quality.ts', lines: '75-104', title: '阈值与降档' }) +
+        T.code(CODE_QUALITY_UPDATE, { file: 'examples/saltline/src/tools/quality.ts', lines: '77-106', title: '阈值与降档' }) +
 
         '<div class="diagram">' + buildDynSvg() + '<div class="diagram-caption">动态分辨率：17.4 / 21.5ms 滞回带、0.6 下限、连续 2 次触底触发画质降档</div></div>' +
 
         '<div class="prose">' +
-        '<h4>main.tsx 的接线</h4>' +
+        '<h4>state.ts 的接线</h4>' +
         '<ul>' +
         '<li><code>postEnabled = params.post !== \'0\'</code>。</li>' +
-        '<li><code>dynRes = createDynamicResolution({ enabled: !(params.shot || params.show || params.dynres === \'0\') &amp;&amp; postEnabled, getQualityName: () =&gt; quality.name, onQualityDrop: ... })</code>。</li>' +
-        '<li><code>onQualityDrop(next)</code>：<code>Object.assign(quality, QUALITY_PRESETS[next])</code>；调用 <code>globalThis.__saltlineRender?.setQuality?.(preset)</code>（由 <code>&lt;Post&gt;</code> 注册，更新阴影贴图尺寸、阴影更新频率、后处理管线、地面质量）；<code>events.emit(\'quality:auto\', { name: next })</code>。</li>' +
-        '<li><code>applyResolution()</code>：<code>dpr = min(devicePixelRatio, 2)</code>；<code>scale = (quality.scale || 1) * dynRes.scale</code>；如果 <code>postEnabled</code>，按预算钳制；<code>w = max(16, round(cssW * dpr * scale))</code>，<code>h</code> 同理；只在尺寸变化时写 <code>canvas.width/height</code>。</li>' +
+        '<li><code>dynRes = createDynamicResolution({ enabled: !(params.shot || params.show || params.dynres === \'0\') &amp;&amp; postEnabled, getQualityName: () =&gt; quality.name, onQualityDrop: ... })</code>（在 <code>state.ts</code> 中创建）。</li>' +
+        '<li><code>onQualityDrop(next)</code>：<code>Object.assign(quality, QUALITY_PRESETS[next])</code>；调用 <code>globalThis.__saltlineRender?.setQuality?.(preset)</code>（由 <code>&lt;Post&gt;</code> 注册的 <code>renderHook</code>，更新阴影贴图尺寸、阴影更新频率、后处理管线、地面质量）；<code>events.emit(\'quality:auto\', { name: next })</code>。</li>' +
+        '<li><code>applyResolution()</code>（<code>state.ts</code>）：<code>dpr = min(devicePixelRatio, 2)</code>；<code>scale = (quality.scale || 1) * dynRes.scale</code>；如果 <code>postEnabled</code>，按预算钳制；<code>w = max(16, round(cssW * dpr * scale))</code>，<code>h</code> 同理；只在尺寸变化时写 <code>canvas.width/height</code>。</li>' +
         '<li>心跳每帧：<code>frameMs = now - lastFrameNow</code>；<code>dynRes.update(frameMs)</code>；<code>applyResolution()</code>。</li>' +
-        '<li><code>&lt;Post&gt;</code> 组件：<code>renderer.enableShadows(computeSunShadowMatrix())</code>；<code>setShadowMapSize(quality.shadow)</code>；<code>setShadowUpdateEveryFrame(quality.name === \'ultra\' || !!params.shot)</code>；<code>createSaltlinePost({ fast })</code>；<code>renderer.setPost(pipeline)</code>；<code>?post=0</code> 时只保留平面反射和阴影，不装后处理管线。</li>' +
+        '<li><code>&lt;Post&gt;</code>（<code>post/component.tsx</code>）：先 <code>installGroundReflection(renderer)</code> 安装平面反射 pre-pass；<code>renderer.enableShadows(computeSunShadowMatrix())</code>；<code>setShadowMapSize(quality.shadow)</code>；<code>setShadowUpdateEveryFrame(quality.name === \'ultra\' || !!params.shot)</code>；<code>createSaltlinePost({ fast })</code>；<code>renderer.setPost(pipeline)</code> 并把 <code>surfaceEnv.tonemap = 0</code>（曝光/色调映射/sRGB 交给后处理链）；<code>fast</code> 在 <code>?shot</code> / <code>?show</code> 下为真；<code>?post=0</code> 时只保留平面反射和阴影，不装后处理管线。</li>' +
         '</ul>' +
         '<p><strong>看懂这段代码：</strong>输入是 CSS 视口尺寸、<code>dpr</code>、画质预设和动态分辨率 <code>scale</code>；步骤是①取 <code>dpr = min(devicePixelRatio, 2)</code>，②算基础缩放 <code>quality.scale * dynRes.scale</code>，③如果后处理开启且像素数超过 <code>PIXEL_BUDGET</code>，用 <code>sqrt(budget / pixels)</code> 再缩小，④算出画布宽高并只在变化时写入 <code>canvas.width/height</code>；输出是实际渲染缓冲尺寸。</p>' +
         '</div>' +
-        T.code(CODE_APPLY_RES, { file: 'examples/saltline/src/main.tsx', lines: '108-126', title: 'applyResolution' }) +
+        T.code(CODE_APPLY_RES, { file: 'examples/saltline/src/state.ts', lines: '73-91', title: 'applyResolution' }) +
 
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">实时</span><h3>动态分辨率模拟器：帧时间 → scale → 画质降档</h3><span class="demo-hint">21.5ms / 17.4ms · 0.6 下限 · floorHits</span></div>' +
         '<div class="demo-body">' +
-        '<div class="stage"><canvas id="sl-dyn-canvas"></canvas><div class="stage-caption"><span>红线 = 帧时间；青线 = scale；紫虚线 = 画质降档</span><span>镜像自 quality.ts</span></div></div>' +
+        '<div class="stage"><canvas id="sl-dyn-canvas"></canvas><div class="stage-caption"><span>红线 = 帧时间；青线 = scale；紫虚线 = 画质降档</span><span>镜像自 tools/quality.ts</span></div></div>' +
         '<div class="controls" id="sl-dyn-controls"></div>' +
         '</div>' +
         '<div class="readout" id="sl-dyn-readout"></div>' +
@@ -2492,7 +2603,7 @@
         '<div class="prose">' +
         '<h3>四、URL 参数与 Showcase 隔离</h3>' +
         '<p><strong>通用做法：</strong>把调试/测试开关做成 URL 参数，而不是改代码：画质预设、固定种子、相机覆盖、关闭某个后处理 pass、隔离某个子系统、基准模式。好处是可复现（同一个 URL 得到同一个场景）、可分享、可自动化截图/性能测试。Showcase / test mode 是“一次只渲染一个子系统”的隔离场景，用来定位问题：材质、关卡、天空、地面、特效、武器、敌人、道具、渲染器、音频。</p>' +
-        '<p><strong>Saltline 的做法：</strong><code>main.tsx</code> 用 <code>Object.fromEntries(new URLSearchParams(location.search))</code>（<code>URLSearchParams</code> 是浏览器内置的查询字符串解析器）解析参数；<code>?show=</code> 通过 <code>showcase/registry.ts</code> 映射到模块；<code>?bench</code> 或 <code>#bench</code> 强制 <code>noaudio</code> + <code>autostart</code>；<code>?shot</code> 默认画质 <code>test</code> 并关闭动态分辨率。表中的 <strong>RNG</strong> 是 Random Number Generator（随机数生成器）。</p>' +
+        '<p><strong>Saltline 的做法：</strong><code>state.ts</code> 用 <code>Object.fromEntries(new URLSearchParams(location.search))</code>（<code>URLSearchParams</code> 是浏览器内置的查询字符串解析器）解析参数；<code>?show=</code> 通过 <code>showcases/registry.ts</code> 映射到模块；<code>?bench</code> 或 <code>#bench</code> 强制 <code>noaudio</code> + <code>autostart</code>；<code>?shot</code> 默认画质 <code>test</code> 并关闭动态分辨率；<code>?renderer=webgl2|webgpu|auto</code> 经 <code>tools/renderer-mode.ts</code> 选择渲染后端（<code>main.tsx</code> 在挂载前获取 WebGPU 设备，不可用则回退 WebGL2）。表中的 <strong>RNG</strong> 是 Random Number Generator（随机数生成器）。</p>' +
         '</div>' +
         urlParamsTableHtml() +
 
@@ -2501,33 +2612,34 @@
         '<ul>' +
         '<li><code>?bench</code> 或 <code>#bench</code> 强制 <code>noaudio=1</code> 和 <code>autostart=1</code>。</li>' +
         '<li><code>?shot</code> 默认画质 <code>test</code>，关闭动态分辨率，后处理 <code>fast</code> 曝光，阴影每帧更新。</li>' +
-        '<li><code>?show=</code> 关闭动态分辨率，替换 <code>GameScene</code> 为 showcase，相机用 <code>showcaseView</code>。</li>' +
+        '<li><code>?show=</code> 关闭动态分辨率，在 <code>App.tsx</code> 的 <code>&lt;Scene&gt;</code> 里用 showcase 替换 <code>&lt;GameScene /&gt;</code>，相机用 <code>showcaseView</code>；<code>ground</code> showcase 自带地面，其余 showcase 默认铺 80×80 <code>SHOWCASE_GROUND</code>。</li>' +
         '<li><code>?post=0</code> 关闭后处理链，同时动态分辨率也关闭（<code>postEnabled</code> 为 false）。</li>' +
         '<li><code>?q=</code> 显式预设优先于自动检测；<code>?tex=</code> 覆盖预设的纹理分辨率。</li>' +
+        '<li><code>?renderer=webgpu</code> / <code>auto</code> 选择 WebGPU（<code>webgpu.d.ts</code> 引入 <code>@webgpu/types</code>）；后端选择会写入 <code>localStorage</code> 的 <code>saltline:renderer</code>，切换时通过 URL 参数重载。</li>' +
         '<li><code>?dt=</code> 固定模拟步长（秒），用于确定性测试；<code>?seed=</code> / <code>?eseed=</code> 分别控制主 RNG 和敌人 RNG。</li>' +
         '<li><code>?cam=</code> / <code>?fov=</code> / <code>?exposure=</code> 覆盖相机/视野（<strong>FOV</strong>，Field of View，视野角）/曝光；<code>?noground</code> / <code>?gmat=</code> 控制 showcase 地面；<code>?only=</code> 控制 mats showcase 显示哪些材质；<code>?wet=</code> 覆盖湿度；<code>?debugshadow=1</code> 阴影调试。</li>' +
         '</ul>' +
         '<h4>Showcase 隔离：一个子系统，一个相机</h4>' +
-        '<p><code>showcase/types.ts</code> 定义契约：每个模块提供 <code>Scene()</code>（画在共享 canvas 里的 JSX 子树）和 <code>view()</code>（相机位置、注视点、可选 FOV、可选每帧 <code>update(dt)</code>）。</p>' +
+        '<p><code>showcases/types.ts</code> 定义契约：每个模块提供 <code>Scene()</code>（画在共享 canvas 里的 JSX 子树）和 <code>view()</code>（相机位置、注视点、可选 FOV、可选每帧 <code>update(dt)</code>）。</p>' +
         '<p><strong>看懂这段代码：</strong><code>ShowcaseView</code> 是相机和每帧钩子的形状（<code>cam</code> 位置、<code>target</code> 注视点、可选 <code>fov</code> 和 <code>update</code>）；<code>ShowcaseModule</code> 是模块的形状（<code>Scene()</code> 返回场景子树，<code>view()</code> 返回相机配置）；输出是每个 showcase 必须实现的接口。</p>' +
         '</div>' +
-        T.code(CODE_SHOWCASE_TYPES, { file: 'examples/saltline/src/showcase/types.ts', lines: '14-30', title: 'Showcase 契约' }) +
+        T.code(CODE_SHOWCASE_TYPES, { file: 'examples/saltline/src/showcases/types.ts', lines: '14-30', title: 'Showcase 契约' }) +
 
         '<div class="prose">' +
         '<p><code>registry.ts</code> 显式列出 10 个 showcase：<code>mats</code>、<code>level</code>、<code>backdrop</code>、<code>ground</code>、<code>fx</code>、<code>weapon</code>、<code>enemies</code>、<code>props</code>、<code>render</code>、<code>audio</code>。为什么显式而不是动态标签：Rasen 编译器在编译期解析组件标签，所以注册表必须列出每个模块。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是 <code>?show=</code> 的名字；步骤是①在 <code>SHOWCASES</code> 表里查模块，②找不到就打印警告并返回 <code>null</code>；输出是 <code>ShowcaseModule</code> 或 <code>null</code>（<code>null</code> 时走正常 <code>GameScene</code>）。</p>' +
         '</div>' +
-        T.code(CODE_REGISTRY, { file: 'examples/saltline/src/showcase/registry.ts', lines: '21-41', title: 'Showcase 注册表' }) +
+        T.code(CODE_REGISTRY, { file: 'examples/saltline/src/showcases/registry.ts', lines: '21-44', title: 'Showcase 注册表' }) +
 
         '<div class="prose">' +
-        '<p><code>main.tsx</code> 里：</p>' +
-        '<p><strong>看懂这段代码：</strong>输入是 URL 参数 <code>params.show</code>；步骤是①<code>getShowcase</code> 查表得到模块，②调用 <code>view()</code> 拿到相机/更新钩子，③在 JSX 里根据 <code>showcase</code> 是否存在选择渲染 <code>showcase.Scene()</code> 还是 <code>&lt;GameScene /&gt;</code>；输出是隔离模式下的场景树。</p>' +
+        '<p><code>state.ts</code> 里选择 showcase，<code>App.tsx</code> 里分支：</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是 URL 参数 <code>params.show</code>；步骤是①<code>getShowcase</code> 查表得到模块，②调用 <code>view()</code> 拿到相机/更新钩子，③在 <code>App.tsx</code> 的 JSX 里根据 <code>showcase</code> 是否存在选择渲染 <code>showcase.Scene()</code> 还是 <code>&lt;GameScene /&gt;</code>，并按 <code>params.noground</code> / <code>showcaseGroundPlane</code> 决定是否铺设 80×80 地面；输出是隔离模式下的场景树。</p>' +
         '</div>' +
         T.code(
-          "const showcase = getShowcase(params.show)\nconst showcaseView = showcase ? showcase.view() : null",
-          { file: 'examples/saltline/src/main.tsx', lines: '75-76', title: '选择 showcase' }
+          "export const showcase = getShowcase(params.show)\nexport const showcaseView = showcase ? showcase.view() : null",
+          { file: 'examples/saltline/src/state.ts', lines: '40-41', title: '选择 showcase' }
         ) +
-        T.code(CODE_MAIN_SHOWCASE, { file: 'examples/saltline/src/main.tsx', lines: '219-226', title: 'Scene 分支' }) +
+        T.code(CODE_MAIN_SHOWCASE, { file: 'examples/saltline/src/App.tsx', lines: '79-86', title: 'Scene 分支' }) +
 
         '<div class="prose">' +
         '<p>心跳里：<code>if (showcaseView) showcaseView.update?.(dt) else gameUpdate(dt)</code>。相机优先级：<code>cameraOverride</code>（<code>?cam=</code>）&gt; <code>showcaseView</code> &gt; <code>gameCameraConfig()</code>；<code>?fov=</code> 覆盖 FOV。动态分辨率：<code>enabled: !(params.shot || params.show || params.dynres === \'0\') &amp;&amp; postEnabled</code>，所以 showcase 模式默认关闭动态分辨率，保证截图/对比稳定。</p>' +
@@ -2583,13 +2695,13 @@
         '</div>' +
 
         '<div class="summary"><h4>本章要点</h4><ul>' +
-        '<li>Saltline 是 three.js 原版的 Rasen 移植：模拟逻辑不变，场景重建为 gfx JSX；几何、纹理、天空、音效全部程序化。</li>' +
-        '<li>架构主线：<code>main.tsx</code>（入口/心跳）→ <code>GameScene.tsx</code>（场景树/UI）→ <code>runtime.ts</code>（单例/update）→ 子系统；<code>flow.ts</code> 管状态机。</li>' +
+        '<li>Saltline 是 three.js 原版的 Rasen 移植：模拟逻辑不变，场景重建为 gfx JSX；几何、纹理、天空、音效全部程序化，天空/表面/贴花着色器都有 GLSL 与 WGSL 孪生实现。</li>' +
+        '<li>架构主线：<code>main.tsx</code>（引导/后端/心跳）→ <code>App.tsx</code> + <code>state.ts</code>（根 <code>&lt;Scene&gt;</code> / 共享状态）→ <code>scene.tsx</code>（场景树/UI）→ <code>runtime.ts</code>（单例/update）→ 子系统；<code>flow.ts</code> 管状态机。</li>' +
         '<li>帧循环用可变步长 + 50ms 钳制；<code>runFrames(rafSchedule())</code> 负责帧源与 dt 记账；<code>guard()</code> 隔离子系统错误。</li>' +
         '<li>模拟写响应式 ref，JSX 读 ref；<code>frameTick.value++</code> 让相机 prop 每帧重新求值；事件总线解耦系统。</li>' +
         '<li>画质预设打包 scale / msaa / shadow / tex / volSteps / ao / planar / bloom / motionBlur / rain；像素预算按 <code>s&prime; = s&middot;&radic;(B/P)</code> 钳制。</li>' +
         '<li>动态分辨率：21.5ms 降档、17.4ms 升档、滞回带、0.6 下限、连续 2 次触底降画质；<code>upDelay</code> 指数退避。</li>' +
-        '<li>URL 参数是测试/调试接口；<code>?show=</code> 隔离单个子系统，<code>?shot</code> / <code>?bench</code> / <code>?seed=</code> 保证可复现。</li>' +
+        '<li>URL 参数是测试/调试接口；<code>?show=</code> 隔离单个子系统，<code>?shot</code> / <code>?bench</code> / <code>?seed=</code> 保证可复现；<code>?renderer=webgl2|webgpu|auto</code> 切换渲染后端。</li>' +
         '</ul></div>'
       );
 

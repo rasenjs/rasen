@@ -195,7 +195,7 @@
         '&nbsp;&nbsp;&nbsp;&nbsp;[ b  d ]&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[ y ]&nbsp;&nbsp;&nbsp;[ b·x + d·y ]&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[ b ]&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[ d ]' +
         '</div>' +
         '<p>第一列 <code>(a, b)</code> 是 <code>e₁ = (1,0)</code> 的去向，第二列 <code>(c, d)</code> 是 <code>e₂ = (0,1)</code> 的去向。因为变换是线性的，整个平面都被这两列“带着走”：任意向量 <code>x·e₁ + y·e₂</code> 变成 <code>x·col₁ + y·col₂</code>。</p>' +
-        '<p><strong>行列式（determinant）</strong> <code>det = ad − bc</code> 是单位正方形被变换后的<strong>有向面积</strong>：绝对值是面积缩放倍数，符号表示定向是否翻转（镜像）。<code>det = 0</code> 意味着平面被压扁到一条线，矩阵不可逆。</p>' +
+        '<p><strong>行列式（determinant）</strong> <code>det = ad − bc</code> 是单位正方形被变换后的<strong>有向面积</strong>：绝对值是面积缩放倍数，符号表示定向是否翻转（镜像）。<code>det = 0</code> 意味着平面被压扁到一条线，矩阵不可逆。<strong>gfx 的实现</strong>：<code>Mat3x3f.invert()</code> / <code>Mat4x4f.invert()</code> 在矩阵奇异或数值上接近奇异时返回 <code>null</code>，不会静默返回单位矩阵；判定使用相对阈值（行列式与行范数乘积的 <code>8 × Number.EPSILON</code> 比较，并检查最小/最大行范数），所以均匀缩放得很小但良态的矩阵仍然可逆。</p>' +
         '<p><strong>存储约定</strong>：矩阵的数学定义与存储顺序无关。OpenGL / GLSL / WebGL 和 WebGPU / WGSL 默认使用<strong>列主序（column-major）</strong>存储 <code>mat4</code>；DirectX / HLSL 传统上默认行主序（row-major）。gfx 的 <code>Mat4x4f</code> 采用列主序，与 OpenGL / WebGL / WGSL 一致。</p>' +
         '</div>' +
         '<div class="callout"><div class="callout-title">术语解释：矩阵数学的常用词</div>' +
@@ -266,7 +266,7 @@
         '<p>方向 <code>(1, 1, 0)</code> 乘同一个矩阵得到 <code>(1, 1, 0)</code>：平移对方向没有影响。这就是为什么法线、光线方向用 <code>w = 0</code>，而顶点位置用 <code>w = 1</code>。</p>' +
         HOMO_SVG +
         '<p><strong>透视除法（perspective divide）</strong>：投影之后，把 <code>(x, y, z)</code> 除以 <code>w</code>。透视矩阵让 <code>w = −z_eye</code>，所以离相机越远（<code>−z</code> 越大），<code>w</code> 越大，<code>x/w</code> 和 <code>y/w</code> 越小——物体自然向中心收缩。这就是透视的数学本质。</p>' +
-        '<p><strong>裁剪空间与 NDC</strong>：投影矩阵输出的是<strong>裁剪空间（clip space）</strong>坐标，除以 <code>w</code> 后得到 <strong>NDC（Normalized Device Coordinates，标准化设备坐标）</strong>。标准并不统一：OpenGL / WebGL 的 NDC 是 <code>x, y, z ∈ [-1, 1]</code>；WebGPU 的 NDC 是 <code>x, y ∈ [-1, 1]</code>、<code>z ∈ [0, 1]</code>；Direct3D 的 NDC 也是 <code>z ∈ [0, 1]</code>（且传统上使用左手系）。<strong>gfx 的实现</strong>：GL 后端沿用 OpenGL 的 <code>[-1, 1]</code>；WebGPU 后端目前复用同一套 <code>computeCameraMatrix</code> 投影矩阵，尚未做 z 重映射（这是 gfx 当前的实现差异）。</p>' +
+        '<p><strong>裁剪空间与 NDC</strong>：投影矩阵输出的是<strong>裁剪空间（clip space）</strong>坐标，除以 <code>w</code> 后得到 <strong>NDC（Normalized Device Coordinates，标准化设备坐标）</strong>。标准并不统一：OpenGL / WebGL 的 NDC 是 <code>x, y, z ∈ [-1, 1]</code>；WebGPU 的 NDC 是 <code>x, y ∈ [-1, 1]</code>、<code>z ∈ [0, 1]</code>；Direct3D 的 NDC 也是 <code>z ∈ [0, 1]</code>（且传统上使用左手系）。<strong>gfx 的实现</strong>：GL 后端沿用 OpenGL 的 <code>[-1, 1]</code>；WebGPU 后端的主相机路径复用同一套 <code>computeCameraMatrix</code> 投影矩阵，辅助通道（如平面反射预通道 <code>renderMaterialDrawsTo</code>）则通过 <code>toWebGpuClipProjection</code>（<code>packages/gfx/src/renderer/gpu/index.ts</code>）把裁剪空间 z 重映射到 WebGPU 的 <code>[0, 1]</code>（<code>z′ = 0.5·z + 0.5·w</code>）。</p>' +
         '<div class="callout"><div class="callout-title">纹理坐标原点</div><p>标准约定也不同：WebGL / OpenGL 的纹理坐标 <code>(0, 0)</code> 在<strong>左下角</strong>；WebGPU 的纹理坐标 <code>(0, 0)</code> 在<strong>左上角</strong>；而 HTML 图片 / Canvas 的像素原点在左上角。gfx 的 GL 路径上传图片时不翻转 Y，而是在 UV 上补偿（例如 billboard 用 <code>v = 0</code> 对应世界顶部，见 <code>packages/gfx/src/components/3d/primitives/billboard.ts</code>）；WebGPU 的左上角原点与图片一致，不需要额外翻转。</p></div>' +
         '</div>' +
 
@@ -289,14 +289,14 @@
         'R(θ) = [ cos θ  −sin θ ]<br>' +
         '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[ sin θ   cos θ ]' +
         '</div>' +
-        '<p>3D 中分别绕 X、Y、Z 轴旋转。下面的矩阵是<strong>右手系（right-handed coordinate system：x 向右、y 向上、z 指向观察者）</strong>下的标准形式：正角度表示从轴的正方向看向原点时逆时针旋转（右手定则）。OpenGL / WebGL 的视图空间是右手系；WebGPU 只规定 NDC，视图空间手性由应用选择（常见仍是右手系）；左手系（如传统 Direct3D）的旋转矩阵符号会相反。gfx 的 <code>Mat4x4f.rotateX/Y/Z</code> 与这里的右手系标准一致：</p>' +
+        '<p>3D 中分别绕 X、Y、Z 轴旋转。下面的矩阵是<strong>右手系（right-handed coordinate system：x 向右、y 向上、z 指向观察者）</strong>下的标准形式：正角度表示从轴的正方向看向原点时逆时针旋转（右手定则）。OpenGL / WebGL 的视图空间是右手系；WebGPU 只规定 NDC，视图空间手性由应用选择（常见仍是右手系）；左手系（如传统 Direct3D）的旋转矩阵符号会相反。gfx 的 <code>Mat4x4f.rotateX/Y/Z</code> 与这里的右手系标准一致；gfx 的 3D 相机同样采用右手系：<code>+X</code> 向右、<code>+Y</code> 向上、<code>+Z</code> 指向观察者（相机看向 <code>−Z</code>）：</p>' +
         '<div class="formula">' +
         'Rx(θ) = [ 1   0      0    ]&nbsp;&nbsp;&nbsp;Ry(θ) = [  cos θ  0  sin θ ]&nbsp;&nbsp;&nbsp;Rz(θ) = [ cos θ  −sin θ  0 ]<br>' +
         '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[ 0  cos θ  −sin θ ]&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[   0    1    0   ]&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[ sin θ   cos θ  0 ]<br>' +
         '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[ 0  sin θ   cos θ ]&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[ −sin θ  0  cos θ ]&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[   0      0     1 ]' +
         '</div>' +
         '<p>旋转矩阵是<strong>正交矩阵（orthogonal matrix）</strong>：列向量都是单位向量且两两垂直。因此 <code>R⁻¹ = Rᵀ</code>（转置 transpose），<code>det(R) = 1</code>。求逆只需要转置，非常便宜；它也保持长度和夹角不变。</p>' +
-        '<p><strong>欧拉角（Euler angles）</strong>：用三个角度表示 3D 旋转时，组合顺序是一个约定（内旋/外旋、yaw-pitch-roll 等）。<strong>gfx 的选择</strong>：<code>localMatrix</code> 按 <code>T · Rx · Ry · Rz · S</code> 组合，顺序不同结果不同。欧拉角有一个著名问题叫<strong>万向节死锁（gimbal lock）</strong>：当某个旋转角让两个轴重合时，会丢失一个自由度。需要平滑插值或避免死锁时，可以用<strong>四元数（quaternion）</strong>（<code>packages/math/src/quat.ts</code>）。</p>' +
+        '<p><strong>欧拉角（Euler angles）</strong>：用三个角度表示 3D 旋转时，组合顺序是一个约定（内旋/外旋、yaw-pitch-roll 等）。<strong>gfx 的选择</strong>：<code>localMatrix</code> 按 <code>T · Rx · Ry · Rz · S</code> 组合，顺序不同结果不同。欧拉角有一个著名问题叫<strong>万向节死锁（gimbal lock）</strong>：当某个旋转角让两个轴重合时，会丢失一个自由度。需要平滑插值或避免死锁时，可以用<strong>四元数（quaternion）</strong>（<code>packages/math/src/quat.ts</code>）。gfx 的 <code>Quatf.fromEuler(x, y, z)</code> 与 <code>toEuler()</code> 同样采用 <code>Rx · Ry · Rz</code> 顺序（非万向节死锁时互为精确逆运算）；<code>Quatf.fromMat4(m)</code> 用 Shepperd 方法从纯旋转矩阵恢复四元数（<code>q</code> 与 <code>−q</code> 表示同一个旋转）。</p>' +
         '</div>' +
 
         '<div class="prose">' +
@@ -316,7 +316,7 @@
         'clip.w = <span class="hl">−z</span>' +
         '</div>' +
         '<p>除以 <code>w</code> 之后：<code>x_ndc = (f/aspect)·x / (−z)</code>，<code>y_ndc = f·y / (−z)</code>。<code>z</code> 越负（越远），分母越大，结果越靠近 0。</p>' +
-        '<p><strong>API 差异</strong>：上面的透视矩阵是 OpenGL / WebGL 的右手系形式（相机看向 <code>−z</code>，<code>w = −z</code>，NDC z ∈ <code>[-1, 1]</code>）。WebGPU 的 NDC z 是 <code>[0, 1]</code>，需要把 z 重映射（例如 <code>z_ndc_webgpu = (z_ndc_gl + 1) / 2</code>，或在投影矩阵里直接使用 <code>[0, 1]</code> 的 z 行）；Direct3D 传统上使用左手系（<code>w = z</code>）和 <code>[0, 1]</code> 的 z。<strong>gfx 的实现</strong>：<code>Mat4x4f.perspective</code> 和 <code>ortho</code> 采用 OpenGL / WebGL 形式；GL 后端直接使用，WebGPU 后端目前也复用同一投影矩阵（尚未做 z 重映射）。</p>' +
+        '<p><strong>API 差异</strong>：上面的透视矩阵是 OpenGL / WebGL 的右手系形式（相机看向 <code>−z</code>，<code>w = −z</code>，NDC z ∈ <code>[-1, 1]</code>）。WebGPU 的 NDC z 是 <code>[0, 1]</code>，需要把 z 重映射（例如 <code>z_ndc_webgpu = (z_ndc_gl + 1) / 2</code>，或在投影矩阵里直接使用 <code>[0, 1]</code> 的 z 行）；Direct3D 传统上使用左手系（<code>w = z</code>）和 <code>[0, 1]</code> 的 z。<strong>gfx 的实现</strong>：<code>Mat4x4f.perspective</code> 和 <code>ortho</code> 采用 OpenGL / WebGL 形式；GL 后端直接使用；WebGPU 后端的主相机路径复用同一投影矩阵，辅助通道（平面反射预通道）通过 <code>toWebGpuClipProjection</code> 做 <code>z′ = 0.5·z + 0.5·w</code> 的重映射以适配 <code>[0, 1]</code>。</p>' +
         '<p><strong>数值例子</strong>：<code>fov = 60°</code>，<code>aspect = 16/9</code>，点 <code>(1, 1, −5)</code>。则 <code>f = 1/tan 30° = 1.732</code>，<code>clip = (0.974, 1.732, 4.23, 5)</code>，<code>NDC = (0.195, 0.346, 0.846)</code>。在 640×360 的屏幕上，像素坐标是 <code>(382.4, 117.6)</code>。在 WebGPU 的 <code>[0, 1]</code> NDC 中，同一个点的 z 会重映射为 <code>(0.846 + 1) / 2 = 0.923</code>。</p>' +
         PERSP_SVG +
         '<div class="callout"><div class="callout-title">gfx 的 2D 相机是 gfx 的选择</div><p>Canvas 2D 和 DOM 的屏幕坐标是<strong>左上角原点、y 向下</strong>。gfx 的 2D 相机（<code>computeCameraMatrix</code>，<code>packages/gfx/src/camera.ts</code>）则把世界原点放在画布中心、y 向上，用 <code>ortho(x ± W/(2·zoom), y ± H/(2·zoom), −1000, 1000)</code> 实现。这是 gfx 的实现选择，不是 2D 的通用约定；写 2D 数学时一定要先确认坐标系的原点和 y 轴方向。</p></div>' +
@@ -397,7 +397,7 @@
             '    ])',
             '  }',
           ].join('\n'),
-          { file: 'packages/math/src/mat4x4.ts', lines: '253-295', title: 'perspective 与 ortho' }
+          { file: 'packages/math/src/mat4x4.ts', lines: '280-290, 308-322', title: 'perspective 与 ortho' }
         ) +
         '<div class="prose">' +
         '<p>标准右手系 <code>lookAt</code> 视图矩阵（OpenGL 约定）把相机放到 <code>eye</code> 并看向 <code>target</code>：前三列是相机的右、上、后三个轴，最后一列用点积把相机位置平移到原点。gfx 的实现与标准一致：</p>' +
@@ -418,10 +418,10 @@
             '    ])',
             '  }',
           ].join('\n'),
-          { file: 'packages/math/src/mat4x4.ts', lines: '297-308', title: 'lookAt：视图矩阵' }
+          { file: 'packages/math/src/mat4x4.ts', lines: '324-335', title: 'lookAt：视图矩阵' }
         ) +
         '<div class="prose">' +
-        '<p><strong>gfx 的实现</strong>：<code>localMatrix</code> 把 gfx 选择的 <code>T · Rx · Ry · Rz · S</code> 顺序展开成闭式——先算出旋转矩阵 <code>R = Rx · Ry · Rz</code>，再按列乘上缩放，最后把平移放进最后一列（<code>tx, ty, tz, 1</code>）。这个顺序是 gfx 的约定，不是欧拉角的标准顺序。另外，<code>TransformStack.currentMatrix()</code>（以及 <code>Renderer.getCurrentMatrix()</code>）直接返回当前组合好的世界矩阵，不分配快照对象，适合每帧读取变换的场景。</p>' +
+        '<p><strong>gfx 的实现</strong>：<code>localMatrix</code> 把 gfx 选择的 <code>T · Rx · Ry · Rz · S</code> 顺序展开成闭式——先算出旋转矩阵 <code>R = Rx · Ry · Rz</code>，再按列乘上缩放，最后把平移放进最后一列（<code>tx, ty, tz, 1</code>）。这个顺序是 gfx 的约定，不是欧拉角的标准顺序。另外，<code>TransformStack.currentMatrix()</code>（以及 <code>Renderer.getCurrentMatrix()</code>）直接返回当前组合好的世界矩阵，不分配快照对象，适合每帧读取变换的场景；2D 组件则通过 <code>composeLocal2D</code> 把局部 <code>T·Rz·S</code> 乘到父级世界矩阵上（<code>M_parent · localMatrix(...)</code>），而不是用分解字段重建，避免非均匀父缩放加子旋转时丢掉剪切。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是平移 <code>tx/ty/tz</code>、旋转 <code>rotationX/Y/Z</code>、缩放 <code>scaleX/Y/Z</code>；步骤是先算 <code>R = Rx·Ry·Rz</code> 的 9 个元素，再按列乘上缩放，最后把平移放进最后一列；输出是列主序的 4×4 局部矩阵（从右往左执行：先缩放、再旋转、最后平移）。</p>' +
         '</div>' +
         T.code(
@@ -451,7 +451,7 @@
 
         '<div class="callout"><div class="callout-title">标准约定 vs gfx 实现（速查）</div>' +
         '<ul>' +
-        '<li><strong>NDC z</strong>：OpenGL / WebGL 是 <code>[-1, 1]</code>；WebGPU 是 <code>[0, 1]</code>。gfx 的 GL 后端用 <code>[-1, 1]</code>；WebGPU 后端目前复用同一投影矩阵，尚未做 z 重映射。</li>' +
+        '<li><strong>NDC z</strong>：OpenGL / WebGL 是 <code>[-1, 1]</code>；WebGPU 是 <code>[0, 1]</code>。<code>Mat4x4f.perspective/ortho</code> 是 OpenGL 形式：GL 后端直接使用；WebGPU 主相机路径也复用该矩阵，辅助通道用 <code>toWebGpuClipProjection</code> 把裁剪空间 z 重映射到 <code>[0, 1]</code>。</li>' +
         '<li><strong>纹理原点</strong>：WebGL 纹理 <code>(0, 0)</code> 在左下角；WebGPU 在左上角；图片在左上角。gfx 的 GL 路径不翻转图片、在 UV 上补偿；WebGPU 与图片一致。</li>' +
         '<li><strong>2D 相机</strong>：Canvas 2D / DOM 是左上角原点、y 向下；gfx 的 2D 相机是中心原点、y 向上（gfx 的选择）。</li>' +
         '<li><strong>颜色输出</strong>：标准 sRGB（标准红绿蓝色彩空间）传输函数是分段曲线（<code>c ≤ 0.0031308</code> 时 <code>12.92·c</code>，否则 <code>1.055·c^(1/2.4) − 0.055</code>），ACES（一种电影工业常用的色调映射）是常用的电影色调映射。gfx 默认在 ACES 近似后做 <code>1/1.15</code> 的 gamma 提升；设置 <code>colorSpace: \'srgb\'</code> 后才使用标准 sRGB 曲线（并要求宿主传入线性颜色）。</li>' +

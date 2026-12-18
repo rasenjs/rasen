@@ -935,7 +935,7 @@
           "  // FogExp2 uses view-space depth, exactly like three.js.\n" +
           "  v_fogDepth = -viewPos.z;\n" +
           "}\n",
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '165-191', title: 'DEFAULT_VERTEX_SHADER · gl_Position 与 varyings' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '180-190', title: 'DEFAULT_VERTEX_SHADER · gl_Position 与 varyings' }
         ) +
         '<div class="prose"><p><strong>看懂这段代码：</strong>输入是插值后的 <code>v_color</code>、<code>v_texCoord</code> 和纹理；步骤：用 <code>texture2D</code> 采样纹理（没纹理时用白色）→ 乘上顶点颜色得到 <code>color</code> 和 <code>alpha</code> → 如果透明度低于 <code>u_alphaCutoff</code> 就 <code>discard</code> 丢弃片元；输出是颜色和透明度。下面的 <code>discard</code> 是像素画常用的 alpha 裁剪：透明度低于阈值的片元直接丢弃，不写颜色也不写深度（gfx 的实现）。</p></div>' +
         T.code(
@@ -977,7 +977,7 @@
           "      }\n",
           { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '711-717, 1418-1436', title: 'WebGLRenderer · 深度测试状态' }
         ) +
-        '<div class="prose"><p><strong>后处理与深度：</strong>gfx 的可选后处理管线（<code>packages/gfx/src/renderer/gl/post.ts</code>）把场景渲染到一个带深度纹理的离屏 HDR target；<code>PostContext.sceneDepth</code> 就是这张深度纹理，后处理 pass 可以采样它做深度雾、景深等效果。执行全屏后处理 pass 前，<code>endFrame()</code> 会关闭 <code>DEPTH_TEST</code>、<code>depthMask(false)</code> 和 <code>CULL_FACE</code>（<code>gl/index.ts:1656-1661</code>），因为全屏 pass 不需要深度测试。</p></div>'
+        '<div class="prose"><p><strong>后处理与深度：</strong>gfx 的可选后处理管线（<code>packages/gfx/src/renderer/gl/post.ts</code>）把场景渲染到一个带深度纹理的离屏 HDR target；<code>PostContext.sceneDepth</code> 就是这张深度纹理，后处理 pass 可以采样它做深度雾、景深等效果。执行全屏后处理 pass 前，<code>endFrame()</code> 会关闭 <code>DEPTH_TEST</code>、<code>depthMask(false)</code> 和 <code>CULL_FACE</code>（<code>gl/index.ts:1658-1661</code>），因为全屏 pass 不需要深度测试。</p></div>'
       );
 
       // ---- Glossary ----

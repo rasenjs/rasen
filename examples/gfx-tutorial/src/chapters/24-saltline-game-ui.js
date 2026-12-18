@@ -192,7 +192,7 @@
     svgBox(10, 104, 170, 70, '事件 → hud 方法', 'hitmarker / feedItem / warn', '#7c5cff', 'rgba(124,92,255,0.12)') +
     svgBox(200, 14, 210, 160, 'signals (ref)', 'hp · ammo · reserve · objective', '#3ddc97', 'rgba(61,220,151,0.10)') +
     '<text x="305" y="132" fill="#93a4c3" font-size="9.5" text-anchor="middle">relays · heading · tapeX · hitSeq</text>' +
-    svgBox(430, 14, 200, 160, 'HudView (DOM)', 'computed / each / when 读取 signal', '#ffb703', 'rgba(255,183,3,0.10)') +
+    svgBox(430, 14, 200, 160, 'Hud (DOM)', 'computed / each / when 读取 signal', '#ffb703', 'rgba(255,183,3,0.10)') +
     svgArrow(182, 49, 196, 70, '#4cc9f0', 'ch24-hud-arrow') +
     svgArrow(182, 139, 196, 110, '#4cc9f0', 'ch24-hud-arrow') +
     svgArrow(412, 94, 426, 94, '#4cc9f0', 'ch24-hud-arrow') +
@@ -204,7 +204,7 @@
     '<svg viewBox="0 0 640 260" width="100%" role="img" aria-label="Saltline 设置持久化流程">' +
     svgDefs('ch24-set-arrow', '#4cc9f0') +
     '<g font-family="ui-monospace, Menlo, monospace">' +
-    svgBox(10, 14, 140, 44, 'MenusView', 'slider / select / toggle', '#4cc9f0', 'rgba(76,201,240,0.10)') +
+    svgBox(10, 14, 140, 44, 'Menus', 'slider / select / toggle', '#4cc9f0', 'rgba(76,201,240,0.10)') +
     svgBox(180, 14, 140, 44, 'menus setters', 'setSens / setVolume', '#7c5cff', 'rgba(124,92,255,0.12)') +
     svgBox(350, 14, 130, 44, 'settings 对象', 'quality · sens · fov', '#3ddc97', 'rgba(61,220,151,0.10)') +
     svgBox(510, 14, 120, 44, 'applySettings', '立即生效', '#ffb703', 'rgba(255,183,3,0.10)') +
@@ -249,6 +249,10 @@
   ].join('\n');
 
   var CODE_RUNTIME_UPDATE = [
+    '  // `Effects.update` is a class method that reads `this`; bind it once instead',
+    '  // of allocating a closure every frame.',
+    '  const fxUpdate = fx.update.bind(fx)',
+    '',
     '  function update(dt: number): void {',
     '    const step = params.dt ? +params.dt : dt',
     '    time.dt = step',
@@ -514,6 +518,12 @@
     '          enemy: null,',
     '          dir,',
     '          from: \'player\',',
+    '        }',
+    '        context.events.emit(\'impact\', impact)',
+    '        return impact',
+    '      }',
+    '      return null',
+    '    },',
   ].join('\n');
 
   var CODE_PLAYER_MOVE = [
@@ -798,12 +808,12 @@
         '</div>' +
 
         '<div class="grid-3">' +
-        '<div class="card"><div class="card-tag">loop</div><h4>游戏循环</h4><p>每帧采样输入、推进模拟、更新 UI、渲染。可变 dt、固定步长累加器、dt 钳制是三种常见策略。</p><div class="src-ref">src/main.tsx · src/game/runtime.ts</div></div>' +
-        '<div class="card"><div class="card-tag">flow</div><h4>状态机</h4><p>title → intro → playing ↔ paused；playing → dead / complete。状态变化通过事件广播。</p><div class="src-ref">src/game/flow.ts</div></div>' +
-        '<div class="card"><div class="card-tag">input</div><h4>输入映射</h4><p>事件更新状态快照，循环轮询快照；down 持续、pressed 只存活一帧；多来源合并。</p><div class="src-ref">src/input/input.ts · src/ui/touch.tsx</div></div>' +
-        '<div class="card"><div class="card-tag">combat</div><h4>Hitscan 命中</h4><p>从相机沿准星发射射线，取最近交点；弱点倍率 2.2；爆炸按距离衰减。</p><div class="src-ref">src/combat/combat.ts</div></div>' +
+        '<div class="card"><div class="card-tag">loop</div><h4>游戏循环</h4><p>每帧采样输入、推进模拟、更新 UI、渲染。可变 dt、固定步长累加器、dt 钳制是三种常见策略。</p><div class="src-ref">src/main.tsx · src/runtime.ts · src/scene.tsx</div></div>' +
+        '<div class="card"><div class="card-tag">flow</div><h4>状态机</h4><p>title → intro → playing ↔ paused；playing → dead / complete。状态变化通过事件广播。</p><div class="src-ref">src/flow.ts</div></div>' +
+        '<div class="card"><div class="card-tag">input</div><h4>输入映射</h4><p>事件更新状态快照，循环轮询快照；down 持续、pressed 只存活一帧；多来源合并。</p><div class="src-ref">src/player/input.ts · src/ui/TouchControls.tsx</div></div>' +
+        '<div class="card"><div class="card-tag">combat</div><h4>Hitscan 命中</h4><p>从相机沿准星发射射线，取最近交点；弱点倍率 2.2；爆炸按距离衰减。</p><div class="src-ref">src/player/combat.ts</div></div>' +
         '<div class="card"><div class="card-tag">player</div><h4>角色控制器</h4><p>目标速度 + 最大加速度、半重力步进、土狼时间、跳跃缓冲、蹲下站起检测。</p><div class="src-ref">src/player/player.ts</div></div>' +
-        '<div class="card"><div class="card-tag">ui</div><h4>HUD / 菜单 / 触屏</h4><p>signal → computed/each/when → DOM；设置写入 localStorage 并在读取时校验钳制。</p><div class="src-ref">src/ui/hud.ts · hud-view.tsx · menus.ts · touch.tsx</div></div>' +
+        '<div class="card"><div class="card-tag">ui</div><h4>HUD / 菜单 / 触屏</h4><p>signal → computed/each/when → DOM；设置写入 localStorage 并在读取时校验钳制。</p><div class="src-ref">src/ui/hud.ts · Hud.tsx · menus.ts · Menus.tsx · TouchControls.tsx</div></div>' +
         '</div>' +
 
         // ---------------------------------------------------------------------
@@ -828,8 +838,8 @@
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的实现：</strong><code>src/main.tsx</code> 用 <code>@rasenjs/animation</code> 的 <code>runFrames(rafSchedule(), ...)</code> 驱动心跳。<code>rafSchedule()</code> 是一次性帧源（每帧重新订阅），<code>runFrames</code> 在闭包里维护上一帧时间并计算 <code>dtMs</code>（内部上限 100 ms），主循环再把它钳制到 <code>0.05 s</code>。随后调用 <code>gameUpdate(dt)</code>（由 <code>src/game/GameScene.tsx</code> 导出，内部就是 <code>getGame().update(dt)</code>），也就是 <code>runtime.update(dt)</code>。</p>' +
-        '<p><code>runtime.update</code> 的顺序是固定的：时间记账 → <code>frameTick.value++</code>（让 gfx 的响应式相机每帧重新求值）→ <code>input.update</code> → <code>game.update</code>（状态机）→ 如果处于可模拟状态，再更新 <code>player</code>、<code>weapon</code>、<code>enemies</code> → 非暂停时更新 <code>fx</code>、<code>ground</code>、<code>level</code>、<code>backdrop</code> → <code>audio</code> → <code>hud</code> → <code>input.endFrame()</code>。每个阶段都包在 <code>guard()</code> 里：某个子系统抛异常只记录一次日志，不会把整个循环打死。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>src/main.tsx</code> 用 <code>@rasenjs/animation</code> 的 <code>runFrames(rafSchedule(), ...)</code> 驱动心跳。<code>rafSchedule()</code> 是一次性帧源（每帧重新订阅），<code>runFrames</code> 在闭包里维护上一帧时间并计算 <code>dtMs</code>（内部上限 100 ms），主循环再把它钳制到 <code>0.05 s</code>。随后调用 <code>gameUpdate(dt)</code>（由 <code>src/scene.tsx</code> 导出，内部就是 <code>getGame().update(dt)</code>），也就是 <code>runtime.update(dt)</code>。</p>' +
+        '<p><code>runtime.update</code> 的顺序是固定的：时间记账 → <code>frameTick.value++</code>（让 gfx 的响应式相机每帧重新求值）→ <code>input.update</code> → <code>game.update</code>（状态机）→ 如果处于可模拟状态，再更新 <code>player</code>、<code>weapon</code>、<code>enemies</code> → 非暂停时更新 <code>fx</code>（用预先 <code>fx.update.bind(fx)</code> 的引用，避免每帧建闭包）、<code>ground</code>、<code>level</code>、<code>backdrop</code> → <code>audio</code> → <code>hud</code> → <code>input.endFrame()</code>。每个阶段都包在 <code>guard()</code> 里：某个子系统抛异常只记录一次日志，不会把整个循环打死。</p>' +
         '<p>注意 <code>game.update</code> 的返回值：<code>title</code> 和 <code>paused</code> 返回 <code>false</code>，于是玩家/武器/敌人这些模拟阶段被跳过；但 <code>hud.update</code> 和 <code>input.endFrame</code> 仍然执行，保证 UI 和输入边沿状态不会卡住。渲染则完全解耦：gfx 的 <code>&lt;canvas&gt;</code> 读取 <code>cameraConfig()</code>，而 <code>cameraConfig()</code> 读取 <code>frameTick.value</code>，所以相机每帧都会重新计算。</p>' +
         '</div>' +
 
@@ -850,8 +860,8 @@
         '<p>拖动 <strong>帧间隔 dt</strong> 模拟卡顿，切换三种模式观察区别：可变模式下每列高度直接等于 dt；固定步长模式下累加器把时间切成固定 <code>h</code> 的子步，列上会标出 <code>×N</code>；钳制模式下超过 50 ms 的帧会被压到 50 ms。把 <code>h</code> 调得很小、<code>dt</code> 调得很大，就能看到“螺旋保护”丢弃积压。</p>' +
         '</div>' +
 
-        T.code(CODE_HEARTBEAT, { file: 'examples/saltline/src/main.tsx', lines: '289-303', title: '心跳：runFrames + dt 钳制' }) +
-        T.code(CODE_RUNTIME_UPDATE, { file: 'examples/saltline/src/game/runtime.ts', lines: '500-550', title: '每帧固定阶段顺序 + guard()' }) +
+        T.code(CODE_HEARTBEAT, { file: 'examples/saltline/src/main.tsx', lines: '52-65', title: '心跳：runFrames + dt 钳制' }) +
+        T.code(CODE_RUNTIME_UPDATE, { file: 'examples/saltline/src/runtime.ts', lines: '498-552 (trimmed)', title: '每帧固定阶段顺序 + guard()' }) +
 
         '<div class="callout tip"><div class="callout-title">诊断与首帧就绪</div>' +
         '<p><code>src/diagnostics.ts</code> 在启动时初始化 <code>window.__frames</code>、<code>window.__ready</code>、<code>window.__fatal</code>、<code>window.__errors</code>，监听全局 <code>error</code> 并包装 <code>console.error</code> 把错误收集到 <code>__errors</code>；<code>showFatalError()</code> 会在 <code>#app</code> 里插入 <code>#fatal</code> 节点显示启动失败信息。心跳里 <code>window.__frames === 2</code> 时把 <code>__ready</code> 置为 <code>true</code>，测试和基准模式据此判断首帧是否已经跑起来。</p></div>' +
@@ -888,8 +898,8 @@
         '<p>先点“部署 deploy”进入 <code>intro</code>，等 3.5 秒自动进入 <code>playing</code>（或点“跳过 intro”）。在 <code>playing</code> 下可以暂停、死亡、完成；在 <code>paused</code> 下只能继续或重开；在 <code>dead</code> / <code>complete</code> 下只能重试/重新部署。试着在 <code>title</code> 下点“暂停”，观察非法转移提示。</p>' +
         '</div>' +
 
-        T.code(CODE_FLOW_SETSTATE, { file: 'examples/saltline/src/game/flow.ts', lines: '318-326', title: 'setState：只在变化时广播' }) +
-        T.code(CODE_FLOW_UPDATE, { file: 'examples/saltline/src/game/flow.ts', lines: '991-1062', title: 'update(dt) 的 switch：playing / paused / dead / complete' }) +
+        T.code(CODE_FLOW_SETSTATE, { file: 'examples/saltline/src/flow.ts', lines: '327-333', title: 'setState：只在变化时广播' }) +
+        T.code(CODE_FLOW_UPDATE, { file: 'examples/saltline/src/flow.ts', lines: '1000-1069', title: 'update(dt) 的 switch：playing / paused / dead / complete' }) +
 
         // ---------------------------------------------------------------------
         // 3. Input
@@ -914,7 +924,7 @@
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的实现：</strong><code>src/input/input.ts</code> 的 <code>KEY_BINDINGS</code> 把 <code>event.code</code> 映射到动作名；<code>setAction(source, action, on)</code> 维护四个来源集合与 <code>downSet</code>/<code>pressedSet</code>；<code>update(dt)</code> 每帧计算 <code>move</code>、<code>look</code>、<code>fire</code>、<code>ads</code>、<code>sprint</code>、<code>crouch</code>；<code>endFrame()</code> 清空 <code>pressedSet</code> 和 <code>look</code> 增量。窗口失焦时 <code>clearAll()</code> 防止按键“卡住”。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>src/player/input.ts</code> 的 <code>KEY_BINDINGS</code> 把 <code>event.code</code> 映射到动作名；<code>setAction(source, action, on)</code> 维护四个来源集合与 <code>downSet</code>/<code>pressedSet</code>；<code>update(dt)</code> 每帧计算 <code>move</code>、<code>look</code>、<code>fire</code>、<code>ads</code>、<code>sprint</code>、<code>crouch</code>；<code>endFrame()</code> 清空 <code>pressedSet</code> 和 <code>look</code> 增量。窗口失焦时 <code>clearAll()</code> 防止按键“卡住”。</p>' +
         '</div>' +
 
         '<div class="diagram">' + INPUT_SVG +
@@ -934,8 +944,8 @@
         '<p>点击画布后按 <code>W A S D</code>、<code>Space</code>、<code>Shift</code>、<code>C</code>、<code>E</code>，观察左侧按键高亮、右侧动作状态和下方 <code>move</code> 向量。按住 <code>W</code> 时 <code>forward</code> 持续为 <code>down</code>；按一下 <code>Space</code> 时 <code>jump</code> 只闪一帧 <code>pressed</code>，下一帧就被 <code>endFrame()</code> 清掉。同时按 <code>W</code> 和 <code>D</code>，向量长度仍为 1（归一化）。</p>' +
         '</div>' +
 
-        T.code(CODE_INPUT_SETACTION, { file: 'examples/saltline/src/input/input.ts', lines: '221-246', title: 'setAction：多来源合并 + 边沿检测' }) +
-        T.code(CODE_INPUT_UPDATE, { file: 'examples/saltline/src/input/input.ts', lines: '616-667', title: 'update(dt) 与 endFrame()' }) +
+        T.code(CODE_INPUT_SETACTION, { file: 'examples/saltline/src/player/input.ts', lines: '227-252', title: 'setAction：多来源合并 + 边沿检测' }) +
+        T.code(CODE_INPUT_UPDATE, { file: 'examples/saltline/src/player/input.ts', lines: '625-676', title: 'update(dt) 与 endFrame()' }) +
 
         // ---------------------------------------------------------------------
         // 4. Combat / hitscan
@@ -955,7 +965,7 @@
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的实现：</strong><code>src/combat/combat.ts</code> 的 <code>playerShot</code> 先对物理世界做 <code>physics.raycast(origin, dir, range)</code>，再把敌人射线检测的范围限制到墙的距离（<code>wall ? wall.dist : range</code>），这样墙后的敌人不会被命中。命中敌人时，弱点部位（<code>part === \'weak\'</code>）伤害乘以 <code>2.2</code>，默认伤害 28、射程 300。命中后 emit <code>impact</code> 和 <code>player:hitEnemy</code>，HUD 订阅后者来触发命中标记和击杀信息流。敌人射击 <code>enemyShot</code> 用投影法判断是否打中玩家胶囊的近似圆柱；<code>explode</code> 按距离线性衰减并检查 <code>lineOfSight</code>。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>src/player/combat.ts</code> 的 <code>playerShot</code> 先对物理世界做 <code>physics.raycast(origin, dir, range)</code>，再把敌人射线检测的范围限制到墙的距离（<code>wall ? wall.dist : range</code>），这样墙后的敌人不会被命中。命中敌人时，弱点部位（<code>part === \'weak\'</code>）伤害乘以 <code>2.2</code>，默认伤害 28、射程 300。命中后 emit <code>impact</code> 和 <code>player:hitEnemy</code>，HUD 订阅后者来触发命中标记和击杀信息流。敌人射击 <code>enemyShot</code> 用投影法判断是否打中玩家胶囊的近似圆柱；<code>explode</code> 按距离线性衰减并检查 <code>lineOfSight</code>。</p>' +
         '</div>' +
 
         '<div class="demo">' +
@@ -972,7 +982,7 @@
         '<p>拖动角度让射线扫过敌人：命中身体伤害 28，命中弱点伤害 61.6（28 × 2.2）。打开“墙”并把敌人放到墙后，射线会先撞墙，敌人被遮挡。注意弱点圆在身体圆内部：射线先进入身体，但敌人射线检测按部位返回 <code>weak</code>，所以只要射线穿过弱点区域就按弱点结算。</p>' +
         '</div>' +
 
-        T.code(CODE_COMBAT_SHOT, { file: 'examples/saltline/src/combat/combat.ts', lines: '82-125', title: 'playerShot：墙遮挡 + 弱点倍率 + 事件' }) +
+        T.code(CODE_COMBAT_SHOT, { file: 'examples/saltline/src/player/combat.ts', lines: '89-138', title: 'playerShot：墙遮挡 + 弱点倍率 + 事件' }) +
 
         // ---------------------------------------------------------------------
         // 5. Player controller
@@ -1014,7 +1024,7 @@
         '<p>角色会自动来回走。打开“蹲下”让它钻过低矮顶棚；在顶棚下关闭“蹲下”，<code>canStand()</code> 返回 false，角色会保持蹲姿。点“跳跃”时如果角色在空中，跳跃会被缓冲 0.13 秒，落地瞬间自动起跳；走出平台边缘后的 0.12 秒内仍可起跳（土狼时间）。拖动加速度和重力，观察速度箭头和跳跃高度的变化。</p>' +
         '</div>' +
 
-        T.code(CODE_PLAYER_MOVE, { file: 'examples/saltline/src/player/player.ts', lines: '520-590', title: '水平加速、跳跃、半重力步进与 moveCapsule' }) +
+        T.code(CODE_PLAYER_MOVE, { file: 'examples/saltline/src/player/player.ts', lines: '529-597', title: '水平加速、跳跃、半重力步进与 moveCapsule' }) +
 
         // ---------------------------------------------------------------------
         // 6. HUD / reactive UI
@@ -1043,11 +1053,11 @@
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的实现：</strong><code>src/ui/hud.ts</code> 把 HUD 的每个显示值都做成 <code>ref</code>（<code>hp</code>、<code>hpSeg</code>、<code>ammo</code>、<code>reserve</code>、<code>objective</code>、<code>relaysDone</code>、<code>heading</code>、<code>tapeX</code>、<code>hitSeq</code>、<code>promptT</code>…）。<code>hud.update(dt)</code> 每帧计算这些值，但只在变化时写入；<code>projectPoint</code> 用相机四元数的共轭把世界点转到相机空间，再按 FOV 和宽高比投影到 NDC。<code>src/ui/hud-view.tsx</code> 用 <code>computed</code> 派生文本/样式，用 <code>each</code> 渲染列表，用 <code>when</code> 做条件渲染；命中标记和提示环的动画通过 <code>runtime.subscribe</code> 监听 <code>hitSeq</code> / <code>promptT</code> 后直接操作 DOM/Web Animations API。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>src/ui/hud.ts</code> 把 HUD 的每个显示值都做成 <code>ref</code>（<code>hp</code>、<code>hpSeg</code>、<code>ammo</code>、<code>reserve</code>、<code>objective</code>、<code>relaysDone</code>、<code>heading</code>、<code>tapeX</code>、<code>hitSeq</code>、<code>promptT</code>…）。<code>hud.update(dt)</code> 每帧计算这些值，但只在变化时写入；<code>projectPoint</code> 用相机四元数的共轭把世界点转到相机空间，再按 FOV 和宽高比投影到 NDC。<code>src/ui/Hud.tsx</code> 用 <code>computed</code> 派生文本/样式，用 <code>each</code> 渲染列表，用 <code>when</code> 做条件渲染；命中标记和提示环的动画通过 <code>runtime.subscribe</code> 监听 <code>hitSeq</code> / <code>promptT</code> 后直接操作 DOM/Web Animations API。</p>' +
         '</div>' +
 
         '<div class="diagram">' + HUD_SVG +
-        '<div class="diagram-caption">响应式 HUD：hud.update 只写变化的 signal；HudView 读取即订阅，只更新依赖它的 DOM 节点</div></div>' +
+        '<div class="diagram-caption">响应式 HUD：hud.update 只写变化的 signal；Hud 读取即订阅，只更新依赖它的 DOM 节点</div></div>' +
 
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">交互</span><h3>响应式 HUD 绑定：signal → DOM 节点</h3><span class="demo-hint">Canvas2D · 点击按钮改状态，观察写入次数</span></div>' +
@@ -1063,10 +1073,10 @@
         '<p>点“受到伤害”“开火”“换弹”“切断中继”“命中敌人”，只有依赖对应 signal 的 DOM 节点会闪亮并增加写入计数。打开“每帧直接写 DOM”，模拟不做脏检查的朴素实现：每帧 8 个节点全部重写，写入次数会迅速飙升。这就是 Saltline 在 <code>hud.update</code> 里缓存 <code>lastHp</code> / <code>lastAmmo</code> 的原因。</p>' +
         '</div>' +
 
-        T.code(CODE_HUD_PROJECT, { file: 'examples/saltline/src/ui/hud.ts', lines: '170-190', title: 'projectPoint：世界点 → NDC' }) +
-        T.code(CODE_HUD_CACHE, { file: 'examples/saltline/src/ui/hud.ts', lines: '526-535', title: '脏检查：只在变化时写 signal' }) +
-        T.code(CODE_HUD_VIEW, { file: 'examples/saltline/src/ui/hud-view.tsx', lines: '184-199', title: 'computed / each 绑定到 DOM' }) +
-        T.code(CODE_HUD_VIEW_COMPUTED, { file: 'examples/saltline/src/ui/hud-view.tsx', lines: '269-276', title: '派生文本与样式' }) +
+        T.code(CODE_HUD_PROJECT, { file: 'examples/saltline/src/ui/hud.ts', lines: '183-203', title: 'projectPoint：世界点 → NDC' }) +
+        T.code(CODE_HUD_CACHE, { file: 'examples/saltline/src/ui/hud.ts', lines: '540-549', title: '脏检查：只在变化时写 signal' }) +
+        T.code(CODE_HUD_VIEW, { file: 'examples/saltline/src/ui/Hud.tsx', lines: '184-200', title: 'computed / each 绑定到 DOM' }) +
+        T.code(CODE_HUD_VIEW_COMPUTED, { file: 'examples/saltline/src/ui/Hud.tsx', lines: '269-275', title: '派生文本与样式' }) +
 
         // ---------------------------------------------------------------------
         // 7. Menus & persistence
@@ -1085,7 +1095,7 @@
         '</div>' +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的实现：</strong><code>src/ui/menus.ts</code> 的 <code>loadSettings</code> / <code>saveSettings</code> 负责持久化；每个 setter（<code>setSens</code>、<code>setVolume</code>、<code>setFov</code>、<code>setQuality</code>、<code>setInvertY</code>）都按同一顺序执行：改 <code>settings</code> → <code>syncSettingsRefs()</code> 同步响应式 ref → <code>applySettings(which)</code> 立即应用到 input/audio/player/render → <code>saveSettings(settings)</code> 写回 localStorage。<code>applySettings</code> 的 <code>which</code> 参数让单字段修改只触碰对应子系统；不传参数时应用全部。菜单打开时 <code>syncSettingsRefs()</code> 把存储值同步到 UI ref，<code>MenusView</code> 用 <code>computed</code> 显示 <code>1.00×</code>、<code>80%</code>、<code>74°</code> 等文本。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>src/ui/menus.ts</code> 的 <code>loadSettings</code> / <code>saveSettings</code> 负责持久化；每个 setter（<code>setSens</code>、<code>setVolume</code>、<code>setFov</code>、<code>setQuality</code>、<code>setInvertY</code>）都按同一顺序执行：改 <code>settings</code> → <code>syncSettingsRefs()</code> 同步响应式 ref → <code>applySettings(which)</code> 立即应用到 input/audio/player/render → <code>saveSettings(settings)</code> 写回 localStorage。<code>applySettings</code> 的 <code>which</code> 参数让单字段修改只触碰对应子系统；不传参数时应用全部。菜单显示或打开面板时 <code>syncSettingsRefs()</code> 把存储值同步到 UI ref，<code>Menus</code> 用 <code>computed</code> 显示 <code>1.00×</code>、<code>80%</code>、<code>74°</code> 等文本。</p>' +
         '</div>' +
 
         '<div class="diagram">' + SETTINGS_SVG +
@@ -1105,9 +1115,9 @@
         '<p>把 sens / volume / fov 拖到合法范围外，点“保存”再点“加载并校验”，观察右侧 JSON 里的原始值如何被钳制到绿色区间。点“注入损坏 JSON”会写入一个包含非法 quality、超大 sens、负 volume、超大 fov 的对象，再点“加载并校验”，所有字段都会回退或钳制到合法值。</p>' +
         '</div>' +
 
-        T.code(CODE_MENUS_LOAD, { file: 'examples/saltline/src/ui/menus.ts', lines: '42-66', title: 'loadSettings / saveSettings：校验、钳制、try/catch' }) +
-        T.code(CODE_MENUS_APPLY, { file: 'examples/saltline/src/ui/menus.ts', lines: '222-256', title: 'applySettings：按字段分发到子系统' }) +
-        T.code(CODE_MENUS_SETTER, { file: 'examples/saltline/src/ui/menus.ts', lines: '347-353', title: 'setter：同步 ref → 应用 → 保存' }) +
+        T.code(CODE_MENUS_LOAD, { file: 'examples/saltline/src/ui/menus.ts', lines: '51-77', title: 'loadSettings / saveSettings：校验、钳制、try/catch' }) +
+        T.code(CODE_MENUS_APPLY, { file: 'examples/saltline/src/ui/menus.ts', lines: '236-271', title: 'applySettings：按字段分发到子系统' }) +
+        T.code(CODE_MENUS_SETTER, { file: 'examples/saltline/src/ui/menus.ts', lines: '361-366', title: 'setter：同步 ref → 应用 → 保存' }) +
 
         // ---------------------------------------------------------------------
         // 8. Touch controls
@@ -1115,7 +1125,7 @@
         '<div class="prose">' +
         '<h3>8. 触屏控制：虚拟摇杆、多点触控与拖拽视角</h3>' +
         '<p><strong>通用做法：</strong>移动端 FPS 通常把屏幕分成两块：左半屏是<strong>虚拟摇杆</strong>（按下位置作为圆心，拖动产生归一化向量），右半屏是<strong>视角拖动</strong>（手指移动量转成 yaw/pitch 增量）。多点触控用 <code>touch.identifier</code> 或 Pointer Events 的 <code>pointerId</code> 区分每根手指；画布设置 <code>touch-action: none</code> 阻止浏览器滚动/缩放；按钮用 <code>touchstart</code>/<code>touchend</code>/<code>touchcancel</code> 处理按下与松开，并阻止事件冒泡到画布。开镜（ADS）通常做成切换而不是按住，因为手指不够用。</p>' +
-        '<p>Saltline 的触屏实现分两层：<code>src/input/input.ts</code> 在画布上处理摇杆和视角拖动，并把摇杆/按钮状态暴露成响应式 ref（<code>touchStick</code>、<code>touchButtons</code>、<code>adsToggle</code>、<code>touchActive</code>）；<code>src/ui/touch.tsx</code> 用 Rasen 组件渲染摇杆圆环、摇杆头和一排按钮（FIRE / AIM / RLD / JUMP / USE / II）。FIRE 按钮支持按住并拖动来同时转视角（<code>onMove</code> 里调用 <code>input.touchLookDelta</code>）。</p>' +
+        '<p>Saltline 的触屏实现分两层：<code>src/player/input.ts</code> 在画布上处理摇杆和视角拖动，并把摇杆/按钮状态暴露成响应式 ref（<code>touchStick</code>、<code>touchButtons</code>、<code>adsToggle</code>、<code>touchActive</code>、<code>touchMode</code>）；<code>src/ui/TouchControls.tsx</code> 用 Rasen 组件渲染摇杆圆环、摇杆头和一排按钮（FIRE / AIM / RLD / JUMP / USE / II）。FIRE 按钮支持按住并拖动来同时转视角（<code>onMove</code> 里调用 <code>input.touchLookDelta</code>）。</p>' +
         '</div>' +
 
         '<div class="formula">' +
@@ -1139,7 +1149,7 @@
         '<p>在左半屏按下并拖动，观察摇杆头被限制在半径 58 px 的圆内，归一化向量长度不超过 1；推到最上方且长度超过 0.93 时触发冲刺。在右半屏拖动，观察视角增量累积和准星移动。鼠标和触屏都可以操作。演示为了对称使用 50% 分屏；Saltline 实际用 <code>clientX &lt; innerWidth * 0.45</code> 判定左半屏摇杆。</p>' +
         '</div>' +
 
-        T.code(CODE_TOUCH, { file: 'examples/saltline/src/ui/touch.tsx', lines: '55-100', title: 'TouchButton：按下/松开/拖动转视角' }) +
+        T.code(CODE_TOUCH, { file: 'examples/saltline/src/ui/TouchControls.tsx', lines: '55-89', title: 'TouchButton：按下/松开/拖动转视角' }) +
 
         // ---------------------------------------------------------------------
         // Summary
@@ -1161,12 +1171,12 @@
         '<div class="prose">' +
         '<h3>关键源码索引</h3>' +
         '<div class="grid-2">' +
-        '<div class="card"><div class="card-tag">loop</div><h4>心跳与帧更新</h4><p><code>src/main.tsx:289-303</code> · <code>src/game/runtime.ts:500-550</code> · <code>src/game/GameScene.tsx</code> · <code>src/diagnostics.ts</code></p></div>' +
-        '<div class="card"><div class="card-tag">flow</div><h4>状态机与转场</h4><p><code>src/game/flow.ts:318-326</code> · <code>991-1062</code></p></div>' +
-        '<div class="card"><div class="card-tag">input</div><h4>输入映射与触屏</h4><p><code>src/input/input.ts:221-246</code> · <code>616-667</code> · <code>src/ui/touch.tsx:55-100</code></p></div>' +
-        '<div class="card"><div class="card-tag">combat</div><h4>Hitscan 与爆炸</h4><p><code>src/combat/combat.ts:82-125</code></p></div>' +
-        '<div class="card"><div class="card-tag">player</div><h4>移动与跳跃</h4><p><code>src/player/player.ts:520-590</code></p></div>' +
-        '<div class="card"><div class="card-tag">ui</div><h4>HUD 与菜单</h4><p><code>src/ui/hud.ts:170-190, 526-535</code> · <code>src/ui/hud-view.tsx:184-199, 269-276</code> · <code>src/ui/menus.ts:42-66, 222-256, 347-353</code></p></div>' +
+        '<div class="card"><div class="card-tag">loop</div><h4>心跳与帧更新</h4><p><code>src/main.tsx:52-65</code> · <code>src/runtime.ts:498-552</code> · <code>src/scene.tsx</code> · <code>src/diagnostics.ts</code></p></div>' +
+        '<div class="card"><div class="card-tag">flow</div><h4>状态机与转场</h4><p><code>src/flow.ts:327-333</code> · <code>1000-1069</code></p></div>' +
+        '<div class="card"><div class="card-tag">input</div><h4>输入映射与触屏</h4><p><code>src/player/input.ts:227-252</code> · <code>625-676</code> · <code>src/ui/TouchControls.tsx:55-89</code></p></div>' +
+        '<div class="card"><div class="card-tag">combat</div><h4>Hitscan 与爆炸</h4><p><code>src/player/combat.ts:89-138</code></p></div>' +
+        '<div class="card"><div class="card-tag">player</div><h4>移动与跳跃</h4><p><code>src/player/player.ts:529-597</code></p></div>' +
+        '<div class="card"><div class="card-tag">ui</div><h4>HUD 与菜单</h4><p><code>src/ui/hud.ts:183-203, 540-549</code> · <code>src/ui/Hud.tsx:184-200, 269-275</code> · <code>src/ui/menus.ts:51-77, 236-271, 361-366</code></p></div>' +
         '</div>' +
         '</div>'
       );

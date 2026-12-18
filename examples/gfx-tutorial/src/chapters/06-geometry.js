@@ -273,8 +273,11 @@
   ].join('\n');
 
   var FAN_WGSL = [
-    '@group(0) @binding(0) var<uniform> u_proj: mat4x4<f32>;',
-    '@group(0) @binding(1) var<uniform> u_color: vec4<f32>;',
+    'struct Uniforms {',
+    '  proj: mat4x4<f32>,',
+    '  color: vec4<f32>,',
+    '};',
+    '@group(0) @binding(0) var<uniform> u: Uniforms;',
     '',
     'struct VertexOut {',
     '  @builtin(position) position: vec4<f32>,',
@@ -283,13 +286,13 @@
     '@vertex',
     'fn vs_main(@location(0) position: vec2<f32>) -> VertexOut {',
     '  var result: VertexOut;',
-    '  result.position = u_proj * vec4<f32>(position, 0.0, 1.0);',
+    '  result.position = u.proj * vec4<f32>(position, 0.0, 1.0);',
     '  return result;',
     '}',
     '',
     '@fragment',
     'fn fs_main() -> @location(0) vec4<f32> {',
-    '  return u_color;',
+    '  return u.color;',
     '}',
   ].join('\n');
 
@@ -476,7 +479,7 @@
         '<p><strong>标准图形管线：</strong>GPU（图形处理器）的<strong>图元（primitive：GPU 能直接画的基本形状）</strong>只有点、线、三角形（WebGL / OpenGL 的 <code>gl.POINTS</code>、<code>gl.LINES</code>、<code>gl.TRIANGLES</code> 等；WebGPU 对应 <code>point-list</code>、<code>line-list</code>、<code>triangle-list</code>）。最常用的是三角形列表：每 3 个<strong>顶点（vertex：空间中的一个点）</strong>组成一个三角形。绘制方式有两种：<strong>非索引</strong>（直接按顺序取顶点）和<strong>索引</strong>（顶点数组 + 索引缓冲，用编号复用共享顶点）。</p>' +
         '<p><strong>gfx 的实现是：</strong>2D 组件在 CPU（中央处理器）上把形状展开成<strong>非索引</strong>的三角形列表：一个 <code>Float32Array</code>（32 位浮点数组），每 3 个 float 是一个顶点 <code>(x, y, z)</code>，每 9 个 float 是一个三角形。没有共享顶点索引，所以相邻三角形会重复存储公共顶点。</p>' +
         '<p><strong>绕序（winding order）与正面：</strong>OpenGL / WebGL 默认 <code>gl.frontFace(gl.CCW)</code>，即从观察者看逆时针（CCW，counter-clockwise）为正面；<strong>面剔除（face culling：把背对相机的三角形丢掉）</strong>默认是关闭的（<code>gl.CULL_FACE</code> 默认 disabled），需要显式 <code>gl.enable(gl.CULL_FACE)</code> 才会剔除背面。绕序是在投影后的窗口 / NDC（Normalized Device Coordinates，标准化设备坐标）里判断的；如果投影翻转了 y 轴，屏幕上的绕序也会翻转。比如在 y 向上的坐标系里，rect 的第一个三角形 <code>(x,y) → (x+w,y) → (x,y+h)</code> 叉积为正，是 CCW。</p>' +
-        '<p><strong>gfx 的实现是：</strong>2D 组件生成的三角形在 y-up 局部坐标中都是 CCW；gfx 默认不开启面剔除（<code>gl.disable(gl.CULL_FACE)</code>），源码注释说明 <code>lookAt</code> 视图矩阵会镜像绕序，所以默认不剔除；只有 3D 材质显式开启剔除时，绕序才决定哪一面可见。</p>' +
+        '<p><strong>gfx 的实现是：</strong>多数三角扇图元（<code>rect</code>、<code>circle</code>、<code>ellipse</code>、正角度的 <code>arc</code> / <code>wedge</code>、<code>innerRadius &lt; outerRadius</code> 的 <code>ring</code>、<code>star</code>、正多边形 <code>polygon</code>）在 y-up 局部坐标中按 CCW 生成；但 2D 图元绕序并不统一：<code>line</code> / <code>arrow</code> 的粗线三角形是 CW，负角度 <code>arc</code> / <code>wedge</code>、<code>innerRadius &gt; outerRadius</code> 的 <code>ring</code>、负宽高的 <code>rect</code> 以及按 CW 顺序给出的 <code>polygon</code> 自定义点也会翻转。3D 的 <code>box</code> / <code>voxel</code> 六个面（含 ±Y 顶 / 底面）都按从外侧看 CCW 生成。gfx 的批处理路径默认关闭面剔除（<code>gl.disable(gl.CULL_FACE)</code>，与 GL 默认一致）；只有材质 pass 在显式设置 <code>cull: &#x27;back&#x27;</code> 时才逐 draw 启用 <code>GL_CULL_FACE</code>（WebGPU 对应 <code>cullMode: &quot;back&quot;</code>、<code>frontFace: &quot;ccw&quot;</code>），绘制后恢复关闭。注意标准 <code>lookAt</code> 是刚体变换（旋转行列式 +1），不会镜像绕序——默认不剔除是因为 GL 默认关闭且 2D 绕序不统一，而不是视图矩阵翻转了正面。</p>' +
         '</div>' +
         '<div class="callout"><div class="callout-title">术语解释：几何里的几个基本词</div>' +
         '<p><strong>图元（primitive）</strong>：GPU 能直接画的基本形状，只有点、线、三角形。可以想成乐高积木只有三种基础块，任何形状都要用它们拼。</p>' +
@@ -490,7 +493,7 @@
 
         '<div class="prose">' +
         '<p><strong>填充 vs 描边：</strong>标准 GPU API 没有“描边”图元。填充就是画三角形；描边通常由应用自己生成细长三角形（或使用 <code>gl.LINES</code>，但线宽受实现限制，很多平台只支持 1px；WebGPU 的 line primitive 固定 1px，粗线必须用三角形）。</p>' +
-        '<p><strong>gfx 的实现是：</strong><code>line</code> 组件把线段变成厚度为 <code>lineWidth</code> 的矩形（2 个三角形），<code>arrow</code> 也用填充三角形模拟粗线。当前 <code>rect / circle / arc / ring / star / polygon</code> 的 <code>draw</code> 只处理 <code>fill</code>，<code>stroke</code> / <code>lineWidth</code> 只出现在 props、deps（以及部分组件的 bounds 计算）里，并没有生成独立的描边几何。</p>' +
+        '<p><strong>gfx 的实现是：</strong><code>line</code> 组件把线段变成厚度为 <code>lineWidth</code> 的矩形（2 个三角形），<code>arrow</code> 也用填充三角形模拟粗线，零长度线段返回空几何避免除零产生 NaN。当前 <code>rect / circle / ellipse / arc / ring / star / polygon / wedge</code> 的 <code>draw</code> 只处理 <code>fill</code>，<code>stroke</code> / <code>lineWidth</code> 只出现在 props、deps（以及部分组件的 bounds 计算）里，并没有生成独立的描边几何。</p>' +
         '</div>' +
 
         FILL_STROKE_SVG +
@@ -517,13 +520,13 @@
         '<div class="card"><div class="card-tag">arc.ts</div><h4>arc · segments 个三角形 / segments×3 个顶点</h4><p>和 circle 一样是三角扇，只是角度从 <code>startAngle</code> 到 <code>endAngle</code>。它是填充的扇形（pie slice），不是描边弧线。</p></div>' +
         '<div class="card"><div class="card-tag">ring.ts</div><h4>ring · segments×2 个三角形 / segments×6 个顶点</h4><p>每段两个三角形拼成内外半径之间的四边形：<code>(inner1, outer1, inner2)</code> 和 <code>(outer1, outer2, inner2)</code>。</p></div>' +
         '<div class="card"><div class="card-tag">star.ts</div><h4>star · numPoints×2 个三角形 / numPoints×6 个顶点</h4><p>圆周上交替取外半径 / 内半径的点，每对相邻点与圆心组成一个三角形。</p></div>' +
-        '<div class="card"><div class="card-tag">polygon.ts</div><h4>polygon · n 个三角形 / 3n 个顶点</h4><p>每条边与圆心组成一个三角形；支持 <code>sides + radius</code> 的正多边形或自定义 <code>points</code>（按质心归一化）。扇形拆分假设多边形是凸的或关于质心星形；一般凹多边形需要耳切等三角剖分算法。</p></div>' +
+        '<div class="card"><div class="card-tag">polygon.ts</div><h4>polygon · n 个三角形 / 3n 个顶点</h4><p>每条边与圆心组成一个三角形；支持 <code>sides + radius</code> 的正多边形或自定义 <code>points</code>（按质心归一化）。每次 <code>draw</code> 都从当前 <code>points</code> 重新计算质心，避免点整体平移后仍用旧质心；自定义点的绕序沿用输入顺序。扇形拆分假设多边形是凸的或关于质心星形；一般凹多边形需要耳切等三角剖分算法。</p></div>' +
         '</div>' +
 
         '<div class="prose">' +
-        '<p>gfx 的 <code>wedge</code> 组件和 <code>arc</code> 类似，但用 <code>angle</code> + <code>rotation</code>，实际分段数是 <code>max(1, round(segments * angle / 2π))</code>。</p>' +
+        '<p>gfx 的 <code>wedge</code> 组件和 <code>arc</code> 类似，但用 <code>angle</code>，实际分段数是 <code>max(1, round(segments * angle / 2π))</code>；几何从角度 0 开始，<code>rotation</code> 只由 <code>composeLocal2D</code> 的变换施加一次（双重旋转问题已修正）。</p>' +
         '<h4>gfx 的几何缓存</h4>' +
-        '<p>gfx 的每个组件在闭包里缓存几何：<code>rect</code> 用 <code>cachedGeometry / cachedWidth / cachedHeight</code>，<code>circle</code> 用 <code>cachedGeometry / cachedRadius / cachedSegments</code>。只有尺寸或分段数变化时才重新生成 <code>Float32Array</code>，否则复用同一块数组——避免每帧都分配新顶点。</p>' +
+        '<p>gfx 的每个组件在闭包里缓存几何：<code>rect</code> 用 <code>cachedGeometry / cachedWidth / cachedHeight</code>，<code>circle</code> 用 <code>cachedGeometry / cachedRadius / cachedSegments</code>。只有尺寸或分段数变化时才重新生成 <code>Float32Array</code>，否则复用同一块数组——避免每帧都分配新顶点。注意 <code>polygon</code> 自定义点的质心不缓存，每次 <code>draw</code> 都从当前 <code>points</code> 重新计算。</p>' +
         '</div>' +
 
         '<div class="demo">' +
@@ -541,7 +544,7 @@
         '<div class="prose">' +
         '<h3>从顶点到像素：分段数决定圆有多圆</h3>' +
         '<p><strong>标准图形管线：</strong>顶点着色器把顶点从局部空间变换到裁剪空间（clip space），经过透视除法得到 NDC；<strong>光栅化器（rasterizer）</strong>把三角形变成<strong>片元（fragment：候选像素）</strong>，片元着色器决定每个像素的颜色。GPU 不知道“圆”是什么，它只负责把三角形光栅化成像素。</p>' +
-        '<p><strong>gfx 的实现是：</strong>组件调用 <code>node.addShape(vertices, color, finalTransform)</code>；渲染器在 CPU 上把顶点变换到世界坐标、批处理、上传 VBO（Vertex Buffer Object，顶点缓冲对象），最后用 <code>gl.drawArrays / gl.drawElements(gl.TRIANGLES, ...)</code> 绘制。2D 路径使用正交投影（orthographic projection：没有近大远小），顶点着色器再应用投影矩阵。</p>' +
+        '<p><strong>gfx 的实现是：</strong>组件调用 <code>node.addShape(batchKey, vertices, color, world)</code>（<code>batchKey</code> 是调试标签，<code>world</code> 是 <code>composeLocal2D</code> 算出的世界矩阵）；渲染器在 CPU 上把顶点变换到世界坐标、批处理、上传 VBO（Vertex Buffer Object，顶点缓冲对象），最后用 <code>gl.drawArrays / gl.drawElements(gl.TRIANGLES, ...)</code> 绘制。2D 路径使用正交投影（orthographic projection：没有近大远小），顶点着色器再应用投影矩阵。</p>' +
         '<p>分段数决定多边形逼近的精度。最大误差（<strong>弓高 sagitta</strong>：圆弧到弦的最大距离）约为 <code>R · (1 − cos(π/n))</code>：<code>n = 8</code> 时约 7.6% R，<code>n = 32</code> 时约 0.48% R，<code>n = 128</code> 时约 0.03% R。下面的 WebGL 演示可以拖动 segments 看这个误差怎么缩小。</p>' +
         '<p>演示沿用 gfx 的 2D 相机约定：世界原点在画布中心、y 轴向上（由正交投影实现）。标准 WebGL 本身只定义裁剪空间；屏幕坐标由投影矩阵和视口决定，Canvas 2D / DOM 则使用左上角原点、y 轴向下。</p>' +
         '</div>' +
@@ -588,10 +591,10 @@
           webgl1: FAN_GLSL100,
           note:
             '<strong>实时演示使用 GLSL ES 1.00</strong>（<code>FAN_VS</code> / <code>FAN_FS</code>），同一份着色器可在 WebGL2 和 WebGL1 上运行。三个版本功能等价：顶点着色器用 <code>u_proj</code> 把局部坐标投影到裁剪空间，片元着色器输出 <code>u_color</code>。<br>' +
-            '<strong>NDC z 范围：</strong>WebGL / OpenGL 是 [-1, 1]，WebGPU 是 [0, 1]。gfx 的 GL 后端使用 [-1, 1]；WebGPU 后端在 3D 投影时需要把 z 适配到 [0, 1]（当前 2D 正交投影把 z=0 映射到裁剪范围中点：WebGL 为 0，WebGPU 为 0.5，两边都适用）。本演示只画 z=0 的 2D 平面且不用深度，所以同一投影矩阵仍然适用。<br>' +
-            '<strong>纹理坐标原点：</strong>标准 OpenGL / WebGL 纹理坐标 (0,0) 在左下角，WebGPU 在左上角；图像文件 / DOM 图像以左上角为原点。WebGL 用 <code>texImage2D</code> 上传 DOM 图像时，默认把图像顶行放到 v=0（除非设置 <code>UNPACK_FLIP_Y_WEBGL</code>）；gfx 的 <code>voxel.ts</code> / <code>billboard.ts</code> 注释明确按“v=0 对应图像顶部”编写 UV。WebGPU 的 <code>copyExternalImageToTexture</code> 同样是左上角原点，所以 gfx 的 UV 约定在两边一致；如果按 OpenGL 的左下角原点写 UV，就需要翻转 V。接入纹理时还需要额外的 sampler。<br>' +
-            '<strong>WebGPU：</strong>WGSL 用 <code>@group(0) @binding(n)</code> 显式绑定 uniform buffer，需要 bind group layout / pipeline layout；入口是 <code>@vertex</code> / <code>@fragment</code>。WebGL2 / WebGL1 的 uniform 是着色器里的独立 uniform 变量（WebGL2 也支持 UBO，但本示例用独立 uniform）。<br>' +
-            '<strong>WebGL2：</strong>GLSL ES 3.00 用 <code>in</code> 和 <code>layout(location=0)</code> 取代 <code>attribute</code>，用自定义 <code>out vec4 fragColor</code> 取代 <code>gl_FragColor</code>；每个阶段都需要自己的 <code>#version 300 es</code>。<br>' +
+            '<strong>NDC z 范围：</strong>WebGL / OpenGL 是 [-1, 1]，WebGPU 是 [0, 1]（clip space z 分别为 [-w, w] 与 [0, w]）。本示例只画 z=0 的 2D 平面且不用深度；正交投影下 z=0 落在 WebGL NDC 0、WebGPU NDC 0.5，所以同一个投影矩阵两边都适用。3D 投影交给 WebGPU 时需要 z-remap（gfx 的 WebGPU 辅助投影路径用 <code>toWebGpuClipProjection</code> 做这步适配）。<br>' +
+            '<strong>纹理坐标原点：</strong>标准 OpenGL / WebGL 纹理坐标 (0,0) 在左下角，WebGPU 在左上角；图像文件 / DOM 图像以左上角为原点。WebGL 用 <code>texImage2D</code> 上传 DOM 图像时，gfx 的纹理上传路径会临时设 <code>UNPACK_FLIP_Y(false)</code> 并恢复，把图像顶行放到 v=0；gfx 的 <code>voxel.ts</code> / <code>billboard.ts</code> 注释明确按“v=0 对应图像顶部”编写 UV。WebGPU 的 <code>copyExternalImageToTexture</code> 同样是左上角原点，所以 gfx 的 UV 约定在两边一致；如果按 OpenGL 的左下角原点写 UV，就需要翻转 V。接入纹理时还需要额外的 sampler。<br>' +
+            '<strong>WebGPU：</strong>WGSL 用 <code>@group(0) @binding(n)</code> 显式绑定；gfx 的 <code>gpu/shaders.ts</code> 把所有帧 uniform 收进一个 <code>Uniforms</code> 结构体（binding 0），纹理和采样器各自占独立 binding，需要 bind group layout / pipeline layout。入口是 <code>@vertex</code> / <code>@fragment</code>；本示例为简短也用了一个 <code>Uniforms</code> 结构体。<br>' +
+            '<strong>WebGL2：</strong>GLSL ES 3.00 用 <code>in</code> 和 <code>layout(location=0)</code> 取代 <code>attribute</code>，用自定义 <code>out vec4 fragColor</code> 取代 <code>gl_FragColor</code>；每个阶段都需要自己的 <code>#version 300 es</code>。gfx 的 WebGL2 默认顶点着色器还把 view / projection 放进 <code>layout(std140) uniform Frame</code> UBO；本示例为简洁仍用独立 uniform。<br>' +
             '<strong>gfx 策略：</strong>优先 WebGL2、WebGL1 冻结；这是 gfx 的工程策略，不是 WebGL 标准规定。',
         }) +
 
@@ -600,19 +603,19 @@
         '<p>gfx 的矩形几何生成：6 个顶点，两个三角形，没有任何索引。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是矩形左上角 <code>(x, y, z)</code> 和宽高；步骤是直接列出两个三角形的 6 个顶点（第一个三角形用左上、右上、左下，第二个用右上、右下、左下）；输出是一个长度 18 的 <code>Float32Array</code>（6 个顶点 × 3 个坐标）。</p>' +
         '</div>' +
-        T.code(RECT_EXCERPT, { file: 'packages/gfx/src/components/2d/rect.ts', lines: '15-31', title: 'createRectGeometry' }) +
+        T.code(RECT_EXCERPT, { file: 'packages/gfx/src/components/2d/rect.ts', lines: '16-31', title: 'createRectGeometry' }) +
 
         '<div class="prose">' +
         '<p>gfx 的圆几何生成：循环 <code>segments</code> 次，每次写入“圆心 + 两个相邻圆周点”三个顶点，所以顶点数是 <code>segments × 3</code>。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是圆心 <code>(x, y, z)</code>、半径和分段数；步骤是循环 <code>segments</code> 次，每次算出相邻两个角度 <code>angle1 / angle2</code>，把圆心和圆周上的两个点依次写进数组；输出是 <code>segments × 3</code> 个顶点的 <code>Float32Array</code>（三角扇展开成独立三角形）。</p>' +
         '</div>' +
-        T.code(CIRCLE_EXCERPT, { file: 'packages/gfx/src/components/2d/circle.ts', lines: '15-42', title: 'createCircleGeometry' }) +
+        T.code(CIRCLE_EXCERPT, { file: 'packages/gfx/src/components/2d/circle.ts', lines: '16-43', title: 'createCircleGeometry' }) +
 
         '<div class="prose">' +
         '<p>gfx 组件闭包里的几何缓存：参数没变就直接复用 <code>cachedGeometry</code>。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是当前宽高；步骤是检查缓存是否存在、宽高是否变化，只有变了才重新调用 <code>createRectGeometry</code> 并更新缓存；输出是复用的顶点数组，避免每帧重新分配内存。</p>' +
         '</div>' +
-        T.code(CACHE_EXCERPT, { file: 'packages/gfx/src/components/2d/rect.ts', lines: '102-110', title: 'cachedGeometry' }) +
+        T.code(CACHE_EXCERPT, { file: 'packages/gfx/src/components/2d/rect.ts', lines: '103-110', title: 'cachedGeometry' }) +
 
         '<div class="prose"><h3>术语速查</h3></div>' +
         '<div class="grid-2">' +
@@ -628,7 +631,7 @@
 
         '<div class="summary"><h4>本章要点</h4><ul>' +
         '<li>标准图形管线只栅格化点 / 线 / 三角形；gfx 的 2D 组件在 CPU 上生成非索引三角形列表（<code>Float32Array</code>，每 9 个 float 一个三角形）。</li>' +
-        '<li>OpenGL / WebGL 默认 CCW 为正面、面剔除默认关闭；gfx 默认不剔除（<code>gl.disable(gl.CULL_FACE)</code>），3D 材质可显式开启。绕序在投影后的窗口 / NDC 坐标里判断。</li>' +
+        '<li>OpenGL / WebGL 默认 CCW 为正面、面剔除默认关闭；gfx 批处理路径默认不剔除（<code>gl.disable(gl.CULL_FACE)</code>），只有材质设置 <code>cull: &#x27;back&#x27;</code> 时才逐 draw 启用 <code>GL_CULL_FACE</code>（WebGPU <code>cullMode: &quot;back&quot;</code>、<code>frontFace: &quot;ccw&quot;</code>）。绕序在投影后的窗口 / NDC 坐标里判断；gfx 的 2D 绕序不统一（<code>line / arrow</code> 为 CW），3D 的 <code>box / voxel</code> 六面已统一为外侧 CCW。</li>' +
         '<li>标准 GPU API 没有描边图元；gfx 当前 2D 组件只提交 <code>fill</code> 几何，<code>line / arrow</code> 用填充三角形模拟粗线。</li>' +
         '<li>gfx 的图元拆法：<code>rect</code> = 2 个三角形；<code>circle / arc</code> = segments 个三角形；<code>ring</code> = segments×2 个；<code>star</code> = numPoints×2 个；<code>polygon</code> = n 个。三角扇适合凸 / 星形多边形，一般凹多边形需要耳切等算法。</li>' +
         '<li>几何缓存在组件闭包里（<code>cachedGeometry</code> + 参数）；分段数越高，多边形越接近圆。gfx 的 2D 相机把世界原点放在画布中心、y 向上，这是 gfx 的选择，不是 2D 的通用约定。</li>' +

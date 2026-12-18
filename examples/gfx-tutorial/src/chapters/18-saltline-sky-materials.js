@@ -206,7 +206,7 @@
     out.push(svgText(510, 294, 'R = 高字节，G = 低字节（16 位）', '#cfe0fb', 9.5, 'start'));
     out.push(svgText(510, 308, 'h = R/255 + G/(255²)', '#93a4c3', 9, 'start'));
 
-    out.push(svgText(380, 326, '烘焙结果按 set 名缓存：一个关卡用 10 种材质只烘焙 10 套，而不是 29 套。', '#6b7c9c', 9.5, 'middle'));
+    out.push(svgText(380, 326, '烘焙结果按 set 名缓存：48 个材质共享 29 个纹理集，每个 set 只烘焙一次。', '#6b7c9c', 9.5, 'middle'));
     out.push('</g></svg>');
     return out.join('');
   }
@@ -255,87 +255,97 @@
   // ---------------------------------------------------------------------------
   // Three-backend shader references: sky
   // ---------------------------------------------------------------------------
-  var SKY_WGSL = `struct SkyUniforms {
-  viewProj: mat4x4<f32>, viewRot: mat3x3<f32>,
-  time: f32, env: f32, flash: f32, exposure: f32, tonemap: f32,
-  // ... padding + flashDir / sunDir / zen / hor / horAway / sunCol
-};
-@group(0) @binding(0) var<uniform> u: SkyUniforms;
+  var SKY_WGSL = `// WebGPU · WGSL（简化版，镜像 examples/saltline/src/sky.ts 的 SKY_WGSL）
+// 源文件用 sceneWgsl(...) 生成 MaterialUniforms 并绑定 @group(0) @binding(0) var<uniform> u；
+// 天空自己声明的 uniform（每个 vec4 一槽，16 字节对齐）：
+//   uTime, uEnv, uFlash, uExposure, uTonemap, uFlashDir, uSunDir, uZen, uHor, uHorAway, uSunCol
+// sceneWgsl 同时提供内置的 u.u_view / u.u_projection。
 @group(0) @binding(1) var tNoise: texture_2d<f32>;
-@group(0) @binding(2) var sNoise: sampler;
-
-struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) dir: vec3<f32> };
-
-@vertex
-fn vs(@location(0) a_position: vec3<f32>) -> VSOut {
-  var out: VSOut;
-  out.dir = a_position;
-  // Rotation-only view transform: the sky shell is always centred on the camera.
-  let p = u.viewProj * vec4<f32>(u.viewRot * a_position, 1.0);
-  out.pos = p.xyww;
-  return out;
-}
+@group(0) @binding(2) var s_tNoise: sampler;
 
 fn n2(p: vec2<f32>) -> f32 {
-  let i = floor(p); let f = fract(p);
-  let w = f * f * (3.0 - 2.0 * f);
-  return textureSampleLevel(tNoise, sNoise, (i + w + vec2<f32>(0.5)) * (1.0 / 256.0), 0.0).r;
+  let i = floor(p);
+  let f0 = fract(p);
+  let f = f0 * f0 * (3.0 - 2.0 * f0);
+  // 噪声纹理没有 mip 链；level 0 等价于 GLSL 的隐式 LOD
+  return textureSampleLevel(tNoise, s_tNoise, (i + f + 0.5) / 256.0, 0.0).r;
 }
-fn fbm5(p0: vec2<f32>) -> f32 {
-  var p = p0; var a = 0.5; var s = 0.0;
-  for (var i = 0; i < 5; i++) {
-    s += a * n2(p);
-    p = mat2x2<f32>(1.6, 1.2, -1.2, 1.6) * p + vec2<f32>(17.3);
-    a *= 0.5;
+
+fn fbm5(pIn: vec2<f32>) -> f32 {
+  var p = pIn;
+  var a = 0.5;
+  var s = 0.0;
+  for (var i = 0; i < 5; i = i + 1) {
+    s = s + a * n2(p);
+    p = vec2<f32>(1.6 * p.x - 1.2 * p.y, 1.2 * p.x + 1.6 * p.y) + 17.3;
+    a = a * 0.5;
   }
   return s / 0.96875;
 }
-fn fbm3(p0: vec2<f32>) -> f32 { /* ... same loop with 3 octaves, normalised by 0.875 */ }
+// fbm3：同样的循环，3 个八度，归一化 / 0.875
 
 fn skyToSun(d: vec3<f32>) -> f32 {
-  let a = normalize(d.xz + vec2<f32>(1e-5));
-  let b = normalize(u.sunDir.xz);
-  return clamp(dot(a, b) * 0.5 + 0.5, 0.0, 1.0);
+  return clamp(dot(normalize(d.xz + vec2<f32>(1e-5)), normalize(u.uSunDir.xz)) * 0.5 + 0.5, 0.0, 1.0);
 }
 fn horizonColor(d: vec3<f32>) -> vec3<f32> {
   let ts = skyToSun(d);
-  var c = mix(u.horAway, u.horAway * 1.25 + vec3<f32>(0.05, 0.03, 0.02), smoothstep(0.2, 0.75, ts));
-  c = mix(c, u.hor * vec3<f32>(1.9, 1.55, 1.2), pow(ts, 6.0));
+  var c = mix(u.uHorAway.xyz, u.uHorAway.xyz * 1.25 + vec3<f32>(0.05, 0.03, 0.02), smoothstep(0.2, 0.75, ts));
+  c = mix(c, u.uHor.xyz * vec3<f32>(1.9, 1.55, 1.2), pow(ts, 6.0));
   c = mix(c, vec3<f32>(1.0, 0.60, 0.24) * 3.4, pow(ts, 34.0));
   return c;
 }
 
+struct SkyVaryings {
+  @builtin(position) position: vec4<f32>,
+  @location(0) vDir: vec3<f32>,
+};
+
+@vertex
+fn vertexMain(@location(0) a_position: vec3<f32>) -> SkyVaryings {
+  var out: SkyVaryings;
+  out.vDir = a_position;
+  // 只用视图矩阵的旋转部分：天空盒永远以相机为中心
+  let m3 = mat3x3<f32>(u.u_view[0].xyz, u.u_view[1].xyz, u.u_view[2].xyz);
+  let p = u.u_projection * vec4<f32>(m3 * a_position, 1.0);
+  out.position = vec4<f32>(p.xy, p.w, p.w); // 等价 GLSL 的 p.xyww：落在远平面
+  return out;
+}
+
+struct SkyFragIn {
+  @builtin(position) fragPos: vec4<f32>,
+  @location(0) vDir: vec3<f32>,
+};
+
 @fragment
-fn fs(v: VSOut) -> @location(0) vec4<f32> {
-  let d = normalize(v.dir);
+fn fragmentMain(in: SkyFragIn) -> @location(0) vec4<f32> {
+  let d = normalize(in.vDir);
   let h = max(d.y, 0.0);
-  let mu = dot(d, u.sunDir);
+  let mu = dot(d, u.uSunDir.xyz);
   let s = max(mu, 0.0);
   let ts = skyToSun(d);
 
-  // 1) clear sky: horizon -> mid -> zenith + sun aureole lobes
+  // 1) 晴空：地平线 -> 中层 -> 天顶 + 太阳光晕
   let hc = horizonColor(d);
   let midC = mix(vec3<f32>(0.15, 0.24, 0.36), vec3<f32>(0.72, 0.50, 0.34), pow(ts, 3.0));
   var clearC = mix(hc, midC, smoothstep(0.0, 0.17, h));
   clearC = mix(clearC, vec3<f32>(0.085, 0.145, 0.24), smoothstep(0.10, 0.5, h));
-  clearC += u.sunCol * vec3<f32>(1.0, 0.86, 0.68) * (pow(s, 8.0) * 0.14 + pow(s, 64.0) * 0.55 + pow(s, 600.0) * 2.2 + pow(s, 6000.0) * 14.0);
+  clearC = clearC + u.uSunCol.xyz * vec3<f32>(1.0, 0.86, 0.68) * (pow(s, 8.0) * 0.14 + pow(s, 64.0) * 0.55 + pow(s, 600.0) * 2.2 + pow(s, 6000.0) * 14.0);
 
-  // 2) cloud deck: project the ray onto a plane, warp + fBm density
-  let cuv = d.xz * (1.0 / (h + 0.10)) * vec2<f32>(0.62, 0.95);
-  let q = cuv + vec2<f32>(-0.012, 0.004) * u.time;
-  let warp = fbm3(q * 0.45 + vec2<f32>(7.1));
-  let qq = q + vec2<f32>((warp - 0.5) * 1.3);
+  // 2) 云层：投影到水平云平面 + 域扭曲 + fBm + 脊状噪声
+  let cuv = d.xz / (h + 0.10) * vec2<f32>(0.62, 0.95);
+  let q = cuv + vec2<f32>(-0.012, 0.004) * u.uTime.x;
+  let warp = fbm3(q * 0.45 + 7.1);
+  let qq = q + (warp - 0.5) * 1.3;
   var dens = fbm5(qq);
-  // ... ridge noise, coverage, deck edge, sun hole, scud
+  // ... ridg / big / body / cov / edge / rag / deck / hole / scud
 
-  // 3) cloud lighting: density gradient toward the sun = self-shadowing
-  let sd = normalize(u.sunDir.xz);
+  // 3) 云层光照：朝太阳方向再采样密度 = 自阴影
+  let sd = normalize(u.uSunDir.xz);
   let densS = fbm5(qq + sd * 0.22);
   let relief = clamp((dens - densS) * 4.5 + 0.5, 0.0, 1.0);
-  // ... cool base + warm rim + flash + horizon fade
+  // ... cool 底 + warm 边缘 + u.uFlash.x 闪电泛光 + 地平线淡出
 
-  // 4) composite, sun disk, below-horizon, ACES tonemap
-  // ... cloudC / cov / scud computed above
+  // 4) 合成：太阳圆盘、地平线以下、u.uTonemap.x > 0.5 时 ACES + gamma
   var col = mix(clearC, cloudC, cov * 0.985);
   // ...
   return vec4<f32>(max(col, vec3<f32>(0.0)), 1.0);
@@ -354,7 +364,7 @@ void main() {
   gl_Position = p.xyww;
 }
 
-// ===== fragment shader (examples/saltline/src/sky.ts SKY_FRAGMENT) =====
+// ===== fragment shader (examples/saltline/src/sky.ts SKY_FRAGMENT，简化) =====
 #version 300 es
 precision highp float;
 in vec3 vDir;
@@ -383,29 +393,28 @@ void main(){
   float s = max(mu, 0.0);
   float ts = skyToSun(d);
 
-  // 1) clear sky + sun aureole
+  // 1) 晴空 + 太阳光晕
   vec3 hc = horizonColor(d);
   vec3 midC = mix(vec3(0.15, 0.24, 0.36), vec3(0.72, 0.50, 0.34), pow(ts, 3.0));
   vec3 clearC = mix(hc, midC, smoothstep(0.0, 0.17, h));
   clearC = mix(clearC, vec3(0.085, 0.145, 0.24), smoothstep(0.10, 0.5, h));
   clearC += uSunCol * vec3(1.0, 0.86, 0.68) * (pow(s, 8.0) * 0.14 + pow(s, 64.0) * 0.55 + pow(s, 600.0) * 2.2 + pow(s, 6000.0) * 14.0);
 
-  // 2) cloud deck: plane projection + domain warp + fBm
+  // 2) 云层：平面投影 + 域扭曲 + fBm
   vec2 cuv = d.xz / (h + 0.10) * vec2(0.62, 0.95);
   vec2 q = cuv + vec2(-0.012, 0.004) * uTime;
   float warp = fbm3(q * 0.45 + 7.1);
   vec2 qq = q + (warp - 0.5) * 1.3;
   float dens = fbm5(qq);
-  // ... ridge noise, coverage, deck edge, sun hole, scud
+  // ... ridge noise（ridg）、覆盖率 cov、deck 边缘、太阳洞 hole、scud
 
-  // 3) cloud lighting: density gradient toward the sun = self-shadowing
+  // 3) 云层光照：朝太阳方向再采样一次密度 = 自阴影
   vec2 sd = normalize(uSunDir.xz);
   float densS = fbm5(qq + sd * 0.22);
   float relief = clamp((dens - densS) * 4.5 + 0.5, 0.0, 1.0);
-  // ... cool base + warm rim + flash + horizon fade
+  // ... cool 底色 + warm 边缘 + uFlash 闪电 + 地平线淡出
 
-  // 4) composite, sun disk, below-horizon, ACES tonemap
-  // ... cloudC / cov / scud computed above
+  // 4) 合成：太阳圆盘、地平线以下、uTonemap 开启时 ACES + gamma
   vec3 col = mix(clearC, cloudC, cov * 0.985);
   // ...
   fragColor = vec4(max(col, vec3(0.0)), 1.0);
@@ -453,101 +462,99 @@ void main(){
   float s = max(mu, 0.0);
   float ts = skyToSun(d);
 
-  // 1) clear sky + sun aureole
+  // 1) 晴空 + 太阳光晕
   vec3 hc = horizonColor(d);
   vec3 midC = mix(vec3(0.15, 0.24, 0.36), vec3(0.72, 0.50, 0.34), pow(ts, 3.0));
   vec3 clearC = mix(hc, midC, smoothstep(0.0, 0.17, h));
   clearC = mix(clearC, vec3(0.085, 0.145, 0.24), smoothstep(0.10, 0.5, h));
   clearC += uSunCol * vec3(1.0, 0.86, 0.68) * (pow(s, 8.0) * 0.14 + pow(s, 64.0) * 0.55 + pow(s, 600.0) * 2.2 + pow(s, 6000.0) * 14.0);
 
-  // 2) cloud deck: plane projection + domain warp + fBm
+  // 2) 云层：平面投影 + 域扭曲 + fBm
   vec2 cuv = d.xz / (h + 0.10) * vec2(0.62, 0.95);
   vec2 q = cuv + vec2(-0.012, 0.004) * uTime;
   float warp = fbm3(q * 0.45 + 7.1);
   vec2 qq = q + (warp - 0.5) * 1.3;
   float dens = fbm5(qq);
-  // ... ridge noise, coverage, deck edge, sun hole, scud
+  // ... ridge noise、覆盖率、deck 边缘、太阳洞、scud
 
-  // 3) cloud lighting: density gradient toward the sun = self-shadowing
+  // 3) 云层光照：朝太阳方向再采样一次密度 = 自阴影
   vec2 sd = normalize(uSunDir.xz);
   float densS = fbm5(qq + sd * 0.22);
   float relief = clamp((dens - densS) * 4.5 + 0.5, 0.0, 1.0);
-  // ... cool base + warm rim + flash + horizon fade
+  // ... cool 底色 + warm 边缘 + 闪电 + 地平线淡出
 
-  // 4) composite, sun disk, below-horizon, ACES tonemap
-  // ... cloudC / cov / scud computed above
+  // 4) 合成：太阳圆盘、地平线以下、ACES 色调映射
   vec3 col = mix(clearC, cloudC, cov * 0.985);
   // ...
   gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
 }`;
-  // ---------------------------------------------------------------------------
-  var SURFACE_WGSL = `struct SurfaceUniforms {
-  viewProj: mat4x4<f32>, model: mat4x4<f32>,
-  tint: vec3<f32>, roughness: f32, metalness: f32,
-  normalScale: f32, wet: f32, tile: vec2<f32>,
-  // ... sunColor / sunIntensity / lightDir / cameraPos / exposure
-};
-@group(0) @binding(0) var<uniform> u: SurfaceUniforms;
-@group(0) @binding(1) var tAlbedo: texture_2d<f32>;
-@group(0) @binding(2) var tOrm: texture_2d<f32>;
-@group(0) @binding(3) var tNormal: texture_2d<f32>;
-@group(0) @binding(4) var sLinear: sampler;
 
-struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) worldPos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32> };
+  var SURFACE_WGSL = `// WebGPU · WGSL（简化版，镜像 examples/saltline/src/materials/surface-shader.ts 的 SURFACE_WGSL）
+// sceneWgsl(自己的 uniform) 生成 MaterialUniforms 并绑定 @group(0) @binding(0) var<uniform> u；
+// 自己的 uniform 每个打包为 vec4<f32>（u_tint, u_roughness, u_normalScale, u_wet, u_wetP,
+// u_macro, u_tile, u_fx, u_alphaCut, u_triplanar, u_emissive, u_sunColor, u_envSky,
+// u_envHorizon, u_envGround, u_envIrrC/A/B, u_envIntensity, u_exposure, u_tonemap）
+@group(0) @binding(1) var tAlbedo: texture_2d<f32>;
+@group(0) @binding(2) var s_tAlbedo: sampler;
+@group(0) @binding(3) var tOrm: texture_2d<f32>;
+@group(0) @binding(4) var s_tOrm: sampler;
+@group(0) @binding(5) var tNormal: texture_2d<f32>;
+@group(0) @binding(6) var s_tNormal: sampler;
+@group(0) @binding(7) var tNoise: texture_2d<f32>;
+@group(0) @binding(8) var s_tNoise: sampler;
+// sceneShadowPcssWgsl(4) 追加阴影贴图绑定
+
+struct SurfaceVaryings {
+  @builtin(position) position: vec4<f32>,
+  @location(0) vWorldPos: vec3<f32>,
+  @location(1) vNormal: vec3<f32>,
+  @location(2) vUv: vec2<f32>,
+};
 
 @vertex
-fn vs(@location(0) a_position: vec3<f32>, @location(1) a_normal: vec3<f32>, @location(2) a_uv: vec2<f32>) -> VSOut {
-  var out: VSOut;
-  let world = u.model * vec4<f32>(a_position, 1.0);
-  out.worldPos = world.xyz;
-  out.normal = (u.model * vec4<f32>(a_normal, 0.0)).xyz;
-  out.uv = a_uv;
-  out.pos = u.viewProj * world;
+fn vertexMain(@location(0) a_position: vec3<f32>, @location(1) a_normal: vec3<f32>, @location(2) a_uv: vec2<f32>) -> SurfaceVaryings {
+  var out: SurfaceVaryings;
+  let world = u.u_model * vec4<f32>(a_position, 1.0);
+  out.vWorldPos = world.xyz;
+  out.vNormal = (u.u_model * vec4<f32>(a_normal, 0.0)).xyz;
+  out.vUv = a_uv;
+  out.position = u.u_viewProj * world;
   return out;
 }
 
-const PI: f32 = 3.14159265359;
-fn D_GGX(alpha: f32, dotNH: f32) -> f32 {
-  let a2 = alpha * alpha;
-  let denom = dotNH * dotNH * (a2 - 1.0) + 1.0;
-  return (1.0 / PI) * a2 / (denom * denom);
-}
-fn V_GGX(dotNL: f32, dotNV: f32, alpha: f32) -> f32 {
-  let GGXV = dotNL * sqrt(dotNV * dotNV * (1.0 - alpha * alpha) + alpha * alpha);
-  let GGXL = dotNV * sqrt(dotNL * dotNL * (1.0 - alpha * alpha) + alpha * alpha);
-  return 0.5 / (GGXV + GGXL);
-}
-fn aces(x: vec3<f32>) -> vec3<f32> { /* ... Narkowicz ACES fit */ }
+const SL_PI: f32 = 3.14159265359;
+// D_GGX / V_GGX / envIrradiance / envSpecRadiance / dfgApprox / sceneShadowN ...
 
 @fragment
-fn fs(v: VSOut) -> @location(0) vec4<f32> {
-  let uv = v.uv / u.tile;
-  // 1) sample baked channels: albedo is sqrt-encoded, ORM = AO/Rough/Metal
-  let texColor = pow(max(textureSampleLevel(tAlbedo, sLinear, uv, 0.0).rgb, vec3<f32>(0.0)), vec3<f32>(2.0));
-  let orm = textureSampleLevel(tOrm, sLinear, uv, 0.0);
-  var mapN = textureSampleLevel(tNormal, sLinear, uv, 0.0).xyz * 2.0 - vec3<f32>(1.0);
-  var albedo = u.tint * texColor;
-  var roughness = u.roughness * orm.g;
-  let metalness = u.metalness * orm.b;
-  var N = normalize(v.normal);
+fn fragmentMain(in: VSOut) -> @location(0) vec4<f32> {
+  let uv = in.vUv / u.u_tile.xy;
+  // 1) 采样烘焙通道：albedo 是 sqrt 编码，ORM = AO / Rough / Metal
+  let texColor = pow(max(textureSampleLevel(tAlbedo, s_tAlbedo, uv, 0.0).rgb, vec3<f32>(0.0)), vec3<f32>(2.0));
+  let orm = textureSampleLevel(tOrm, s_tOrm, uv, 0.0);
+  var mapN = textureSampleLevel(tNormal, s_tNormal, uv, 0.0).xyz * 2.0 - vec3<f32>(1.0);
+  var albedo = u.u_tint.xyz * texColor;
+  var roughness = u.u_roughness.x * orm.g;
+  let metalness = u.u_metalness.x * orm.b;
+  var N = normalize(in.vNormal);
 
-  // 2) wetness: darker albedo, smoother roughness, flatter normal
-  let wetK = u.wet * smoothstep(0.15, 0.85, N.y);
-  albedo *= 1.0 - 0.25 * wetK;
-  roughness = mix(roughness, roughness * 0.35, wetK);
+  // 2) 湿润：变暗 albedo、降低 roughness（u_wetP 控制）、压平法线
+  let wetK = u.u_wet.x * smoothstep(0.15, 0.85, N.y);
+  albedo = albedo * (1.0 - u.u_wetP.x * wetK);
+  roughness = mix(roughness, roughness * u.u_wetP.y, wetK);
 
-  // 3) tangent frame from screen-space derivatives (no tangent attribute)
-  let dp1 = dpdx(v.worldPos); let dp2 = dpdy(v.worldPos);
-  let du1 = dpdx(uv); let du2 = dpdy(uv);
+  // 3) 屏幕导数 TBN（WebGPU dpdy 方向相反，需取负）
+  let dp1 = dpdx(in.vWorldPos); let dp2 = -dpdy(in.vWorldPos);
+  let du1 = dpdx(uv); let du2 = -dpdy(uv);
   var T = normalize(dp1 * du2.y - dp2 * du1.y + vec3<f32>(1e-6));
   let B = normalize(cross(N, T));
   T = cross(B, N);
-  mapN = vec3<f32>(mapN.xy * (u.normalScale * (1.0 - 0.45 * wetK)), mapN.z);
+  mapN = vec3<f32>(mapN.xy * (u.u_normalScale.x * (1.0 - 0.45 * wetK)), mapN.z);
   N = normalize(T * mapN.x + B * mapN.y + N * mapN.z);
 
-  // 4) Cook-Torrance direct light: GGX D + Smith V + Schlick F
-  let V = normalize(u.cameraPos - v.worldPos);
-  let L = normalize(u.lightDir);
+  // 4) 直接光：Cook-Torrance（GGX D + Smith V + Schlick F）+ 阴影
+  let shadow = sceneShadowN(in.vWorldPos, N, in.fragPos.xy);
+  let V = normalize(u.u_cameraPos.xyz - in.vWorldPos);
+  let L = normalize(u.u_lightDir.xyz);
   let ndl = max(dot(N, L), 0.0);
   let ndv = max(dot(N, V), 1e-4);
   let H = normalize(L + V);
@@ -556,12 +563,17 @@ fn fs(v: VSOut) -> @location(0) vec4<f32> {
   let diffuseColor = albedo * (1.0 - metalness);
   let F = F0 + (vec3<f32>(1.0) - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
   let alpha = roughness * roughness;
-  let sun = (diffuseColor / PI + F * V_GGX(ndl, ndv, alpha) * D_GGX(alpha, ndh)) * u.sunColor * u.sunIntensity * ndl;
+  let sun = (diffuseColor / SL_PI + F * V_GGX(ndl, ndv, alpha) * D_GGX(alpha, ndh)) * u.u_sunColor.xyz * u.u_sunIntensity.x * ndl * shadow;
 
-  // 5) ambient + ACES tonemap + gamma
-  var color = sun + albedo * 0.04;
-  color = pow(aces(color * u.exposure), vec3<f32>(1.0 / 2.2));
-  return vec4<f32>(max(color, vec3<f32>(0.0)), 1.0);
+  // 5) 环境光：解析天空 IBL（split-sum DFG + multiscatter）+ 雾 + ACES
+  let envDiffRad = envIrradiance(N);
+  let R = normalize(mix(reflect(-V, N), N, roughness * roughness));
+  let envSpecRad = envSpecRadiance(R, roughness);
+  var color = sun + diffuseColor * envDiffRad * u.u_envIntensity.x + envSpecRad * u.u_envIntensity.x;
+  if (u.u_tonemap.x > 0.5) {
+    color = pow(aces(color * u.u_exposure.x), vec3<f32>(1.0 / 2.2));
+  }
+  return vec4<f32>(max(color, vec3<f32>(0.0)), tex.a);
 }`;
 
   var SURFACE_GLSL300 = `// ===== vertex shader =====
@@ -569,23 +581,50 @@ fn fs(v: VSOut) -> @location(0) vec4<f32> {
 in vec3 a_position; in vec3 a_normal; in vec2 a_uv;
 uniform mat4 u_viewProj; uniform mat4 u_model;
 out vec3 vWorldPos; out vec3 vNormal; out vec2 vUv;
+out vec3 vObjPos; out vec3 vObjNormal;
 void main() {
   vec4 world = u_model * vec4(a_position, 1.0);
   vWorldPos = world.xyz; vNormal = mat3(u_model) * a_normal; vUv = a_uv;
+  vObjPos = a_position; vObjNormal = a_normal;
   gl_Position = u_viewProj * world;
 }
 
-// ===== fragment shader (simplified from examples/saltline/src/materials/surface-shader.ts) =====
+// ===== fragment shader（简化自 examples/saltline/src/materials/surface-shader.ts） =====
 #version 300 es
 precision highp float;
+precision highp int;
 in vec3 vWorldPos; in vec3 vNormal; in vec2 vUv;
-uniform sampler2D tAlbedo, tOrm, tNormal;
-uniform vec3 u_tint, u_sunColor, u_lightDir, u_cameraPos;
-uniform float u_roughness, u_metalness, u_normalScale, u_wet, u_sunIntensity, u_exposure;
+in vec3 vObjPos; in vec3 vObjNormal;
+uniform sampler2D tAlbedo, tOrm, tNormal, tNoise;
+uniform mat4 u_model;
+uniform vec3 u_tint, u_emissive;
+uniform float u_tintMode, u_roughness, u_metalness, u_normalScale, u_wet, u_fx, u_alphaCut, u_triplanar;
+uniform vec4 u_wetP, u_macro;
 uniform vec2 u_tile;
+uniform vec3 u_sunColor, u_envSky, u_envHorizon, u_envGround, u_envIrrC, u_envIrrA, u_envIrrB;
+uniform vec3 u_lightDir, u_cameraPos, u_fogColor;
+uniform float u_sunIntensity, u_envIntensity, u_exposure, u_tonemap, u_fogDensity, u_srgbOut;
 out vec4 fragColor;
 const float PI = 3.14159265359;
 
+float sceneShadowN(vec3 p, vec3 n) { /* ... post/shadows.ts PCSS 阴影 ... */ return 1.0; }
+vec3 skySharp(vec3 d) { /* ... 解析天空 ... */ return vec3(0.1); }
+vec3 envIrradiance(vec3 n) {
+  float sunDot = max(dot(n, normalize(u_lightDir)), 0.0);
+  return u_envIrrC + u_envIrrA * n.y + u_envIrrB * pow(sunDot, 1.5);
+}
+vec3 envSpecRadiance(vec3 r, float roughness) {
+  vec3 blurred = envIrradiance(r);
+  float t = smoothstep(0.1, 0.75, roughness) * (1.0 + (1.0 - abs(r.y)));
+  return mix(skySharp(r), blurred, clamp(t, 0.0, 1.0));
+}
+vec2 dfgApprox(float roughness, float dotNV) {
+  const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+  const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+  vec4 r = roughness * c0 + c1;
+  float a004 = min(r.x * r.x, exp2(-9.28 * dotNV)) * r.x + r.y;
+  return vec2(-1.04, 1.04) * a004 + r.zw;
+}
 float D_GGX(float alpha, float dotNH) {
   float a2 = alpha * alpha;
   float denom = dotNH * dotNH * (a2 - 1.0) + 1.0;
@@ -602,8 +641,8 @@ vec3 aces(vec3 x) {
 }
 
 void main() {
+  // 1) 采样烘焙通道：albedo is sqrt-encoded, ORM = AO / Rough / Metal
   vec2 uv = vUv / u_tile;
-  // 1) sample baked channels: albedo is sqrt-encoded, ORM = AO/Rough/Metal
   vec3 texColor = pow(max(texture(tAlbedo, uv).rgb, vec3(0.0)), vec3(2.0));
   vec4 orm = texture(tOrm, uv);
   vec3 mapN = texture(tNormal, uv).xyz * 2.0 - 1.0;
@@ -612,12 +651,12 @@ void main() {
   float metalness = u_metalness * orm.b;
   vec3 N = normalize(vNormal);
 
-  // 2) wetness: darker albedo, smoother roughness, flatter normal
+  // 2) 湿润：变暗 albedo、降低 roughness、压平法线
   float wetK = u_wet * smoothstep(0.15, 0.85, N.y);
-  albedo *= 1.0 - 0.25 * wetK;
-  roughness = mix(roughness, roughness * 0.35, wetK);
+  albedo *= 1.0 - u_wetP.x * wetK;
+  roughness = mix(roughness, roughness * u_wetP.y, wetK);
 
-  // 3) tangent frame from screen-space derivatives (no tangent attribute)
+  // 3) 屏幕导数 TBN 法线映射（无需 tangent 属性）
   vec3 dp1 = dFdx(vWorldPos); vec3 dp2 = dFdy(vWorldPos);
   vec2 du1 = dFdx(uv); vec2 du2 = dFdy(uv);
   vec3 T = normalize(dp1 * du2.y - dp2 * du1.y + vec3(1e-6));
@@ -626,7 +665,7 @@ void main() {
   mapN.xy *= u_normalScale * (1.0 - 0.45 * wetK);
   N = normalize(T * mapN.x + B * mapN.y + N * mapN.z);
 
-  // 4) Cook-Torrance direct light: GGX D + Smith V + Schlick F
+  // 4) Cook-Torrance 直接光：GGX D + Smith V + Schlick F + PCSS 阴影
   vec3 V = normalize(u_cameraPos - vWorldPos);
   vec3 L = normalize(u_lightDir);
   float ndl = max(dot(N, L), 0.0);
@@ -637,11 +676,30 @@ void main() {
   vec3 diffuseColor = albedo * (1.0 - metalness);
   vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
   float alpha = roughness * roughness;
-  vec3 sun = (diffuseColor / PI + F * V_GGX(ndl, ndv, alpha) * D_GGX(alpha, ndh)) * u_sunColor * u_sunIntensity * ndl;
+  float shadow = sceneShadowN(vWorldPos, N);
+  vec3 sun = (diffuseColor / PI + F * V_GGX(ndl, ndv, alpha) * D_GGX(alpha, ndh)) * u_sunColor * u_sunIntensity * ndl * shadow;
 
-  // 5) ambient + ACES tonemap + gamma
-  vec3 color = sun + albedo * 0.04;
-  color = pow(aces(color * u_exposure), vec3(1.0 / 2.2));
+  // 5) 环境光：解析天空 IBL（split-sum DFG + multiscatter）+ 雾 + 色调映射
+  vec3 envDiffRad = envIrradiance(N);
+  vec3 R = normalize(mix(reflect(-V, N), N, roughness * roughness));
+  vec3 envSpecRad = envSpecRadiance(R, roughness);
+  vec2 fab = dfgApprox(roughness, ndv);
+  vec3 FssEss = F0 * fab.x + fab.y;
+  float Ess = fab.x + fab.y;
+  float Ems = 1.0 - Ess;
+  vec3 Favg = F0 + (1.0 - F0) * 0.047619;
+  vec3 Fms = FssEss * Favg / (1.0 - Ems * Favg);
+  vec3 multiScatter = Fms * Ems;
+  vec3 totalScattering = FssEss + multiScatter;
+  vec3 envDiffuse = diffuseColor * (1.0 - max(max(totalScattering.r, totalScattering.g), totalScattering.b)) * envDiffRad * u_envIntensity;
+  vec3 envSpec = (envSpecRad * FssEss + multiScatter * envDiffRad) * u_envIntensity;
+  vec3 color = sun + envDiffuse + envSpec + u_emissive;
+
+  if (u_tonemap > 0.5) {
+    color = pow(aces(color * u_exposure), vec3(1.0 / 2.2));
+  } else if (u_srgbOut > 0.5) {
+    color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
+  }
   fragColor = vec4(max(color, vec3(0.0)), 1.0);
 }`;
 
@@ -649,9 +707,11 @@ void main() {
 attribute vec3 a_position; attribute vec3 a_normal; attribute vec2 a_uv;
 uniform mat4 u_viewProj; uniform mat4 u_model;
 varying vec3 vWorldPos; varying vec3 vNormal; varying vec2 vUv;
+varying vec3 vObjPos; varying vec3 vObjNormal;
 void main() {
   vec4 world = u_model * vec4(a_position, 1.0);
   vWorldPos = world.xyz; vNormal = mat3(u_model) * a_normal; vUv = a_uv;
+  vObjPos = a_position; vObjNormal = a_normal;
   gl_Position = u_viewProj * world;
 }
 
@@ -663,10 +723,16 @@ precision highp float;
 precision mediump float;
 #endif
 varying vec3 vWorldPos; varying vec3 vNormal; varying vec2 vUv;
-uniform sampler2D tAlbedo, tOrm, tNormal;
-uniform vec3 u_tint, u_sunColor, u_lightDir, u_cameraPos;
-uniform float u_roughness, u_metalness, u_normalScale, u_wet, u_sunIntensity, u_exposure;
+varying vec3 vObjPos; varying vec3 vObjNormal;
+uniform sampler2D tAlbedo, tOrm, tNormal, tNoise;
+uniform mat4 u_model;
+uniform vec3 u_tint, u_emissive;
+uniform float u_tintMode, u_roughness, u_metalness, u_normalScale, u_wet, u_fx, u_alphaCut, u_triplanar;
+uniform vec4 u_wetP, u_macro;
 uniform vec2 u_tile;
+uniform vec3 u_sunColor, u_envSky, u_envHorizon, u_envGround, u_envIrrC, u_envIrrA, u_envIrrB;
+uniform vec3 u_lightDir, u_cameraPos, u_fogColor;
+uniform float u_sunIntensity, u_envIntensity, u_exposure, u_tonemap, u_fogDensity, u_srgbOut;
 const float PI = 3.14159265359;
 
 float D_GGX(float alpha, float dotNH) {
@@ -679,14 +745,18 @@ float V_GGX(float dotNL, float dotNV, float alpha) {
   float GGXL = dotNV * sqrt(dotNL * dotNL * (1.0 - alpha * alpha) + alpha * alpha);
   return 0.5 / (GGXV + GGXL);
 }
+vec3 envIrradiance(vec3 n) {
+  float sunDot = max(dot(n, normalize(u_lightDir)), 0.0);
+  return u_envIrrC + u_envIrrA * n.y + u_envIrrB * pow(sunDot, 1.5);
+}
 vec3 aces(vec3 x) {
   const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
 void main() {
+  // 1) 采样烘焙通道：albedo is sqrt-encoded, ORM = AO / Rough / Metal
   vec2 uv = vUv / u_tile;
-  // 1) sample baked channels: albedo is sqrt-encoded, ORM = AO/Rough/Metal
   vec3 texColor = pow(max(texture2D(tAlbedo, uv).rgb, vec3(0.0)), vec3(2.0));
   vec4 orm = texture2D(tOrm, uv);
   vec3 mapN = texture2D(tNormal, uv).xyz * 2.0 - 1.0;
@@ -695,12 +765,12 @@ void main() {
   float metalness = u_metalness * orm.b;
   vec3 N = normalize(vNormal);
 
-  // 2) wetness: darker albedo, smoother roughness, flatter normal
+  // 2) 湿润：变暗 albedo、降低 roughness、压平法线
   float wetK = u_wet * smoothstep(0.15, 0.85, N.y);
-  albedo *= 1.0 - 0.25 * wetK;
-  roughness = mix(roughness, roughness * 0.35, wetK);
+  albedo *= 1.0 - u_wetP.x * wetK;
+  roughness = mix(roughness, roughness * u_wetP.y, wetK);
 
-  // 3) tangent frame from screen-space derivatives (no tangent attribute)
+  // 3) 屏幕导数 TBN 法线映射（无需 tangent 属性）
   vec3 dp1 = dFdx(vWorldPos); vec3 dp2 = dFdy(vWorldPos);
   vec2 du1 = dFdx(uv); vec2 du2 = dFdy(uv);
   vec3 T = normalize(dp1 * du2.y - dp2 * du1.y + vec3(1e-6));
@@ -709,7 +779,7 @@ void main() {
   mapN.xy *= u_normalScale * (1.0 - 0.45 * wetK);
   N = normalize(T * mapN.x + B * mapN.y + N * mapN.z);
 
-  // 4) Cook-Torrance direct light: GGX D + Smith V + Schlick F
+  // 4) Cook-Torrance 直接光：GGX D + Smith V + Schlick F（WebGL1 回退忽略阴影）
   vec3 V = normalize(u_cameraPos - vWorldPos);
   vec3 L = normalize(u_lightDir);
   float ndl = max(dot(N, L), 0.0);
@@ -722,13 +792,17 @@ void main() {
   float alpha = roughness * roughness;
   vec3 sun = (diffuseColor / PI + F * V_GGX(ndl, ndv, alpha) * D_GGX(alpha, ndh)) * u_sunColor * u_sunIntensity * ndl;
 
-  // 5) ambient + ACES tonemap + gamma
-  vec3 color = sun + albedo * 0.04;
-  color = pow(aces(color * u_exposure), vec3(1.0 / 2.2));
+  // 5) 环境光（简化：漫反射辐照度拟合，不含 split-sum 镜面项）+ 色调映射
+  vec3 color = sun + diffuseColor * envIrradiance(N) * u_envIntensity + u_emissive;
+  if (u_tonemap > 0.5) {
+    color = pow(aces(color * u_exposure), vec3(1.0 / 2.2));
+  } else if (u_srgbOut > 0.5) {
+    color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
+  }
   gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
 }`;
-  // ---------------------------------------------------------------------------
-  var DEMO_SKY_VS = `attribute vec2 a_pos;
+
+    var DEMO_SKY_VS = `attribute vec2 a_pos;
 varying vec2 v_ndc;
 void main() {
   v_ndc = a_pos;
@@ -871,211 +945,213 @@ void main() {
   // the TypeScript sources do not terminate a template literal)
   // ---------------------------------------------------------------------------
   var NOISE_TS = [
-    'export function createNoiseTexture(): BitmapSource {',
-    '  const size = 256',
-    '  const bytes = new Uint8Array(size * size * 4)',
-    '  let state = 2654435769',
-    '  const next = (): number => {',
-    '    state ^= state << 13',
-    '    state >>>= 0',
-    '    state ^= state >>> 17',
-    '    state ^= state << 5',
-    '    state >>>= 0',
-    '    return state / 4294967296',
-    '  }',
-    '  for (let i = 0; i < size * size; i++) {',
-    '    bytes[i * 4] = next() * 256',
-    '    bytes[i * 4 + 1] = next() * 256',
-    '    bytes[i * 4 + 2] = next() * 256',
-    '    bytes[i * 4 + 3] = 255',
-    '  }',
-    '  return { width: size, height: size, bytes }',
-    '}',
+    "/** 256×256 RGBA noise texture (the original's `createNoiseTexture`). */",
+    "export function createNoiseTexture(): BitmapSource {",
+    "  const size = 256",
+    "  const bytes = new Uint8Array(size * size * 4)",
+    "  let state = 2654435769",
+    "  const next = (): number => {",
+    "    state ^= state << 13",
+    "    state >>>= 0",
+    "    state ^= state >>> 17",
+    "    state ^= state << 5",
+    "    state >>>= 0",
+    "    return state / 4294967296",
+    "  }",
+    "  for (let i = 0; i < size * size; i++) {",
+    "    bytes[i * 4] = next() * 256",
+    "    bytes[i * 4 + 1] = next() * 256",
+    "    bytes[i * 4 + 2] = next() * 256",
+    "    bytes[i * 4 + 3] = 255",
+    "  }",
+    "  return { width: size, height: size, bytes }",
   ].join('\n');
 
   var SKY_VERTEX_SRC = [
-    'export const SKY_VERTEX = `#version 300 es',
-    'in vec3 a_position;',
-    'uniform mat4 u_projection;',
-    'uniform mat4 u_view;',
-    'out vec3 vDir;',
-    'void main() {',
-    '  vDir = a_position;',
-    '  // Rotation-only view transform: the sky shell is always centred on the',
-    '  // active camera (the original\'s mat3(viewMatrix) * position), so the',
-    '  // planar reflection pass sees the same sky from its mirrored camera.',
-    '  vec4 p = u_projection * vec4(mat3(u_view) * a_position, 1.0);',
-    '  gl_Position = p.xyww;',
-    '}`',
+    "/** GLSL vertex shader for the sky shell (rotation-only view transform). */",
+    "export const SKY_VERTEX = glsl`#version 300 es",
+    "in vec3 a_position;",
+    "uniform mat4 u_projection;",
+    "uniform mat4 u_view;",
+    "out vec3 vDir;",
+    "void main() {",
+    "  vDir = a_position;",
+    "  // Rotation-only view transform: the sky shell is always centred on the",
+    "  // active camera (the original's mat3(viewMatrix) * position), so the",
+    "  // planar reflection pass sees the same sky from its mirrored camera.",
+    "  vec4 p = u_projection * vec4(mat3(u_view) * a_position, 1.0);",
+    "  gl_Position = p.xyww;",
   ].join('\n');
 
   var SKY_GEOMETRY_SRC = [
-    'export const SKY_GEOMETRY: MeshGeometry = (() => {',
-    '  // The material pass draws a flat vertex list (no index buffer), so each face',
-    '  // is emitted as two triangles. Winding is inward: the camera sits inside the',
-    '  // box, so the far-side faces are front-facing and `cull: \'back\'` keeps them',
-    '  // (the original uses three.js `BackSide`, which is the same thing).',
-    '  const vertices: number[] = []',
-    '  const faces: Array<Array<[number, number, number]>> = [',
-    '    // +X',
-    '    [[1, -1, -1], [1, -1, 1], [1, 1, 1], [1, 1, -1]],',
-    '    // -X',
-    '    [[-1, -1, 1], [-1, -1, -1], [-1, 1, -1], [-1, 1, 1]],',
-    '    // +Y',
-    '    [[-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]],',
-    '    // -Y',
-    '    [[-1, -1, 1], [1, -1, 1], [1, -1, -1], [-1, -1, -1]],',
-    '    // +Z',
-    '    [[-1, -1, 1], [-1, 1, 1], [1, 1, 1], [1, -1, 1]],',
-    '    // -Z',
-    '    [[1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, -1]],',
-    '  ]',
-    '  for (const [a, b, c, d] of faces) {',
-    '    for (const v of [a, b, c, a, c, d]) vertices.push(v[0], v[1], v[2])',
-    '  }',
-    '  return { vertices: new Float32Array(vertices) }',
-    '})()',
+    "/** A 2×2×2 box — the sky shell. */",
+    "export const SKY_GEOMETRY: MeshGeometry = (() => {",
+    "  // The material pass draws a flat vertex list (no index buffer), so each face",
+    "  // is emitted as two triangles. Winding is inward: the camera sits inside the",
+    "  // box, so the far-side faces are front-facing and `cull: 'back'` keeps them",
+    "  // (the original uses three.js `BackSide`, which is the same thing).",
+    "  const vertices: number[] = []",
+    "  const faces: Array<Array<[number, number, number]>> = [",
+    "    // +X",
+    "    [[1, -1, -1], [1, -1, 1], [1, 1, 1], [1, 1, -1]],",
+    "    // -X",
+    "    [[-1, -1, 1], [-1, -1, -1], [-1, 1, -1], [-1, 1, 1]],",
+    "    // +Y",
+    "    [[-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]],",
+    "    // -Y",
+    "    [[-1, -1, 1], [1, -1, 1], [1, -1, -1], [-1, -1, -1]],",
+    "    // +Z",
+    "    [[-1, -1, 1], [-1, 1, 1], [1, 1, 1], [1, -1, 1]],",
+    "    // -Z",
+    "    [[1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, -1]],",
+    "  ]",
+    "  for (const [a, b, c, d] of faces) {",
+    "    // Emit two triangles per face: (a, b, c) and (a, c, d).",
+    "    for (const vertex of [a, b, c, a, c, d]) vertices.push(vertex[0], vertex[1], vertex[2])",
+    "  }",
+    "  return { vertices: new Float32Array(vertices) }",
   ].join('\n');
 
   var SKY_NOISE_SRC = [
-    'const SKY_NOISE_GLSL = `',
-    'uniform sampler2D tNoise;',
-    'float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return texture(tNoise, (i + f + 0.5) / 256.0).r; }',
-    'float fbm5(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; } return s / 0.96875; }',
-    'float fbm3(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++){ s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; } return s / 0.875; }',
-    '`',
+    "",
+    "const SKY_NOISE_GLSL = glsl`",
+    "uniform sampler2D tNoise;",
+    "float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return texture(tNoise, (i + f + 0.5) / 256.0).r; }",
+    "float fbm5(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; } return s / 0.96875; }",
+    "float fbm3(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++){ s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; } return s / 0.875; }",
   ].join('\n');
 
   var SKY_COLOR_SRC = [
-    'const SKY_COLOR_GLSL = `',
-    'uniform vec3 uSunDir, uZen, uHor, uHorAway, uSunCol;',
-    'float skyToSun(vec3 d){ return clamp(dot(normalize(d.xz + vec2(1e-5)), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0, 1.0); }',
-    'vec3 horizonColor(vec3 d){',
-    '  float ts = skyToSun(d);',
-    '  vec3 c = mix(uHorAway, uHorAway * 1.25 + vec3(0.05, 0.03, 0.02), smoothstep(0.2, 0.75, ts));',
-    '  c = mix(c, uHor * vec3(1.9, 1.55, 1.2), pow(ts, 6.0));',
-    '  c = mix(c, vec3(1.0, 0.60, 0.24) * 3.4, pow(ts, 34.0));',
-    '  return c;',
-    '}',
-    '`',
+    "",
+    "const SKY_COLOR_GLSL = glsl`",
+    "uniform vec3 uSunDir, uZen, uHor, uHorAway, uSunCol;",
+    "float skyToSun(vec3 d){ return clamp(dot(normalize(d.xz + vec2(1e-5)), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0, 1.0); }",
+    "vec3 horizonColor(vec3 d){",
+    "  float ts = skyToSun(d);",
+    "  vec3 c = mix(uHorAway, uHorAway * 1.25 + vec3(0.05, 0.03, 0.02), smoothstep(0.2, 0.75, ts));",
+    "  c = mix(c, uHor * vec3(1.9, 1.55, 1.2), pow(ts, 6.0));",
+    "  c = mix(c, vec3(1.0, 0.60, 0.24) * 3.4, pow(ts, 34.0));",
+    "  return c;",
+    "}",
   ].join('\n');
 
   var SKY_FRAGMENT_CLEAR_SRC = [
-    'void main(){',
-    '  vec3 d = normalize(vDir);',
-    '  float h = max(d.y, 0.0);',
-    '  float mu = dot(d, uSunDir);',
-    '  float s = max(mu, 0.0);',
-    '  float ts = skyToSun(d);',
-    '',
-    '  // ---- clear sky behind / below the deck ----',
-    '  vec3 hc = horizonColor(d);',
-    '  vec3 midC = mix(vec3(0.15, 0.24, 0.36), vec3(0.72, 0.50, 0.34), pow(ts, 3.0));',
-    '  vec3 clearC = mix(hc, midC, smoothstep(0.0, 0.17, h));',
-    '  clearC = mix(clearC, vec3(0.085, 0.145, 0.24), smoothstep(0.10, 0.5, h));',
-    '  clearC += uSunCol * vec3(1.0, 0.86, 0.68) * (pow(s, 8.0) * 0.14 + pow(s, 64.0) * 0.55 + pow(s, 600.0) * 2.2 + pow(s, 6000.0) * 14.0);',
-    '',
-    '  // ---- cloud deck ----',
-    '  vec2 cuv = d.xz / (h + 0.10) * vec2(0.62, 0.95);',
-    '  vec2 wind = vec2(-0.012, 0.004) * uTime;',
-    '  vec2 q = cuv + wind;',
-    '  float warp = fbm3(q * 0.45 + 7.1);',
-    '  vec2 qq = q + (warp - 0.5) * 1.3;',
-    '  float dens = fbm5(qq);',
-    '  float ridg = 1.0 - abs(2.0 * fbm3(qq * 3.1 + 5.0) - 1.0);',
-    '  dens = dens * 0.86 + (ridg - 0.6) * 0.16 * smoothstep(0.03, 0.25, h);',
-    '  float big = n2(q * 0.19 + 3.7);',
-    '  float body = dens * 0.74 + big * 0.36;',
-    '  float cov = smoothstep(0.31, 0.50, body);',
-    '  float edge = mix(0.030, 0.285, pow(ts, 1.7));',
-    '  float rag = (n2(q * 0.9 + 11.0) - 0.5) * 0.16 + (dens - 0.5) * 0.10;',
-    '  float deck = smoothstep(edge - 0.035, edge + 0.11, h + rag * (0.35 + ts));',
-    '  cov *= deck;',
-    '  float hole = smoothstep(0.972, 0.9985, mu + (dens - 0.5) * 0.012);',
-    '  cov *= 1.0 - 0.93 * hole;',
-    '  float scud = smoothstep(0.55, 0.85, fbm3(q * vec2(0.55, 1.9) + 31.0)) * (1.0 - deck) * smoothstep(0.02, 0.10, h) * 0.55 * (1.0 - 0.8 * hole);',
+    "",
+    "void main(){",
+    "  vec3 d = normalize(vDir);",
+    "  float h = max(d.y, 0.0);",
+    "  float mu = dot(d, uSunDir);",
+    "  float s = max(mu, 0.0);",
+    "  float ts = skyToSun(d);",
+    "",
+    "  // ---- clear sky behind / below the deck ----",
+    "  vec3 hc = horizonColor(d);",
+    "  vec3 midC = mix(vec3(0.15, 0.24, 0.36), vec3(0.72, 0.50, 0.34), pow(ts, 3.0));",
+    "  vec3 clearC = mix(hc, midC, smoothstep(0.0, 0.17, h));",
+    "  clearC = mix(clearC, vec3(0.085, 0.145, 0.24), smoothstep(0.10, 0.5, h));",
+    "  clearC += uSunCol * vec3(1.0, 0.86, 0.68) * (pow(s, 8.0) * 0.14 + pow(s, 64.0) * 0.55 + pow(s, 600.0) * 2.2 + pow(s, 6000.0) * 14.0);",
+    "",
+    "  // ---- cloud deck ----",
+    "  vec2 cuv = d.xz / (h + 0.10) * vec2(0.62, 0.95);",
+    "  vec2 wind = vec2(-0.012, 0.004) * uTime;",
+    "  vec2 q = cuv + wind;",
+    "  float warp = fbm3(q * 0.45 + 7.1);",
+    "  vec2 qq = q + (warp - 0.5) * 1.3;",
+    "  float dens = fbm5(qq);",
+    "  float ridg = 1.0 - abs(2.0 * fbm3(qq * 3.1 + 5.0) - 1.0);",
+    "  dens = dens * 0.86 + (ridg - 0.6) * 0.16 * smoothstep(0.03, 0.25, h);",
+    "  float big = n2(q * 0.19 + 3.7);",
+    "  float body = dens * 0.74 + big * 0.36;",
+    "  float cov = smoothstep(0.31, 0.50, body);",
+    "  float edge = mix(0.030, 0.285, pow(ts, 1.7));",
+    "  float rag = (n2(q * 0.9 + 11.0) - 0.5) * 0.16 + (dens - 0.5) * 0.10;",
+    "  float deck = smoothstep(edge - 0.035, edge + 0.11, h + rag * (0.35 + ts));",
+    "  cov *= deck;",
+    "  float hole = smoothstep(0.972, 0.9985, mu + (dens - 0.5) * 0.012);",
+    "  cov *= 1.0 - 0.93 * hole;",
   ].join('\n');
 
   var SKY_FRAGMENT_LIGHT_SRC = [
-    '  // lighting: density gradient toward the sun = self shadowing of the underside relief',
-    '  vec2 sd = normalize(uSunDir.xz);',
-    '  float densS = fbm5(qq + sd * 0.22);',
-    '  float relief = clamp((dens - densS) * 4.5 + 0.5, 0.0, 1.0);',
-    '  float thick = smoothstep(0.40, 0.72, body);',
-    '  vec3 cool = mix(vec3(0.155, 0.195, 0.255), vec3(0.030, 0.042, 0.064), thick);',
-    '  cool *= 0.55 + 0.9 * relief * relief;',
-    '  cool += vec3(0.07, 0.10, 0.15) * pow(1.0 - thick, 3.0);',
-    '  float nearSun = pow(ts, 5.0) * exp(-max(h - edge, 0.0) * 4.5) * 0.9 + pow(s, 7.0) * 0.9;',
-    '  vec3 warm = (uHor * vec3(1.30, 0.66, 0.40)) * nearSun * (0.05 + 2.2 * relief * relief * relief) * 1.15;',
-    '  float rim = cov * (1.0 - cov) * 4.0;',
-    '  warm += uSunCol * rim * pow(ts, 4.0) * (0.5 + 1.6 * pow(s, 6.0)) * (1.0 - 0.85 * hole);',
-    '  vec3 cloudC = cool + warm;',
-    '  float fl = uFlash * pow(max(dot(d, uFlashDir), 0.0), 5.0);',
-    '  cloudC += vec3(0.55, 0.68, 1.0) * fl * (0.4 + 2.2 * dens * dens);',
-    '  cloudC = mix(cloudC, hc * 0.55 + cloudC * 0.45, exp(-h * 11.0));',
-    '',
-    '  vec3 col = mix(clearC, cloudC, cov * 0.985);',
-    '  vec3 scudC = mix(vec3(0.10, 0.11, 0.14), uHor * 1.5, pow(ts, 3.0)) + uSunCol * pow(s, 24.0) * 2.0;',
-    '  col = mix(col, scudC, scud);',
-    '',
-    '  float veil = (1.0 - cov * 0.92) * (1.0 - scud * 0.7);',
-    '  float disk = smoothstep(0.999905, 0.999955, mu);',
-    '  col += vec3(1.0, 0.80, 0.52) * disk * 110.0 * veil * (1.0 - uEnv);',
-    '',
-    '  if (d.y < 0.0) {',
-    '    float t = clamp(-d.y * 5.0, 0.0, 1.0);',
-    '    vec3 low = mix(uHorAway * 0.42, vec3(0.060, 0.064, 0.070), uEnv);',
-    '    low += uHor * 0.55 * pow(ts, 6.0) * exp(d.y * 7.0);',
-    '    col = mix(hc + uSunCol * pow(s, 48.0) * 1.5, low, smoothstep(0.0, 1.0, t));',
-    '  }',
-    '  col = mix(col, min(col, vec3(6.0)), uEnv);',
-    '  if (uTonemap > 0.5) {',
-    '    vec3 x = max(col * uExposure, vec3(0.0));',
-    '    const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;',
-    '    x = clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);',
-    '    col = pow(x, vec3(1.0 / 2.2));',
-    '  }',
-    '  fragColor = vec4(max(col, vec3(0.0)), 1.0);',
-    '}',
+    "",
+    "  // lighting: density gradient toward the sun = self shadowing of the underside relief",
+    "  vec2 sd = normalize(uSunDir.xz);",
+    "  float densS = fbm5(qq + sd * 0.22);",
+    "  float relief = clamp((dens - densS) * 4.5 + 0.5, 0.0, 1.0);",
+    "  float thick = smoothstep(0.40, 0.72, body);",
+    "  vec3 cool = mix(vec3(0.155, 0.195, 0.255), vec3(0.030, 0.042, 0.064), thick);",
+    "  cool *= 0.55 + 0.9 * relief * relief;",
+    "  cool += vec3(0.07, 0.10, 0.15) * pow(1.0 - thick, 3.0);",
+    "  float nearSun = pow(ts, 5.0) * exp(-max(h - edge, 0.0) * 4.5) * 0.9 + pow(s, 7.0) * 0.9;",
+    "  vec3 warm = (uHor * vec3(1.30, 0.66, 0.40)) * nearSun * (0.05 + 2.2 * relief * relief * relief) * 1.15;",
+    "  float rim = cov * (1.0 - cov) * 4.0;",
+    "  warm += uSunCol * rim * pow(ts, 4.0) * (0.5 + 1.6 * pow(s, 6.0)) * (1.0 - 0.85 * hole);",
+    "  vec3 cloudC = cool + warm;",
+    "  float fl = uFlash * pow(max(dot(d, uFlashDir), 0.0), 5.0);",
+    "  cloudC += vec3(0.55, 0.68, 1.0) * fl * (0.4 + 2.2 * dens * dens);",
+    "  cloudC = mix(cloudC, hc * 0.55 + cloudC * 0.45, exp(-h * 11.0));",
+    "",
+    "  vec3 col = mix(clearC, cloudC, cov * 0.985);",
+    "  vec3 scudC = mix(vec3(0.10, 0.11, 0.14), uHor * 1.5, pow(ts, 3.0)) + uSunCol * pow(s, 24.0) * 2.0;",
+    "  col = mix(col, scudC, scud);",
+    "",
+    "  float veil = (1.0 - cov * 0.92) * (1.0 - scud * 0.7);",
+    "  float disk = smoothstep(0.999905, 0.999955, mu);",
+    "  col += vec3(1.0, 0.80, 0.52) * disk * 110.0 * veil * (1.0 - uEnv);",
+    "",
+    "  if (d.y < 0.0) {",
+    "    float t = clamp(-d.y * 5.0, 0.0, 1.0);",
+    "    vec3 low = mix(uHorAway * 0.42, vec3(0.060, 0.064, 0.070), uEnv);",
+    "    low += uHor * 0.55 * pow(ts, 6.0) * exp(d.y * 7.0);",
+    "    col = mix(hc + uSunCol * pow(s, 48.0) * 1.5, low, smoothstep(0.0, 1.0, t));",
+    "  }",
+    "  col = mix(col, min(col, vec3(6.0)), uEnv);",
+    "  if (uTonemap > 0.5) {",
+    "    vec3 x = max(col * uExposure, vec3(0.0));",
+    "    const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;",
+    "    x = clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);",
+    "    col = pow(x, vec3(1.0 / 2.2));",
+    "  }",
+    "  fragColor = vec4(max(col, vec3(0.0)), 1.0);",
   ].join('\n');
 
   var SKY_VALUES_SRC = [
-    'export function skyValues(time: number, exposure = 1, tonemap = 1): Record<string, number | readonly number[]> {',
-    '  return {',
-    '    uTime: time,',
-    '    uEnv: 0,',
-    '    uFlash: 0,',
-    '    uExposure: exposure,',
-    '    uTonemap: tonemap,',
-    '    uFlashDir: [-0.5, 0.5, -0.7],',
-    '    uSunDir: [SUN_LIGHT.dir.x, SUN_LIGHT.dir.y, SUN_LIGHT.dir.z],',
-    '    uZen: [...SKY_COLORS.zenith],',
-    '    uHor: [...SKY_COLORS.horizon],',
-    '    uHorAway: [...SKY_COLORS.horizonAway],',
-    '    uSunCol: [...SUN_LIGHT.color],',
-    '  }',
-    '}',
+    " */",
+    "export function skyValues(time: number, exposure = 1, tonemap = 1): Record<string, number | readonly number[]> {",
+    "  return {",
+    "    uTime: time,",
+    "    uEnv: 0,",
+    "    uFlash: 0,",
+    "    uExposure: exposure,",
+    "    uTonemap: tonemap,",
+    "    uFlashDir: [-0.5, 0.5, -0.7],",
+    "    uSunDir: [SUN_LIGHT.dir.x, SUN_LIGHT.dir.y, SUN_LIGHT.dir.z],",
+    "    uZen: [...SKY_COLORS.zenith],",
+    "    uHor: [...SKY_COLORS.horizon],",
+    "    uHorAway: [...SKY_COLORS.horizonAway],",
+    "    uSunCol: [...SUN_LIGHT.color],",
+    "  }",
   ].join('\n');
 
   var SKY_MOUNT_SRC = [
-    '<material',
-    '  geometry={SKY_GEOMETRY}',
-    '  vertex={SKY_VERTEX}',
-    '  fragment={SKY_FRAGMENT}',
-    '  attributes={[{ name: \'a_position\', components: 3 }]}',
-    '  uniforms={SKY_UNIFORMS}',
-    '  samplers={SKY_SAMPLERS}',
-    '  textures={[NOISE]}',
-    '  textureOptions={[NOISE_TEXTURE_OPTIONS]}',
-    '  values={() => skyValues(t.value, surfaceEnv.exposure, surfaceEnv.tonemap)}',
-    '  depthWrite={false}',
-    '  depthTest={true}',
-    '  cull="back"',
-    '  reflectionHidden={false}',
-    '  x={() => cameraConfig().x ?? 0}',
-    '  y={() => cameraConfig().y ?? 0}',
-    '  z={() => cameraConfig().z ?? 0}',
-    '/>',
+    "      <material",
+    "        geometry={SKY_GEOMETRY}",
+    "        vertex={SKY_VERTEX}",
+    "        fragment={SKY_FRAGMENT}",
+    "        wgsl={{ module: SKY_WGSL }}",
+    "        attributes={[{ name: 'a_position', components: 3 }]}",
+    "        uniforms={SKY_UNIFORMS}",
+    "        samplers={SKY_SAMPLERS}",
+    "        textures={[NOISE]}",
+    "        textureOptions={[NOISE_TEXTURE_OPTIONS]}",
+    "        values={() => skyValues(t.value, surfaceEnv.exposure, surfaceEnv.tonemap)}",
+    "        depthWrite={false}",
+    "        depthTest={true}",
+    "        cull=\"back\"",
+    "        reflectionHidden={false}",
+    "        x={() => cameraConfig().x ?? 0}",
+    "        y={() => cameraConfig().y ?? 0}",
+    "        z={() => cameraConfig().z ?? 0}",
+    "      />",
   ].join('\n');
 
   var PRELUDE_SRC = [
@@ -1135,235 +1211,238 @@ void main() {
   ].join('\n');
 
   var BAKE_TARGETS_SRC = [
-    'function createTargets(ctx: WebGL2RenderingContext, size: number): Targets {',
-    '  const framebuffer = ctx.createFramebuffer()!',
-    '  ctx.bindFramebuffer(ctx.FRAMEBUFFER, framebuffer)',
-    '  const textures: WebGLTexture[] = []',
-    '  for (let i = 0; i < 3; i++) {',
-    '    const texture = ctx.createTexture()!',
-    '    ctx.bindTexture(ctx.TEXTURE_2D, texture)',
-    '    ctx.texImage2D(ctx.TEXTURE_2D, 0, ctx.RGBA8, size, size, 0, ctx.RGBA, ctx.UNSIGNED_BYTE, null)',
-    '    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_WRAP_S, ctx.REPEAT)',
-    '    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_WRAP_T, ctx.REPEAT)',
-    '    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_MIN_FILTER, ctx.NEAREST)',
-    '    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_MAG_FILTER, ctx.NEAREST)',
-    '    ctx.framebufferTexture2D(ctx.FRAMEBUFFER, ctx.COLOR_ATTACHMENT0 + i, ctx.TEXTURE_2D, texture, 0)',
-    '    textures.push(texture)',
-    '  }',
-    '  ctx.drawBuffers([ctx.COLOR_ATTACHMENT0, ctx.COLOR_ATTACHMENT1, ctx.COLOR_ATTACHMENT2])',
-    '  const status = ctx.checkFramebufferStatus(ctx.FRAMEBUFFER)',
-    '  if (status !== ctx.FRAMEBUFFER_COMPLETE) {',
-    '    throw new Error(`[materials] bake framebuffer incomplete: ${status}`)',
-    '  }',
-    '  return { framebuffer, textures }',
-    '}',
+    "/** Create the three RGBA8 colour attachments the bake renders into (albedo, ORM, height). */",
+    "function createTargets(ctx: WebGL2RenderingContext, size: number): Targets {",
+    "  const framebuffer = ctx.createFramebuffer()!",
+    "  ctx.bindFramebuffer(ctx.FRAMEBUFFER, framebuffer)",
+    "  const textures: WebGLTexture[] = []",
+    "  for (let i = 0; i < 3; i++) {",
+    "    const texture = ctx.createTexture()!",
+    "    ctx.bindTexture(ctx.TEXTURE_2D, texture)",
+    "    ctx.texImage2D(ctx.TEXTURE_2D, 0, ctx.RGBA8, size, size, 0, ctx.RGBA, ctx.UNSIGNED_BYTE, null)",
+    "    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_WRAP_S, ctx.REPEAT)",
+    "    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_WRAP_T, ctx.REPEAT)",
+    "    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_MIN_FILTER, ctx.NEAREST)",
+    "    ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_MAG_FILTER, ctx.NEAREST)",
+    "    ctx.framebufferTexture2D(ctx.FRAMEBUFFER, ctx.COLOR_ATTACHMENT0 + i, ctx.TEXTURE_2D, texture, 0)",
+    "    textures.push(texture)",
+    "  }",
+    "  ctx.drawBuffers([ctx.COLOR_ATTACHMENT0, ctx.COLOR_ATTACHMENT1, ctx.COLOR_ATTACHMENT2])",
+    "  const status = ctx.checkFramebufferStatus(ctx.FRAMEBUFFER)",
+    "  if (status !== ctx.FRAMEBUFFER_COMPLETE) {",
+    "    throw new Error(`[materials] bake framebuffer incomplete: ${status}`)",
+    "  }",
+    "  return { framebuffer, textures }",
   ].join('\n');
 
   var NORMAL_FROM_HEIGHT_SRC = [
-    'function normalFromHeight(',
-    '  height: Uint8Array,',
-    '  size: number,',
-    '  scaleX: number,',
-    '  scaleY: number',
-    '): Uint8Array {',
-    '  const out = new Uint8Array(size * size * 4)',
-    '  const sample = (x: number, y: number): number => {',
-    '    const wx = ((x % size) + size) % size',
-    '    const wy = ((y % size) + size) % size',
-    '    const o = (wy * size + wx) * 4',
-    '    return height[o] / 255 + height[o + 1] / (255 * 255)',
-    '  }',
-    '  for (let y = 0; y < size; y++) {',
-    '    for (let x = 0; x < size; x++) {',
-    '      const l = sample(x - 1, y)',
-    '      const r = sample(x + 1, y)',
-    '      const d = sample(x, y - 1)',
-    '      const u = sample(x, y + 1)',
-    '      const ld = sample(x - 1, y - 1)',
-    '      const rd = sample(x + 1, y - 1)',
-    '      const lu = sample(x - 1, y + 1)',
-    '      const ru = sample(x + 1, y + 1)',
-    '      const gx = (r - l) * 0.5 + (ru + rd - lu - ld) * 0.25',
-    '      const gy = (u - d) * 0.5 + (ru + lu - rd - ld) * 0.25',
-    '      let nx = -gx * scaleX',
-    '      let ny = -gy * scaleY',
-    '      let nz = 1',
-    '      const len = Math.hypot(nx, ny, nz) || 1',
-    '      nx /= len',
-    '      ny /= len',
-    '      nz /= len',
-    '      const o = (y * size + x) * 4',
-    '      out[o] = Math.round((nx * 0.5 + 0.5) * 255)',
-    '      out[o + 1] = Math.round((ny * 0.5 + 0.5) * 255)',
-    '      out[o + 2] = Math.round((nz * 0.5 + 0.5) * 255)',
-    '      out[o + 3] = 255',
-    '    }',
-    '  }',
-    '  return out',
-    '}',
+    "/** Derive a tangent-space normal map from the height attachment (the `i3` shader). */",
+    "function normalFromHeight(",
+    "  height: Uint8Array,",
+    "  size: number,",
+    "  scaleX: number,",
+    "  scaleY: number",
+    "): Uint8Array {",
+    "  const out = new Uint8Array(size * size * 4)",
+    "  const sample = (x: number, y: number): number => {",
+    "    const wx = ((x % size) + size) % size",
+    "    const wy = ((y % size) + size) % size",
+    "    const o = (wy * size + wx) * 4",
+    "    return height[o] / 255 + height[o + 1] / (255 * 255)",
+    "  }",
+    "  for (let y = 0; y < size; y++) {",
+    "    for (let x = 0; x < size; x++) {",
+    "      const left = sample(x - 1, y)",
+    "      const right = sample(x + 1, y)",
+    "      const down = sample(x, y - 1)",
+    "      const up = sample(x, y + 1)",
+    "      const leftDown = sample(x - 1, y - 1)",
+    "      const rightDown = sample(x + 1, y - 1)",
+    "      const leftUp = sample(x - 1, y + 1)",
+    "      const rightUp = sample(x + 1, y + 1)",
+    "      // Sobel-like gradient: central difference plus diagonal corners.",
+    "      const gradientX = (right - left) * 0.5 + (rightUp + rightDown - leftUp - leftDown) * 0.25",
+    "      const gradientY = (up - down) * 0.5 + (rightUp + leftUp - rightDown - leftDown) * 0.25",
+    "      let nx = -gradientX * scaleX",
+    "      let ny = -gradientY * scaleY",
+    "      let nz = 1",
+    "      const len = Math.hypot(nx, ny, nz) || 1",
+    "      nx /= len",
+    "      ny /= len",
+    "      nz /= len",
+    "      const offset = (y * size + x) * 4",
+    "      out[offset] = Math.round((nx * 0.5 + 0.5) * 255)",
+    "      out[offset + 1] = Math.round((ny * 0.5 + 0.5) * 255)",
+    "      out[offset + 2] = Math.round((nz * 0.5 + 0.5) * 255)",
+    "      out[offset + 3] = 255",
+    "    }",
+    "  }",
+    "  return out",
   ].join('\n');
 
   var BAKE_SET_SRC = [
-    'export function bakeSurfaceSet(name: string): SurfaceSet {',
-    '  const cached = cache.get(name)',
-    '  if (cached) return cached',
-    '',
-    '  const def = SET_DEFS[name]',
-    '  if (!def) throw new Error(`[materials] unknown surface set "${name}"`)',
-    '  const fn = SURFACE_FNS[def.fn]',
-    '  if (!fn) throw new Error(`[materials] unknown surface shader "${def.fn}"`)',
-    '',
-    '  let size = Math.max(32, Math.round(baseResolution * def.size))',
-    '  if (def.hero && requestedResolution >= 2048) size = 2048',
-    '  const ctx = context()',
-    '  const program = link(',
-    '    ctx,',
-    '    `#version 300 es\\n${SURFACE_VERTEX}`,',
-    '    `#version 300 es\\n${SURFACE_PRELUDE}\\n${fn}\\n${SURFACE_EPILOGUE}`',
-    '  )',
-    '',
-    '  const targets = createTargets(ctx, size)',
-    '  ctx.viewport(0, 0, size, size)',
-    '  ctx.useProgram(program)',
-    '',
-    '  const params = def.p ?? []',
-    '  const uP = ctx.getUniformLocation(program, \'uP\')',
-    '  const uSeed = ctx.getUniformLocation(program, \'uSeed\')',
-    '  const uTexel = ctx.getUniformLocation(program, \'uTexel\')',
-    '  if (uP) ctx.uniform4f(uP, params[0] ?? 0, params[1] ?? 0, params[2] ?? 0, params[3] ?? 0)',
-    '  if (uSeed) ctx.uniform1f(uSeed, def.seed ?? 0)',
-    '  if (uTexel) ctx.uniform1f(uTexel, 1 / size)',
-    '',
-    '  const position = ctx.getAttribLocation(program, \'position\')',
-    '  ctx.bindBuffer(ctx.ARRAY_BUFFER, quad)',
-    '  ctx.enableVertexAttribArray(position)',
-    '  ctx.vertexAttribPointer(position, 3, ctx.FLOAT, false, 0, 0)',
-    '  ctx.drawArrays(ctx.TRIANGLE_STRIP, 0, 4)',
-    '',
-    '  const albedo = readAttachment(ctx, 0, size)',
-    '  const orm = readAttachment(ctx, 1, size)',
-    '  const height = readAttachment(ctx, 2, size)',
-    '',
-    '  ctx.deleteProgram(program)',
-    '  ctx.deleteFramebuffer(targets.framebuffer)',
-    '  for (const texture of targets.textures) ctx.deleteTexture(texture)',
-    '',
-    '  const [tileX, tileY] = tileOf(def)',
-    '  const scaleX = (def.bump * 0.001 * size) / tileX',
-    '  const scaleY = (def.bump * 0.001 * size) / tileY',
-    '  const normal = normalFromHeight(height, size, scaleX, scaleY)',
-    '',
-    '  const set: SurfaceSet = {',
-    '    key: name,',
-    '    albedo: { width: size, height: size, bytes: albedo },',
-    '    orm: { width: size, height: size, bytes: orm },',
-    '    normal: { width: size, height: size, bytes: normal },',
-    '    tile: [tileX, tileY],',
-    '    size,',
-    '  }',
-    '  cache.set(name, set)',
-    '  return set',
-    '}',
+    "/** Bake (or return the cached) texture set for a surface set name. */",
+    "export function bakeSurfaceSet(name: string): SurfaceSet {",
+    "  const cached = cache.get(name)",
+    "  if (cached) return cached",
+    "",
+    "  const def = SET_DEFS[name]",
+    "  if (!def) throw new Error(`[materials] unknown surface set \"${name}\"`)",
+    "  const surfaceFn = SURFACE_FNS[def.shader]",
+    "  if (!surfaceFn) throw new Error(`[materials] unknown surface shader \"${def.shader}\"`)",
+    "",
+    "  let size = Math.max(32, Math.round(baseResolution * def.size))",
+    "  if (def.hero && requestedResolution >= 2048) size = 2048",
+    "  const ctx = context()",
+    "  const program = link(",
+    "    ctx,",
+    "    glsl`#version 300 es\\n${SURFACE_VERTEX}`,",
+    "    glsl`#version 300 es\\n${SURFACE_PRELUDE}\\n${surfaceFn}\\n${SURFACE_EPILOGUE}`",
+    "  )",
+    "",
+    "  const targets = createTargets(ctx, size)",
+    "  ctx.viewport(0, 0, size, size)",
+    "  ctx.useProgram(program)",
+    "",
+    "  const params = def.params ?? []",
+    "  const uniformParams = ctx.getUniformLocation(program, 'uP')",
+    "  const uniformSeed = ctx.getUniformLocation(program, 'uSeed')",
+    "  const uniformTexel = ctx.getUniformLocation(program, 'uTexel')",
+    "  if (uniformParams) ctx.uniform4f(uniformParams, params[0] ?? 0, params[1] ?? 0, params[2] ?? 0, params[3] ?? 0)",
+    "  if (uniformSeed) ctx.uniform1f(uniformSeed, def.seed ?? 0)",
+    "  if (uniformTexel) ctx.uniform1f(uniformTexel, 1 / size)",
+    "",
+    "  const position = ctx.getAttribLocation(program, 'position')",
+    "  ctx.bindBuffer(ctx.ARRAY_BUFFER, quad)",
+    "  ctx.enableVertexAttribArray(position)",
+    "  ctx.vertexAttribPointer(position, 3, ctx.FLOAT, false, 0, 0)",
+    "  ctx.drawArrays(ctx.TRIANGLE_STRIP, 0, 4)",
+    "",
+    "  const albedo = readAttachment(ctx, 0, size)",
+    "  const orm = readAttachment(ctx, 1, size)",
+    "  const height = readAttachment(ctx, 2, size)",
+    "",
+    "  ctx.deleteProgram(program)",
+    "  ctx.deleteFramebuffer(targets.framebuffer)",
+    "  for (const texture of targets.textures) ctx.deleteTexture(texture)",
+    "",
+    "  const [tileX, tileY] = tileOf(def)",
+    "  const scaleX = (def.bump * 0.001 * size) / tileX",
+    "  const scaleY = (def.bump * 0.001 * size) / tileY",
+    "  const normal = normalFromHeight(height, size, scaleX, scaleY)",
+    "",
+    "  const set: SurfaceSet = {",
+    "    key: name,",
+    "    albedo: { width: size, height: size, bytes: albedo },",
+    "    orm: { width: size, height: size, bytes: orm },",
+    "    normal: { width: size, height: size, bytes: normal },",
+    "    tile: [tileX, tileY],",
+    "    size,",
+    "  }",
+    "  cache.set(name, set)",
+    "  return set",
   ].join('\n');
 
   var TRIPLANAR_SRC = [
-    'if (u_triplanar > 0.5) {',
-    '  vec3 on = normalize(vObjNormal);',
-    '  vec3 w3 = pow(abs(on), vec3(6.0));',
-    '  slTw = w3 / (w3.x + w3.y + w3.z);',
-    '  vec3 q = vObjPos / u_tile.x;',
-    '  slUx = q.zy; slUy = q.xz; slUz = q.xy;',
-    '  tex = texture(tAlbedo, slUx) * slTw.x + texture(tAlbedo, slUy) * slTw.y + texture(tAlbedo, slUz) * slTw.z;',
-    '  orm = texture(tOrm, slUx) * slTw.x + texture(tOrm, slUy) * slTw.y + texture(tOrm, slUz) * slTw.z;',
-    '  nTx = texture(tNormal, slUx).xyz * 2.0 - 1.0;',
-    '  nTy = texture(tNormal, slUy).xyz * 2.0 - 1.0;',
-    '  nTz = texture(tNormal, slUz).xyz * 2.0 - 1.0;',
-    '  mapN = vec3(0.0, 0.0, 1.0);',
-    '  uv = slUx;',
-    '} else {',
-    '  uv = vUv / u_tile;',
-    '  tex = texture(tAlbedo, uv);',
-    '  orm = texture(tOrm, uv);',
-    '  mapN = texture(tNormal, uv).xyz * 2.0 - 1.0;',
-    '}',
-    '// The bake writes sqrt(albedo) to keep 8 bits usable in the darks.',
-    'vec3 texColor = pow(max(tex.rgb, vec3(0.0)), vec3(2.0));',
-    'float texAlpha = tex.a;',
+    "  vec3 mapN;",
+    "  if (u_triplanar > 0.5) {",
+    "    // Object-space triplanar blend weights from the object normal (sharpened",
+    "    // to 6th power so each axis dominates near face centres).",
+    "    vec3 on = normalize(vObjNormal);",
+    "    vec3 w3 = pow(abs(on), vec3(6.0));",
+    "    slTw = w3 / (w3.x + w3.y + w3.z);",
+    "    vec3 q = vObjPos / u_tile.x;",
+    "    slUx = q.zy; slUy = q.xz; slUz = q.xy;",
+    "    tex = texture(tAlbedo, slUx) * slTw.x + texture(tAlbedo, slUy) * slTw.y + texture(tAlbedo, slUz) * slTw.z;",
+    "    orm = texture(tOrm, slUx) * slTw.x + texture(tOrm, slUy) * slTw.y + texture(tOrm, slUz) * slTw.z;",
+    "    nTx = texture(tNormal, slUx).xyz * 2.0 - 1.0;",
+    "    nTy = texture(tNormal, slUy).xyz * 2.0 - 1.0;",
+    "    nTz = texture(tNormal, slUz).xyz * 2.0 - 1.0;",
+    "    mapN = vec3(0.0, 0.0, 1.0);",
+    "    uv = slUx;",
+    "  } else {",
+    "    uv = vUv / u_tile;",
+    "    tex = texture(tAlbedo, uv);",
+    "    orm = texture(tOrm, uv);",
+    "    mapN = texture(tNormal, uv).xyz * 2.0 - 1.0;",
+    "  }",
+    "  // The bake writes sqrt(albedo) to keep 8 bits usable in the darks.",
+    "  vec3 texColor = pow(max(tex.rgb, vec3(0.0)), vec3(2.0));",
   ].join('\n');
 
   var WETNESS_SRC = [
-    'float expo = smoothstep(-0.4, -0.05, Nw.y);',
-    'float streak = 0.0;',
-    'if (u_triplanar < 0.5) {',
-    '  float sc = vWorldPos.x + vWorldPos.z;',
-    '  streak = slN3(vec3(sc * 9.0, vWorldPos.y * 0.55, sc * 0.7 + 3.0)) *',
-    '           slN3(vec3(sc * 29.0, vWorldPos.y * 1.1, 7.0));',
-    '  streak = smoothstep(0.12, 0.42, streak) * smoothstep(0.3, 0.7, slN3(vec3(sc * 1.1, vWorldPos.y * 0.25, 1.7)));',
-    '}',
-    'float w = u_wet * expo;',
-    'wetK = w * mix(u_wetP.z * (0.55 + 0.9 * streak), 0.75 + 0.5 * m1, up);',
-    'if (u_triplanar < 0.5) {',
-    '  float low = smoothstep(0.5, 0.0, vWorldPos.y) * (1.0 - up) * expo;',
-    '  wetK += w * low * 0.6;',
-    '  float lg = 1.0 - low * min(u_macro.w, 0.5) * 0.45;',
-    '  texColor *= lg;',
-    '  if (u_tintMode > 0.5 && u_tintMode < 1.5) texAlpha *= lg;',
-    '}',
-    'wetK = clamp(wetK, 0.0, 1.0);',
+    "",
+    "    float expo = smoothstep(-0.4, -0.05, Nw.y);",
+    "    float streak = 0.0;",
+    "    if (u_triplanar < 0.5) {",
+    "      float sc = vWorldPos.x + vWorldPos.z;",
+    "      streak = slN3(vec3(sc * 9.0, vWorldPos.y * 0.55, sc * 0.7 + 3.0)) *",
+    "               slN3(vec3(sc * 29.0, vWorldPos.y * 1.1, 7.0));",
+    "      streak = smoothstep(0.12, 0.42, streak) * smoothstep(0.3, 0.7, slN3(vec3(sc * 1.1, vWorldPos.y * 0.25, 1.7)));",
+    "    }",
+    "    float w = u_wet * expo;",
+    "    wetK = w * mix(u_wetP.z * (0.55 + 0.9 * streak), 0.75 + 0.5 * m1, up);",
+    "    if (u_triplanar < 0.5) {",
+    "      float low = smoothstep(0.5, 0.0, vWorldPos.y) * (1.0 - up) * expo;",
+    "      wetK += w * low * 0.6;",
+    "      float lg = 1.0 - low * min(u_macro.w, 0.5) * 0.45;",
+    "      texColor *= lg;",
+    "      if (u_tintMode > 0.5 && u_tintMode < 1.5) texAlpha *= lg;",
+    "    }",
   ].join('\n');
 
   var NORMAL_MAP_SRC = [
-    '// Normal mapping in tangent space: derive the tangent frame from screen-space',
-    '// derivatives of the world position and the UV, so the shader needs no',
-    '// tangent attribute (the original relies on three\'s tangent basis for the',
-    '// same reason).',
-    'vec3 dp1 = dFdx(vWorldPos);',
-    'vec3 dp2 = dFdy(vWorldPos);',
-    'vec2 du1 = dFdx(uv);',
-    'vec2 du2 = dFdy(uv);',
-    'vec3 T = normalize(dp1 * du2.y - dp2 * du1.y + vec3(1e-6));',
-    'vec3 B = normalize(cross(N, T));',
-    'T = cross(B, N);',
-    'mapN.xy *= u_normalScale * (1.0 - 0.45 * wetK * up);',
-    'N = normalize(T * mapN.x + B * mapN.y + N * mapN.z);',
+    "  } else {",
+    "    // Normal mapping in tangent space: derive the tangent frame from screen-space",
+    "    // derivatives of the world position and the UV, so the shader needs no",
+    "    // tangent attribute (the original relies on three's tangent basis for the",
+    "    // same reason).",
+    "    vec3 dp1 = dFdx(vWorldPos);",
+    "    vec3 dp2 = dFdy(vWorldPos);",
+    "    vec2 du1 = dFdx(uv);",
+    "    vec2 du2 = dFdy(uv);",
+    "    vec3 T = normalize(dp1 * du2.y - dp2 * du1.y + vec3(1e-6));",
+    "    vec3 B = normalize(cross(N, T));",
+    "    T = cross(B, N);",
+    "    mapN.xy *= u_normalScale * (1.0 - 0.45 * wetK * up);",
   ].join('\n');
 
   var PBR_SRC = [
-    'vec3 V = normalize(u_cameraPos - vWorldPos);',
-    'vec3 L = normalize(u_lightDir);',
-    'float ndl = max(dot(N, L), 0.0);',
-    'float ndv = max(dot(N, V), 1e-4);',
-    'vec3 H = normalize(L + V);',
-    'float ndh = max(dot(N, H), 0.0);',
-    '',
-    'vec3 F0 = mix(vec3(0.04), albedo, metalness);',
-    'vec3 diffuseColor = albedo * (1.0 - metalness);',
-    'vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);',
-    'float alpha = roughness * roughness;',
-    'float D = D_GGX(alpha, ndh);',
-    'float Vis = V_GGX(ndl, ndv, alpha);',
-    'vec3 spec = F * (Vis * D);',
-    'float shadow = sceneShadowN(vWorldPos, N);',
-    'vec3 sun = (diffuseColor / PI + spec) * u_sunColor * u_sunIntensity * ndl * shadow;',
+    "",
+    "  vec3 V = normalize(u_cameraPos - vWorldPos);",
+    "  vec3 L = normalize(u_lightDir);",
+    "  float ndl = max(dot(N, L), 0.0);",
+    "  float ndv = max(dot(N, V), 1e-4);",
+    "  vec3 H = normalize(L + V);",
+    "  float ndh = max(dot(N, H), 0.0);",
+    "",
+    "  vec3 F0 = mix(vec3(0.04), albedo, metalness);",
+    "  vec3 diffuseColor = albedo * (1.0 - metalness);",
+    "  vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);",
+    "  float alpha = roughness * roughness;",
+    "  float D = D_GGX(alpha, ndh);",
+    "  float Vis = V_GGX(ndl, ndv, alpha);",
+    "  vec3 spec = F * (Vis * D);",
+    "  float shadow = sceneShadowN(vWorldPos, N);",
   ].join('\n');
 
   var MATERIAL_DEF_SRC = [
-    'export interface MaterialDef {',
-    '  set: string',
-    '  /** 0 = textured, 1 = tinted by colour, 2 = tinted + weathered, 3 = alpha cut */',
-    '  tint: number',
-    '  color: number',
-    '  rough: number',
-    '  metal: number',
-    '  /** wetness: [amount, roughness scale, sheen, puddle] */',
-    '  wet: number[]',
-    '  /** macro variation: [amount, scale, frequency, vertical stretch] */',
-    '  macro: number[]',
-    '  nrm: number',
-    '  transparent?: boolean',
-    '  alphaCut?: boolean',
-    '  side?: number',
-    '}',
+    "export interface MaterialDef {",
+    "  set: string",
+    "  /** 0 = textured, 1 = tinted by colour, 2 = tinted + weathered, 3 = alpha cut */",
+    "  tint: number",
+    "  color: number",
+    "  rough: number",
+    "  metal: number",
+    "  /** wetness: [amount, roughness scale, sheen, puddle] */",
+    "  wet: number[]",
+    "  /** macro variation: [amount, scale, frequency, vertical stretch] */",
+    "  macro: number[]",
+    "  nrm: number",
+    "  transparent?: boolean",
+    "  alphaCut?: boolean",
+    "  side?: number",
+    "}",
   ].join('\n');
 
   var CONCRETE_MAT_SRC = [
@@ -1380,175 +1459,259 @@ void main() {
   ].join('\n');
 
   var GET_MATERIAL_SRC = [
-    'export function getMaterial(name: string): MaterialSpec {',
-    '  const cached = specs.get(name)',
-    '  if (cached) return cached',
-    '  let def = MATERIALS[name]',
-    '  if (!def) {',
-    '    console.warn(`[materials] unknown material "${name}" — using fallback`)',
-    '    def = FALLBACK_MATERIAL',
-    '  }',
-    '  const set = bakeSurfaceSet(def.set)',
-    '  const tint = hexToLinear(def.color)',
-    '  const spec: MaterialSpec = {',
-    '    name,',
-    '    def,',
-    '    set,',
-    '    tint,',
-    '    tintMode: def.tint,',
-    '    roughness: def.rough,',
-    '    metalness: def.metal,',
-    '    normalScale: def.nrm,',
-    '    wetP: [def.wet[0] ?? 0, def.wet[1] ?? 0, def.wet[2] ?? 0, def.wet[3] ?? 0],',
-    '    macro: [def.macro[0] ?? 0, def.macro[1] ?? 0, def.macro[2] ?? 0, def.macro[3] ?? 0],',
-    '    tile: set.tile,',
-    '    fx: !def.transparent && !def.alphaCut ? 1 : 0,',
-    '    alphaCut: def.alphaCut ? 1 : 0,',
-    '    transparent: !!def.transparent,',
-    '    doubleSide: def.side === 2,',
-    '    emissive: [0, 0, 0],',
-    '  }',
-    '  specs.set(name, spec)',
-    '  return spec',
-    '}',
+    "export function getMaterial(name: string): MaterialSpec {",
+    "  const cached = materialCache.get(name)",
+    "  if (cached) return cached",
+    "  let def = MATERIALS[name]",
+    "  if (!def) {",
+    "    console.warn(`[materials] unknown material \"${name}\" — using fallback`)",
+    "    def = FALLBACK_MATERIAL",
+    "  }",
+    "  const set = bakeSurfaceSet(def.set)",
+    "  const tint = hexToLinear(def.color)",
+    "  const spec: MaterialSpec = {",
+    "    name,",
+    "    def,",
+    "    set,",
+    "    tint,",
+    "    tintMode: def.tint,",
+    "    roughness: def.rough,",
+    "    metalness: def.metal,",
+    "    normalScale: def.nrm,",
+    "    wetP: [def.wet[0] ?? 0, def.wet[1] ?? 0, def.wet[2] ?? 0, def.wet[3] ?? 0],",
+    "    macro: [def.macro[0] ?? 0, def.macro[1] ?? 0, def.macro[2] ?? 0, def.macro[3] ?? 0],",
+    "    tile: set.tile,",
+    "    fx: !def.transparent && !def.alphaCut ? 1 : 0,",
+    "    alphaCut: def.alphaCut ? 1 : 0,",
+    "    transparent: !!def.transparent,",
+    "    doubleSide: def.side === 2,",
+    "    emissive: [0, 0, 0],",
+    "  }",
+    "  materialCache.set(name, spec)",
+    "  return spec",
+    "}",
   ].join('\n');
 
   var SURFACE_COMPONENT_SRC = [
-    'export const Surface = com((props: SurfaceProps): Mountable<GfxNode> => {',
-    '  const materialProp = unref(props.material)',
-    '  const spec = typeof materialProp === \'string\' ? getMaterial(materialProp) : materialProp',
-    '  const geometry = flat(unref(props.geometry))',
-    '  const components = unref(props.vertexColors) === false ? 0 : colorComponents(geometry)',
-    '  const variant = components ? surfaceColorVariant(components) : null',
-    '  const vertex = variant ? variant.vertex : SURFACE_VERTEX',
-    '  const fragment = variant ? variant.fragment : SURFACE_FRAGMENT',
-    '  const attributes = variant ? variant.attributes : SURFACE_ATTRIBUTES',
-    '  const triplanar = unref(props.triplanar) ?? false',
-    '  const values = () => surfaceValues(spec, triplanar)',
-    '  const textures = surfaceTextures(spec)',
-    '  const cull = spec.doubleSide ? \'none\' : \'back\'',
-    '  // ... x / y / z / rotation / scale / castShadow ...',
-    '  return (',
-    '    <material',
-    '      geometry={geometry}',
-    '      vertex={vertex}',
-    '      fragment={fragment}',
-    '      attributes={attributes}',
-    '      uniforms={SURFACE_UNIFORMS}',
-    '      samplers={SURFACE_SAMPLERS}',
-    '      textures={textures}',
-    '      textureOptions={SURFACE_TEXTURE_OPTIONS}',
-    '      values={values}',
-    '      cull={cull}',
-    '      castShadow={castShadow}',
-    '      transparent={spec.transparent}',
-    '      depthWrite={!spec.transparent}',
-    '    />',
-    '  )',
-    '})',
+    "export const Surface = com((props: SurfaceProps): Mountable<GfxNode> => {",
+    "  const materialProp = unref(props.material)",
+    "  const spec = typeof materialProp === 'string' ? getMaterial(materialProp) : materialProp",
+    "  const geometry = triangulateCached(unref(props.geometry))",
+    "  const components = unref(props.vertexColors) === false ? 0 : colorComponents(geometry)",
+    "  const variant = components ? surfaceColorVariant(components) : null",
+    "  const vertex = variant ? variant.vertex : SURFACE_VERTEX",
+    "  const fragment = variant ? variant.fragment : SURFACE_FRAGMENT",
+    "  const wgsl = variant ? variant.wgsl : SURFACE_WGSL",
+    "  const attributes = variant ? variant.attributes : SURFACE_ATTRIBUTES",
+    "  const triplanar = unref(props.triplanar) ?? false",
+    "  const values = () => surfaceValues(spec, triplanar)",
+    "  const textures = surfaceTextures(spec)",
+    "  const cull = spec.doubleSide ? 'none' : 'back'",
+    "  const x = props.x ?? 0",
+    "  const y = props.y ?? 0",
+    "  const z = props.z ?? 0",
+    "  const rotationX = props.rotationX ?? 0",
+    "  const rotationY = props.rotationY ?? 0",
+    "  const rotationZ = props.rotationZ ?? 0",
+    "  const scale = props.scale ?? 1",
+    "  const castShadow = unref(props.castShadow) ?? true",
+    "",
+    "  return (",
+    "    <material",
+    "      geometry={geometry}",
+    "      vertex={vertex}",
+    "      fragment={fragment}",
+    "      wgsl={{ module: wgsl }}",
+    "      attributes={attributes}",
+    "      uniforms={SURFACE_UNIFORMS}",
+    "      samplers={SURFACE_SAMPLERS}",
+    "      textures={textures}",
+    "      textureOptions={SURFACE_TEXTURE_OPTIONS}",
+    "      values={values}",
+    "      x={x}",
+    "      y={y}",
+    "      z={z}",
+    "      rotationX={rotationX}",
+    "      rotationY={rotationY}",
+    "      rotationZ={rotationZ}",
+    "      scale={scale}",
+    "      cull={cull}",
+    "      castShadow={castShadow}",
+    "      transparent={spec.transparent}",
+    "      depthWrite={!spec.transparent}",
+    "    />",
+    "  )",
+    "})",
   ].join('\n');
 
   var DECAL_PLANE_SRC = [
-    'function decalPlane(width: number, height: number): MeshGeometry {',
-    '  const key = `${width}|${height}`',
-    '  let geometry = planeCache.get(key)',
-    '  if (!geometry) {',
-    '    const hw = width / 2',
-    '    const hh = height / 2',
-    '    geometry = {',
-    '      vertices: new Float32Array([',
-    '        -hw, -hh, 0, hw, -hh, 0, hw, hh, 0,',
-    '        -hw, -hh, 0, hw, hh, 0, -hw, hh, 0,',
-    '      ]),',
-    '      normals: new Float32Array([',
-    '        0, 0, 1, 0, 0, 1, 0, 0, 1,',
-    '        0, 0, 1, 0, 0, 1, 0, 0, 1,',
-    '      ]),',
-    '      // RawPixelSource rows are uploaded top-to-bottom, so v=0 samples the top',
-    '      // row of the canvas: map v=0 to the quad\'s top edge (y = +hh) so the',
-    '      // decal reads upright.',
-    '      uv: new Float32Array([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0]),',
-    '    }',
-    '    planeCache.set(key, geometry)',
-    '  }',
-    '  return geometry',
-    '}',
+    "",
+    "function decalPlane(width: number, height: number): MeshGeometry {",
+    "  const key = `${width}|${height}`",
+    "  let geometry = planeCache.get(key)",
+    "  if (!geometry) {",
+    "    const hw = width / 2",
+    "    const hh = height / 2",
+    "    geometry = {",
+    "      vertices: new Float32Array([",
+    "        -hw, -hh, 0, hw, -hh, 0, hw, hh, 0,",
+    "        -hw, -hh, 0, hw, hh, 0, -hw, hh, 0,",
+    "      ]),",
+    "      normals: new Float32Array([",
+    "        0, 0, 1, 0, 0, 1, 0, 0, 1,",
+    "        0, 0, 1, 0, 0, 1, 0, 0, 1,",
+    "      ]),",
+    "      // RawPixelSource rows are uploaded top-to-bottom, so v=0 samples the top",
+    "      // row of the canvas: map v=0 to the quad's top edge (y = +hh) so the",
+    "      // decal reads upright.",
+    "      uv: new Float32Array([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0]),",
+    "    }",
+    "    planeCache.set(key, geometry)",
+    "  }",
+    "  return geometry",
   ].join('\n');
 
   var DECAL_COMPONENT_SRC = [
-    'export const Decal = com((props: DecalProps): Mountable<GfxNode> => {',
-    '  const geometry = decalPlane(props.width, props.height)',
-    '  const textures = () => [decalBitmap(props.decal)]',
-    '  const values = () => decalValues(props.decal)',
-    '  // ... x / y / z / rotationX / rotationY / rotationZ ...',
-    '  return (',
-    '    <material',
-    '      geometry={geometry}',
-    '      vertex={DECAL_VERTEX}',
-    '      fragment={DECAL_FRAGMENT}',
-    '      attributes={DECAL_ATTRIBUTES}',
-    '      uniforms={DECAL_UNIFORMS}',
-    '      samplers={DECAL_SAMPLERS}',
-    '      textures={textures}',
-    '      textureOptions={DECAL_TEXTURE_OPTIONS}',
-    '      values={values}',
-    '      blend="normal"',
-    '      transparent={true}',
-    '      depthWrite={false}',
-    '      depthTest={true}',
-    '      cull="none"',
-    '      x={x}',
-    '      y={y}',
-    '      z={z}',
-    '      rotationX={rotationX}',
-    '      rotationY={rotationY}',
-    '      rotationZ={rotationZ}',
-    '    />',
-    '  )',
-    '})',
+    "/** `<Decal>` — draws one decal texture on a transparent, depth-tested quad. */",
+    "export const Decal = com((props: DecalProps): Mountable<GfxNode> => {",
+    "  const geometry = decalPlane(props.width, props.height)",
+    "  const textures = () => [decalBitmap(props.decal)]",
+    "  const values = () => decalValues(props.decal)",
+    "  const x = props.x ?? 0",
+    "  const y = props.y ?? 0",
+    "  const z = props.z ?? 0",
+    "  const rotationX = props.rotationX ?? 0",
+    "  const rotationY = props.rotationY ?? 0",
+    "  const rotationZ = props.rotationZ ?? 0",
+    "",
+    "  return (",
+    "    <material",
+    "      geometry={geometry}",
+    "      vertex={DECAL_VERTEX}",
+    "      fragment={DECAL_FRAGMENT}",
+    "      wgsl={{ module: DECAL_WGSL }}",
+    "      attributes={DECAL_ATTRIBUTES}",
+    "      uniforms={DECAL_UNIFORMS}",
+    "      samplers={DECAL_SAMPLERS}",
+    "      textures={textures}",
+    "      textureOptions={DECAL_TEXTURE_OPTIONS}",
+    "      values={values}",
+    "      blend=\"normal\"",
+    "      transparent={true}",
+    "      depthWrite={false}",
+    "      depthTest={true}",
+    "      cull=\"none\"",
+    "      x={x}",
+    "      y={y}",
+    "      z={z}",
+    "      rotationX={rotationX}",
+    "      rotationY={rotationY}",
+    "      rotationZ={rotationZ}",
+    "    />",
+    "  )",
   ].join('\n');
 
   var DECAL_FRAGMENT_SRC = [
-    'void main() {',
-    '  vec4 tex = texture(tDecal, vUv);',
-    '  if (tex.a < 0.004) discard;',
-    '',
-    '  vec3 albedo = tex.rgb;',
-    '  vec3 N = normalize(vNormal);',
-    '  if (!gl_FrontFacing) N = -N;',
-    '  float roughness = clamp(u_roughness, 0.045, 1.0);',
-    '  float metalness = clamp(u_metalness, 0.0, 1.0);',
-    '  // ... same sun + analytic sky environment + ACES as the surface shader ...',
-    '  vec3 color = sun + envDiffuse + envSpec;',
-    '  if (u_tonemap > 0.5) {',
-    '    color = aces(color * u_exposure);',
-    '    color = pow(color, vec3(1.0 / 2.2));',
-    '  }',
-    '  fragColor = vec4(max(color, vec3(0.0)), tex.a * u_opacity);',
-    '}',
+    "",
+    "void main() {",
+    "  vec4 tex = texture(tDecal, vUv);",
+    "  if (tex.a < 0.004) discard;",
+    "",
+    "  vec3 albedo = tex.rgb;",
+    "  vec3 N = normalize(vNormal);",
+    "  if (!gl_FrontFacing) N = -N;",
+    "  float roughness = clamp(u_roughness, 0.045, 1.0);",
+    "  float metalness = clamp(u_metalness, 0.0, 1.0);",
+    "",
+    "  vec3 V = normalize(u_cameraPos - vWorldPos);",
+    "  vec3 L = normalize(u_lightDir);",
+    "  float ndl = max(dot(N, L), 0.0);",
+    "  float ndv = max(dot(N, V), 1e-4);",
+    "  vec3 H = normalize(L + V);",
+    "  float ndh = max(dot(N, H), 0.0);",
+    "",
+    "  vec3 F0 = mix(vec3(0.04), albedo, metalness);",
+    "  vec3 diffuseColor = albedo * (1.0 - metalness);",
+    "  vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);",
+    "  float alpha = roughness * roughness;",
+    "  float D = D_GGX(alpha, ndh);",
+    "  float Vis = V_GGX(ndl, ndv, alpha);",
+    "  vec3 spec = F * (Vis * D);",
+    "  float shadow = sceneShadow(vWorldPos);",
+    "  vec3 sun = (diffuseColor / PI + spec) * u_sunColor * u_sunIntensity * ndl * shadow;",
+    "",
+    "  vec3 envDiffRad = envIrradiance(N);",
+    "  vec3 R = reflect(-V, N);",
+    "  R = normalize(mix(R, N, roughness * roughness));",
+    "  vec3 envSpecRad = envSpecRadiance(R, roughness);",
+    "  vec2 fab = dfgApprox(roughness, ndv);",
+    "  vec3 FssEss = F0 * fab.x + fab.y;",
+    "  float Ess = fab.x + fab.y;",
+    "  float Ems = 1.0 - Ess;",
+    "  vec3 Favg = F0 + (1.0 - F0) * 0.047619;",
+    "  vec3 Fms = FssEss * Favg / (1.0 - Ems * Favg);",
+    "  vec3 singleScatter = FssEss;",
+    "  vec3 multiScatter = Fms * Ems;",
+    "  vec3 totalScattering = singleScatter + multiScatter;",
+    "  vec3 envDiffuse = diffuseColor * (1.0 - max(max(totalScattering.r, totalScattering.g), totalScattering.b)) * envDiffRad * u_envIntensity;",
+    "  vec3 envSpec = (envSpecRad * singleScatter + multiScatter * envDiffRad) * u_envIntensity;",
+    "",
+    "  vec3 color = sun + envDiffuse + envSpec;",
+    "  if (u_tonemap > 0.5) {",
+    "    color = aces(color * u_exposure);",
+    "    color = pow(color, vec3(1.0 / 2.2));",
+    "  }",
+    "  fragColor = vec4(max(color, vec3(0.0)), tex.a * u_opacity);",
   ].join('\n');
 
   var DISTRESS_SRC = [
-    'function distress(',
-    '  ctx: CanvasRenderingContext2D,',
-    '  width: number,',
-    '  height: number,',
-    '  amount: number,',
-    '  rng: () => number',
-    '): void {',
-    '  if (amount <= 0) return',
-    '  ctx.save()',
-    '  ctx.globalCompositeOperation = \'destination-out\'',
-    '  const blobs = Math.floor((amount * width * height) / 700)',
-    '  for (let i = 0; i < blobs; i++) {',
-    '    const r = Math.pow(rng(), 3) * height * 0.09 + 0.6',
-    '    ctx.globalAlpha = 0.45 + rng() * 0.55',
-    '    blobPath(ctx, rng() * width, rng() * height, r, rng, 0.5, 7)',
-    '    ctx.fill()',
-    '  }',
-    '  // ... scratches, specks and stains ...',
-    '  ctx.restore()',
-    '}',
+    "function distress(",
+    "  ctx: CanvasRenderingContext2D,",
+    "  width: number,",
+    "  height: number,",
+    "  amount: number,",
+    "  rng: () => number",
+    "): void {",
+    "  if (amount <= 0) return",
+    "  ctx.save()",
+    "  ctx.globalCompositeOperation = 'destination-out'",
+    "  const blobs = Math.floor((amount * width * height) / 700)",
+    "  for (let i = 0; i < blobs; i++) {",
+    "    const r = Math.pow(rng(), 3) * height * 0.09 + 0.6",
+    "    ctx.globalAlpha = 0.45 + rng() * 0.55",
+    "    blobPath(ctx, rng() * width, rng() * height, r, rng, 0.5, 7)",
+    "    ctx.fill()",
+    "  }",
+    "  ctx.lineCap = 'round'",
+    "  for (let i = 0; i < amount * 16; i++) {",
+    "    const x = rng() * width",
+    "    const y = rng() * height",
+    "    const angle = (rng() - 0.5) * 0.7",
+    "    const len = (0.1 + rng() * 0.5) * width",
+    "    ctx.globalAlpha = 0.5 + rng() * 0.5",
+    "    ctx.lineWidth = 0.5 + rng() * rng() * 3",
+    "    ctx.beginPath()",
+    "    ctx.moveTo(x, y)",
+    "    ctx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len)",
+    "    ctx.stroke()",
+    "  }",
+    "  ctx.globalAlpha = 0.8",
+    "  for (let i = 0; i < (amount * width * height) / 60; i++) {",
+    "    ctx.fillRect(rng() * width, rng() * height, 1 + rng(), 1 + rng())",
+    "  }",
+    "  for (let i = 0; i < amount * 6; i++) {",
+    "    const x = rng() * width",
+    "    const y = rng() * height",
+    "    const r = (0.1 + rng() * 0.25) * height",
+    "    const grad = ctx.createRadialGradient(x, y, 0, x, y, r)",
+    "    grad.addColorStop(0, 'rgba(0,0,0,' + (0.25 + rng() * 0.4) + ')')",
+    "    grad.addColorStop(1, 'rgba(0,0,0,0)')",
+    "    ctx.globalAlpha = 1",
+    "    ctx.fillStyle = grad",
+    "    ctx.fillRect(x - r, y - r, r * 2, r * 2)",
+    "  }",
+    "  ctx.restore()",
+    "}",
   ].join('\n');
 
   T.registerChapter({
@@ -1571,7 +1734,7 @@ void main() {
 </style>
 
 <div class="prose">
-<p>Saltline 是用 Rasen（<code>@rasenjs/gfx</code> + <code>@rasenjs/reactive-signals</code> + <code>@rasenjs/dom</code>）移植的程序化 FPS（First-Person Shooter，第一人称射击游戏）。它没有外部美术资源：天空、混凝土、金属、锈迹、警示牌全部由代码生成。本章拆解其中两块最“图形学”的部分：<strong>程序化天空</strong>和<strong>材质系统</strong>。</p>
+<p>Saltline 是用 Rasen（<code>@rasenjs/gfx</code> + <code>@rasenjs/reactive-signals</code> + <code>@rasenjs/dom</code>）移植的程序化 FPS（First-Person Shooter，第一人称射击游戏）。它没有外部美术资源：天空、混凝土、金属、锈迹、警示牌全部由代码生成。本章拆解其中两块最“图形学”的部分：<strong>程序化天空</strong>和<strong>材质系统</strong>。天空、表面和贴花着色器都同时提供 GLSL ES 3.00 与 WGSL 孪生实现，后端由 <code>tools/renderer-mode.ts</code>（<code>?renderer=</code>）在 WebGL2 / WebGPU 之间选择。</p>
 <p>阅读顺序仍然是<strong>标准优先</strong>：先讲行业里通用的做法和数学（天空盒/方向重建、fBm 噪声、PBR 金属度-粗糙度、纹理烘焙、贴花投影），再看 Saltline 的具体实现选择。Saltline 只是这些标准的一种实现，不是规则本身。</p>
 <div class="callout tip"><div class="callout-title">先认识几个词</div>
 <p><strong>PBR</strong>（Physically Based Rendering，基于物理的渲染）：用真实世界的物理规律（能量守恒、微表面反射）来算颜色，而不是凭感觉调参数。<strong>烘焙（bake）</strong>：提前把程序化纹理算好存成图片，运行时直接采样——像提前把菜做好冷藏，吃的时候加热即可。<strong>贴花（decal）</strong>：把一张带透明度的图“贴”到已有表面上，比如墙上的警示牌或弹孔。</p>
@@ -1593,11 +1756,11 @@ void main() {
 <span class="line">d<sub>view</sub> = normalize( x<sub>ndc</sub>·aspect·tan(fov/2)， y<sub>ndc</sub>·tan(fov/2)， −1 )</span>
 <span class="line">d<sub>world</sub> = R<sub>yaw</sub> · R<sub>pitch</sub> · d<sub>view</sub></span>
 </div>
-<p>Saltline 的天空盒是一个 <strong>2×2×2 的立方体</strong>，中心在相机位置。顶点着色器把 <code>a_position</code> 直接当作方向 <code>vDir</code>，并用 <code>mat3(u_view)</code> 去掉平移；<code>gl_Position = p.xyww</code> 把<strong>裁剪空间（clip space，顶点变换后、透视除法前的坐标空间）</strong>的 z 设成 w，透视除法后 z/w = 1，正好落在远平面。</p>
+<p>Saltline 的天空盒是一个 <strong>2×2×2 的立方体</strong>，中心在相机位置。顶点着色器把 <code>a_position</code> 直接当作方向 <code>vDir</code>，并用 <code>mat3(u_view)</code> 去掉平移；<code>gl_Position = p.xyww</code> 把<strong>裁剪空间（clip space，顶点变换后、透视除法前的坐标空间）</strong>的 z 设成 w，透视除法后 z/w = 1，正好落在远平面。WGSL 孪生模块（<code>SKY_WGSL</code>，由 <code>sceneWgsl</code> 生成 uniform 布局）用 <code>mat3x3&lt;f32&gt;(u.u_view[0].xyz, ...)</code> 取旋转部分，并写 <code>out.position = vec4&lt;f32&gt;(p.xy, p.w, p.w)</code>，与 <code>p.xyww</code> 等价。</p>
 <p><strong>看懂这段代码：</strong>输入是 2×2×2 盒子的 36 个顶点位置（6 个面 × 2 个三角形 × 3 个顶点）；步骤是①把顶点位置直接当方向传给片元，②只乘视图矩阵的旋转部分（<code>mat3(u_view)</code>）让盒子永远以相机为中心，③把 z 设成 w 推到远平面；输出是覆盖整个屏幕的天空方向 <code>vDir</code>。</p>
 </div>
-${T.code(SKY_VERTEX_SRC, { file: 'examples/saltline/src/sky.ts', lines: '71-83', title: 'SKY_VERTEX' })}
-${T.code(SKY_GEOMETRY_SRC, { file: 'examples/saltline/src/sky.ts', lines: '45-69', title: 'SKY_GEOMETRY' })}
+${T.code(SKY_VERTEX_SRC, { file: 'examples/saltline/src/sky.ts', lines: '73-85', title: 'SKY_VERTEX' })}
+${T.code(SKY_GEOMETRY_SRC, { file: 'examples/saltline/src/sky.ts', lines: '45-70', title: 'SKY_GEOMETRY' })}
 <div class="callout"><div class="callout-title">为什么是 cull: 'back'</div>
 <p>相机在盒子<strong>内部</strong>，所以盒子朝向相机的面是“背面”。Saltline 把三角形绕序设成<strong>向内</strong>，再配合 <code>cull="back"</code>（背面剔除：不画背对相机的三角形），这样从内部看过去，远侧的面是正面、会被保留；这和 three.js 的 <code>BackSide</code> 是同一件事。</p></div>
 
@@ -1630,8 +1793,8 @@ ${T.code(SKY_GEOMETRY_SRC, { file: 'examples/saltline/src/sky.ts', lines: '45-69
 <p><strong>Saltline 的实现：</strong>它没有在着色器里做哈希，而是预先生成一张 <strong>256×256 的 RGBA 噪声纹理</strong>（<strong>xorshift</strong> 伪随机数：用位移和异或快速生成随机序列），着色器用 <code>texture(tNoise, (i + f + 0.5) / 256.0).r</code> 采样。这样每个格点的随机值来自纹理的线性过滤，<code>n2</code> 就是一次纹理采样；<code>fbm5</code>/<code>fbm3</code> 用矩阵 <code>mat2(1.6, 1.2, -1.2, 1.6)</code> 同时做旋转和 2 倍缩放（√(1.6²+1.2²)=2），避免各层噪声对齐产生条纹。</p>
 <p><strong>看懂这段代码：</strong>输入是 256×256 的像素坐标和一个固定种子；步骤是①用 xorshift 生成伪随机字节填满 RGBA 纹理，②着色器里 <code>n2</code> 把连续坐标拆成整数格点 + 小数插值，③<code>fbm5</code>/<code>fbm3</code> 循环叠加 5 层或 3 层噪声（每层旋转缩放、振幅减半），最后除以振幅总和归一化；输出是 0..1 的噪声值，用来决定云的密度。</p>
 </div>
-${T.code(NOISE_TS, { file: 'examples/saltline/src/sky.ts', lines: '15-33', title: 'createNoiseTexture' })}
-${T.code(SKY_NOISE_SRC, { file: 'examples/saltline/src/sky.ts', lines: '85-90', title: 'SKY_NOISE_GLSL' })}
+${T.code(NOISE_TS, { file: 'examples/saltline/src/sky.ts', lines: '15-34', title: 'createNoiseTexture' })}
+${T.code(SKY_NOISE_SRC, { file: 'examples/saltline/src/sky.ts', lines: '87-92', title: 'SKY_NOISE_GLSL' })}
 
 <div class="demo">
 <div class="demo-head"><span class="demo-tag">实时</span><h3>fBm 八度叠加：一层层噪声怎么变成云</h3><span class="demo-hint">Canvas2D · 值噪声 + 域扭曲</span></div>
@@ -1661,12 +1824,12 @@ ${T.code(SKY_NOISE_SRC, { file: 'examples/saltline/src/sky.ts', lines: '85-90', 
 <span class="line">(p, w) = (8, 0.14), (64, 0.55), (600, 2.2), (6000, 14)</span>
 </div>
 <p>地平线颜色则用 <code>ts = 0.5·(d̂<sub>xz</sub>·ŝ<sub>xz</sub> + 1)</code> 表示“朝向太阳的程度”（0 = 背向，1 = 朝向），再用 <code>smoothstep</code>（平滑阶跃：在 lo..hi 之间用 S 曲线从 0 过渡到 1）和 <code>pow(ts, 6)</code>、<code>pow(ts, 34)</code> 逐级混入暖色。</p>
-<p><strong>Saltline 的实现：</strong>云层不是简单的 fBm：先用 <code>fbm3</code> 做一次<strong>域扭曲（domain warp，用另一层噪声偏移采样坐标，让边缘更自然）</strong>，再用 <code>fbm5</code> 得到密度 <code>dens</code>，叠加脊状噪声 <code>ridg = 1 − |2·fbm3 − 1|</code> 和低频 <code>big</code> 得到 <code>body</code>；<code>cov = smoothstep(0.31, 0.50, body)</code> 是覆盖率。云层边缘 <code>edge</code> 随 <code>ts</code> 变化（朝向太阳的一侧云层更高），再用 <code>deck</code> 把云限制在地平线以上。云的自阴影用“朝太阳方向再采样一次密度”的差值 <code>relief</code> 近似，最后叠加冷色底、暖色边缘和太阳圆盘。</p>
+<p><strong>Saltline 的实现：</strong>云层不是简单的 fBm：先用 <code>fbm3</code> 做一次<strong>域扭曲（domain warp，用另一层噪声偏移采样坐标，让边缘更自然）</strong>，再用 <code>fbm5</code> 得到密度 <code>dens</code>，叠加脊状噪声 <code>ridg = 1 − |2·fbm3 − 1|</code> 和低频 <code>big</code> 得到 <code>body</code>；<code>cov = smoothstep(0.31, 0.50, body)</code> 是覆盖率。云层边缘 <code>edge</code> 随 <code>ts</code> 变化（朝向太阳的一侧云层更高），再用 <code>deck</code> 把云限制在地平线以上；<code>hole</code> 在太阳附近挖出云洞，<code>scud</code> 叠加低空碎云。云的自阴影用“朝太阳方向再采样一次密度”的差值 <code>relief</code> 近似，最后叠加冷色底、暖色边缘（<code>uFlash</code>/<code>uFlashDir</code> 用于闪电泛光）和太阳圆盘。uniform 里还有 <code>uEnv</code>（环境捕获/展示模式开关，运行时的 <code>skyValues</code> 设为 0）和 <code>uTonemap</code>（后处理接管时设为 0，片元着色器就输出线性 HDR）。</p>
 <p><strong>看懂这段代码：</strong>输入是每个像素的视线方向 <code>d</code> 和一组 uniform（太阳方向、地平线颜色、时间）；步骤是①算 <code>ts</code> 和地平线颜色，②按仰角 <code>h</code> 混合天顶/地平线并叠加太阳光晕，③把视线投影到云平面得到 <code>q</code>，用域扭曲 + fBm 算云密度和覆盖率，④朝太阳方向再采样一次密度得到自阴影 <code>relief</code>，混合冷色底和暖色边缘，⑤合成晴空/云层/太阳圆盘，处理地平线以下，最后做 ACES 色调映射；输出是最终像素颜色。</p>
 </div>
-${T.code(SKY_COLOR_SRC, { file: 'examples/saltline/src/sky.ts', lines: '92-102', title: 'SKY_COLOR_GLSL' })}
-${T.code(SKY_FRAGMENT_CLEAR_SRC, { file: 'examples/saltline/src/sky.ts', lines: '113-145', title: 'SKY_FRAGMENT · 晴空与云层' })}
-${T.code(SKY_FRAGMENT_LIGHT_SRC, { file: 'examples/saltline/src/sky.ts', lines: '147-185', title: 'SKY_FRAGMENT · 云层光照、地平线以下与色调映射' })}
+${T.code(SKY_COLOR_SRC, { file: 'examples/saltline/src/sky.ts', lines: '94-104', title: 'SKY_COLOR_GLSL' })}
+${T.code(SKY_FRAGMENT_CLEAR_SRC, { file: 'examples/saltline/src/sky.ts', lines: '116-148', title: 'SKY_FRAGMENT · 晴空与云层' })}
+${T.code(SKY_FRAGMENT_LIGHT_SRC, { file: 'examples/saltline/src/sky.ts', lines: '150-189', title: 'SKY_FRAGMENT · 云层光照、地平线以下与色调映射' })}
 
 <div class="demo">
 <div class="demo-head"><span class="demo-tag">实时</span><h3>程序化天空：太阳、云层与风动</h3><span class="demo-hint">WebGL · GLSL ES 1.00</span></div>
@@ -1691,16 +1854,16 @@ ${T.shaderTabs({
   note: '<strong>阅读提示：</strong>为便于新手阅读，三个标签页只保留核心函数，省略的重复代码用 <code>// ...</code> 标出；完整源码见 <code>examples/saltline/src/sky.ts</code>。<br>' +
     '<strong>实时演示：</strong>使用 GLSL ES 1.00（WebGL1 / WebGL2 通用），所以同一套代码在两种上下文里都能编译。<br>' +
     '<strong>WebGL1 回退：</strong>天空着色器只用到一张 256×256 的 2D 纹理、标准数学函数和常量边界的 <code>for</code> 循环，因此可以完整翻译到 GLSL ES 1.00：<code>texture()</code> → <code>texture2D()</code>，<code>in/out</code> → <code>varying</code>，<code>fragColor</code> → <code>gl_FragColor</code>，并去掉 <code>#version 300 es</code>。256 是 2 的幂，所以 <code>REPEAT</code> + <code>LINEAR</code> 在 WebGL1 上合法。片元着色器用 <code>GL_FRAGMENT_PRECISION_HIGH</code> 判断是否能用 <code>highp</code>，不支持时退回 <code>mediump</code>。<br>' +
-    '<strong>WebGPU 差异：</strong>WGSL 把顶点和片元写在同一个模块里（<code>@vertex</code> / <code>@fragment</code>）；uniform 必须打包进 16 字节对齐的 uniform buffer（<code>@group(0) @binding(0)</code>），纹理和<strong>采样器（sampler，规定纹理如何过滤和寻址）</strong>分开绑定（<code>texture_2d&lt;f32&gt;</code> + <code>sampler</code>）；采样用 <code>textureSampleLevel(..., 0.0)</code> 避免非统一控制流问题；WGSL 的 <code>mat2x2</code> 与 GLSL 的 <code>mat2</code> 一样是列主序，代码里把标量偏移写成 <code>vec2&lt;f32&gt;(17.3)</code> 让类型更显式；NDC z 范围是 [0,1]，但天空用 <code>p.xyww</code> 仍然落在远平面。',
+    '<strong>WebGPU 差异：</strong>WGSL 把顶点和片元写在同一个模块里（<code>@vertex</code> / <code>@fragment</code>）；<code>SKY_WGSL</code> 由 <code>SKY_WGSL_COMMON</code>（<code>sceneWgsl(...)</code> 生成 <code>MaterialUniforms</code>、<code>@group(0) @binding(0) var&lt;uniform&gt; u</code>，并提供 <code>u_view</code> / <code>u_projection</code>）、<code>SKY_VERTEX_WGSL</code> 和 <code>SKY_FRAGMENT_WGSL</code> 拼成；每个 uniform 声明成 <code>vec4&lt;f32&gt;</code> 以满足 16 字节对齐；纹理和<strong>采样器（sampler，规定纹理如何过滤和寻址）</strong>分开绑定（<code>@binding(1) tNoise: texture_2d&lt;f32&gt;</code> + <code>@binding(2) s_tNoise: sampler</code>）；采样用 <code>textureSampleLevel(..., 0.0)</code> 避免非统一控制流问题；WGSL 的 <code>mat2x2</code> 与 GLSL 的 <code>mat2</code> 一样是列主序，代码里把标量偏移写成 <code>vec2&lt;f32&gt;(17.3)</code> 让类型更显式；顶点输出写 <code>vec4&lt;f32&gt;(p.xy, p.w, p.w)</code>（等价于 GLSL 的 <code>p.xyww</code>），WebGPU NDC z 为 [0,1] 时仍落在远平面。',
 })}
 
 <div class="prose">
 <h4>1.4 Uniform 与 skyValues</h4>
-<p>Saltline 把天空的每帧参数集中到 <code>skyValues(time, exposure, tonemap)</code>：时间、曝光、色调映射开关、太阳方向/颜色、地平线/天顶颜色。<strong>uniform</strong> 是着色器里每帧/每材质共享的只读参数（所有像素看到同一个值）。材质 pass 每帧调用它，把返回的对象作为 uniform 值传给 <code>&lt;material&gt;</code>。天空材质本身设置 <code>depthWrite={false}</code>（不写深度）、<code>depthTest={true}</code>（参与深度测试）、<code>cull="back"</code>，位置跟随相机。</p>
+<p>Saltline 把天空的每帧参数集中到 <code>skyValues(time, exposure, tonemap)</code>（<code>sky.ts</code>）：时间、曝光、色调映射开关（默认 <code>tonemap = 1</code>）、<code>uEnv/uFlash/uFlashDir</code>、太阳方向/颜色、地平线/天顶颜色；uniform 名和采样器分别在 <code>SKY_UNIFORMS</code> / <code>SKY_SAMPLERS</code> 里声明。<strong>uniform</strong> 是着色器里每帧/每材质共享的只读参数（所有像素看到同一个值）。材质 pass 每帧调用它，把返回的对象作为 uniform 值传给 <code>&lt;material&gt;</code>。<code>App.tsx</code> 的 <code>&lt;Scene&gt;</code> 把天空材质挂进 canvas：绑定 <code>geometry={SKY_GEOMETRY}</code>、<code>vertex</code>/<code>fragment</code> 与 <code>wgsl={{ module: SKY_WGSL }}</code>，设置 <code>depthWrite={false}</code>（不写深度）、<code>depthTest={true}</code>（参与深度测试）、<code>cull="back"</code>，位置跟随相机（<code>x/y/z</code> 读取 <code>cameraConfig()</code>）。当后处理链启用时，<code>&lt;Post&gt;</code> 把 <code>surfaceEnv.tonemap = 0</code>，此时 <code>skyValues</code> 传入的 <code>uTonemap</code> 为 0，天空输出线性 HDR 交给后处理；否则在着色器里做 ACES + gamma。</p>
 <p><strong>看懂这段代码：</strong>输入是当前时间、曝光和色调映射开关；步骤是①把时间/曝光/开关填进对象，②从全局常量 <code>SUN_LIGHT</code> / <code>SKY_COLORS</code> 取出太阳方向、颜色和天空颜色，③在 <code>&lt;material&gt;</code> 上绑定几何体、顶点/片元着色器、纹理和 <code>values</code> 回调；输出是每帧传给 GPU 的一组 uniform 和一次天空绘制。</p>
 </div>
-${T.code(SKY_VALUES_SRC, { file: 'examples/saltline/src/sky.ts', lines: '204-218', title: 'skyValues' })}
-${T.code(SKY_MOUNT_SRC, { file: 'examples/saltline/src/main.tsx', lines: '200-217', title: '天空材质挂载' })}
+${T.code(SKY_VALUES_SRC, { file: 'examples/saltline/src/sky.ts', lines: '216-230', title: 'skyValues' })}
+${T.code(SKY_MOUNT_SRC, { file: 'examples/saltline/src/App.tsx', lines: '59-77', title: '天空材质挂载' })}
 
 <div class="prose">
 <h3>二、材质系统：从程序化纹理到 PBR 表面</h3>
@@ -1722,6 +1885,8 @@ ${T.code(SKY_MOUNT_SRC, { file: 'examples/saltline/src/main.tsx', lines: '200-21
 <span class="line">V<sub>GGX</sub>(n·l, n·v, α) = 0.5 / ( n·l·√((n·v)²(1−α²)+α²) + n·v·√((n·l)²(1−α²)+α²) )</span>
 <span class="line">F = F<sub>0</sub> + (1 − F<sub>0</sub>) · (1 − h·v)⁵</span>
 <span class="line">L<sub>o</sub> = (diffuse/π + F·V·D) · sunColor · sunIntensity · (n·l) · shadow</span>
+<span class="line">环境光（IBL）：split-sum，envDiffuse = diffuse · (1 − max(totalScattering)) · irradiance</span>
+<span class="line">envSpec = envSpecRad · F<sub>ss</sub>E<sub>ss</sub> + multiScatter · envDiffRad，F<sub>ss</sub>E<sub>ss</sub> = F<sub>0</sub>·fab.x + fab.y（dfgApprox）</span>
 </div>
 <p>颜色空间也很关键：纹理和十六进制颜色通常是 <strong>sRGB</strong>（standard RGB，带 gamma 曲线的标准颜色空间），光照计算必须在<strong>线性空间</strong>（亮度数值和实际光强成正比）进行，最后再做<strong>色调映射（tone mapping，把 HDR 的高亮度压回 0..1 显示范围，如 ACES）</strong>和 sRGB/gamma 编码。ACES 是电影工业常用的色调映射曲线，能把很亮的高光柔和地压到白色而不是直接截断。</p>
 <div class="formula">
@@ -1743,23 +1908,23 @@ ${T.code(SKY_MOUNT_SRC, { file: 'examples/saltline/src/main.tsx', lines: '200-21
 <span class="line">n = normalize(−g<sub>x</sub>·s<sub>x</sub>， −g<sub>y</sub>·s<sub>y</sub>， 1)</span>
 <span class="line">编码：n<sub>rgb</sub> = 0.5·n + 0.5</span>
 </div>
-<p><strong>Saltline 的实现：</strong><code>surface-shaders.ts</code> 里 27 个 <code>surf(vec2 uv)</code> 函数（asphalt、concrete、brick、metal、rust、wood、water…）共享一个 <code>SURFACE_PRELUDE</code>：<strong>PCG</strong>（Permuted Congruential Generator，一种快速伪随机数哈希）<code>pcg3</code>、梯度噪声 <code>gn</code>、fBm、<strong>Voronoi</strong>（细胞噪声，用来生成裂纹、石子等细胞状图案）<code>vor</code>、划痕 <code>scr</code>、锈迹 <code>rustMask</code>、掉漆 <code>paintDmg</code>，以及统一的 <code>emit()</code> 输出。每个函数通过 <code>emit(albedo, alpha, height, ao, roughness, metallic)</code> 写三个附件：</p>
+<p><strong>Saltline 的实现：</strong>所有 <code>surf(vec2 uv)</code> 函数和 <code>SURFACE_PRELUDE</code> 都在 <code>materials/bake.ts</code> 里（<code>SURFACE_FNS</code> 共 27 个：asphalt、concrete、brick、epoxy、paint、hazard、metal、rust、wood、water…）共享一个 <code>SURFACE_PRELUDE</code>：<strong>PCG</strong>（Permuted Congruential Generator，一种快速伪随机数哈希）<code>pcg3</code>、梯度噪声 <code>gn</code>、fBm、<strong>Voronoi</strong>（细胞噪声，用来生成裂纹、石子等细胞状图案）<code>vor</code>、划痕 <code>scr</code>、锈迹 <code>rustMask</code>、掉漆 <code>paintDmg</code>，以及统一的 <code>emit()</code> 输出。每个函数通过 <code>emit(albedo, alpha, height, ao, roughness, metallic)</code> 写三个附件：</p>
 <ul>
 <li><code>o0</code>：albedo 的 <strong>sqrt 编码</strong>（<code>sqrt(clamp(c,0,1))</code>，把颜色开平方后存进 8 位纹理，解码时再平方，暗部精度更高）+ alpha；着色器里用 <code>pow(tex, 2.0)</code> 解码。</li>
 <li><code>o1</code>：ORM 打包（R = AO，G = roughness，B = metallic）。</li>
 <li><code>o2</code>：height 的 <strong>16 位拆分</strong>（R = 高字节，G = 低字节），避免 8 位高度导致法线出现阶梯。</li>
 </ul>
-<p><code>bake.ts</code> 用一个离屏 WebGL2 上下文创建 3 个 <code>RGBA8</code>（每通道 8 位、共 32 位的颜色格式）颜色附件（<code>drawBuffers</code>：指定一次绘制写入哪些颜色附件），画一次全屏四边形，<code>readPixels</code>（把 GPU 帧缓冲读回 CPU 内存）读回三个附件，再用 <code>normalFromHeight</code> 生成法线贴图。结果按 set 名缓存：一个关卡用 10 种材质只烘焙 10 套，而不是 29 套。</p>
+<p><code>bake.ts</code> 用一个离屏 WebGL2 上下文创建 3 个 <code>RGBA8</code>（每通道 8 位、共 32 位的颜色格式）颜色附件（<code>drawBuffers</code>：指定一次绘制写入哪些颜色附件），画一次全屏四边形，<code>readPixels</code>（把 GPU 帧缓冲读回 CPU 内存）读回三个附件，再用 <code>normalFromHeight</code> 生成法线贴图。结果按 set 名缓存（<code>cache</code>）：<code>SET_DEFS</code> 29 个纹理集对应 <code>MATERIALS</code> 48 个材质，多个材质共享同一个 set（例如不同颜色的 concrete 变体）只烘焙一次；<code>setBakeResolution</code> 控制烘焙尺寸（<code>?tex=</code> 或画质预设的 <code>tex</code>），<code>hero</code> 集在请求分辨率 ≥ 2048 时提升到 2048。</p>
 <p><strong>看懂这段代码：</strong><code>SURFACE_PRELUDE</code> 的输入是 <code>uv</code> 和种子，步骤是哈希 → 梯度噪声 → fBm → 用 <code>emit</code> 把结果写进三个附件；<code>concrete</code> 的输入是 <code>uv</code>，步骤是叠加 5 层 fBm、Voronoi 气孔/裂纹/石子、接缝和污渍，输出是 <code>emit(albedo, alpha, height, ao, roughness, metallic)</code>。</p>
 </div>
-${T.code(PRELUDE_SRC, { file: 'examples/saltline/src/materials/surface-shaders.ts', lines: '13 (formatted)', title: 'SURFACE_PRELUDE · 哈希、噪声与 emit' })}
-${T.code(CONCRETE_SRC, { file: 'examples/saltline/src/materials/surface-shaders.ts', lines: '19 (formatted)', title: 'SURFACE_FNS.concrete' })}
+${T.code(PRELUDE_SRC, { file: 'examples/saltline/src/materials/bake.ts', lines: '272 (formatted)', title: 'SURFACE_PRELUDE · 哈希、噪声与 emit' })}
+${T.code(CONCRETE_SRC, { file: 'examples/saltline/src/materials/bake.ts', lines: '280 (formatted)', title: 'SURFACE_FNS.concrete' })}
 <div class="prose">
 <p><strong>看懂这段代码：</strong><code>createTargets</code> 的输入是 WebGL2 上下文和尺寸，步骤是创建帧缓冲 + 3 张 <code>RGBA8</code> 纹理并挂到 <code>COLOR_ATTACHMENT0/1/2</code>，输出是 <code>{ framebuffer, textures }</code>；<code>normalFromHeight</code> 的输入是高度字节数组和尺寸，步骤是对每个像素取左右/上下/四角邻居做有限差分得到梯度，再归一化成法线并编码到 0..255，输出是法线贴图字节数组；<code>bakeSurfaceSet</code> 的输入是材质集名字，步骤是查缓存 → 编译 <code>surf</code> 着色器 → 画全屏四边形 → <code>readPixels</code> 读回三个附件 → 生成法线 → 打包缓存，输出是 <code>SurfaceSet</code>。</p>
 </div>
-${T.code(BAKE_TARGETS_SRC, { file: 'examples/saltline/src/materials/bake.ts', lines: '97-118', title: 'createTargets · MRT 三附件' })}
-${T.code(NORMAL_FROM_HEIGHT_SRC, { file: 'examples/saltline/src/materials/bake.ts', lines: '129-169', title: 'normalFromHeight' })}
-${T.code(BAKE_SET_SRC, { file: 'examples/saltline/src/materials/bake.ts', lines: '178-237', title: 'bakeSurfaceSet' })}
+${T.code(BAKE_TARGETS_SRC, { file: 'examples/saltline/src/materials/bake.ts', lines: '103-124', title: 'createTargets · MRT 三附件' })}
+${T.code(NORMAL_FROM_HEIGHT_SRC, { file: 'examples/saltline/src/materials/bake.ts', lines: '135-176', title: 'normalFromHeight' })}
+${T.code(BAKE_SET_SRC, { file: 'examples/saltline/src/materials/bake.ts', lines: '185-244', title: 'bakeSurfaceSet' })}
 
 <div class="demo">
 <div class="demo-head"><span class="demo-tag">分步</span><h3>烘焙 MRT 分步：surf(uv) → 三附件 → 读回 → 法线 → SurfaceSet</h3><span class="demo-hint">Canvas2D · 可单步 / 自动播放</span></div>
@@ -1784,12 +1949,14 @@ ${T.code(BAKE_SET_SRC, { file: 'examples/saltline/src/materials/bake.ts', lines:
 <span class="line">T = normalize(dp1·du2.y − dp2·du1.y)，&nbsp; B = normalize(N × T)，&nbsp; T = B × N</span>
 <span class="line">N′ = normalize(T·n<sub>x</sub> + B·n<sub>y</sub> + N·n<sub>z</sub>)</span>
 </div>
-<p><strong>Saltline 的实现：</strong><code>surface-shader.ts</code> 的片元着色器是 GLSL ES 3.00，包含：</p>
+<p><strong>Saltline 的实现：</strong><code>surface-shader.ts</code> 的片元着色器是 GLSL ES 3.00（另有 <code>SURFACE_*_WGSL</code> 孪生模块），包含：</p>
 <ul>
 <li><strong>三平面投影（triplanar）</strong>：对展示球等没有合适 UV 的几何体，按物体空间法线的 6 次幂权重混合三个投影平面（<code>q.zy</code>、<code>q.xz</code>、<code>q.xy</code>），避免接缝。</li>
-<li><strong>湿润（wetness）</strong>：朝上的面（<code>Nw.y</code> 大）更容易湿；<code>wetK</code> 混合粗糙度、反照率和法线强度，还叠加垂直雨痕、低处积水和雨滴高光（<code>bead</code>）。</li>
+<li><strong>湿润（wetness）</strong>：朝上的面（<code>Nw.y</code> 大）更容易湿；<code>wetK</code> 混合粗糙度、反照率和法线强度，还叠加垂直雨痕、低处积水和雨滴高光（<code>bead</code>）；<code>u_fx</code> 打开宏变化（<code>u_macro</code>）。</li>
 <li><strong>色调模式（tintMode）</strong>：0 = 纹理原色（乘 tint，染色），1 = 叠加 tint，2 = 风化 tint；alpha cut（透明度裁剪：alpha 低于阈值就丢弃像素）由单独的 <code>u_alphaCut</code> 控制（带 <strong>LOD</strong>，Level of Detail，细节层级，的抖动淡出）。</li>
-<li><strong>解析天空环境光</strong>：没有 <strong>PMREM</strong>（Prefiltered Mipmapped Radiance Environment Map，预过滤环境贴图），用 <code>skySharp</code> 解析天空 + <code>envIrradiance</code> 拟合 + <code>dfgApprox</code> 近似 <strong>IBL</strong>（Image-Based Lighting，基于图像的环境光照）。</li>
+<li><strong>顶点颜色变体</strong>：<code>SURFACE_VERTEX_COLOR/COLOR4</code> 与 <code>SURFACE_FRAGMENT_COLOR/COLOR4</code> 在 tint 之后乘以 <code>a_color</code>（对应 three.js <code>vertexColors: true</code>），几何体带颜色时由 <code>Surface</code> 自动选择。</li>
+<li><strong>阴影与解析天空环境光</strong>：直接光乘 <code>sceneShadowN</code>（<code>post/shadows.ts</code> 的 PCSS 阴影）；没有 <strong>PMREM</strong>（Prefiltered Mipmapped Radiance Environment Map，预过滤环境贴图），用 <code>skySharp</code> 解析天空 + <code>envIrradiance</code> 拟合 + <code>envSpecRadiance</code> + <code>dfgApprox</code> 近似 <strong>IBL</strong>（Image-Based Lighting，基于图像的环境光照），最后可叠加雾 <code>u_useFog/u_fogDensity/u_fogColor</code>。</li>
+<li><strong>输出</strong>：<code>u_tonemap</code> 开启时在着色器里做 ACES + gamma；关闭时输出线性 HDR（<code>u_srgbOut</code> 可选只做 gamma），交给 <code>&lt;Post&gt;</code>。</li>
 </ul>
 <div class="formula">
 <span class="line">wetK = wet · expo · mix(雨痕, 朝上, up)</span>
@@ -1797,12 +1964,12 @@ ${T.code(BAKE_SET_SRC, { file: 'examples/saltline/src/materials/bake.ts', lines:
 <span class="line">albedo′ = albedo · (1 − wetP.x · wetK)</span>
 <span class="line">normalScale′ = normalScale · (1 − 0.45 · wetK · up)</span>
 </div>
-<p><strong>看懂这段代码：</strong>输入是 <code>uv</code>、物体/世界法线、世界位置和四张纹理；步骤是①三平面投影或普通 UV 采样 albedo/ORM/normal，②解码 sqrt 编码的 albedo，③用 <code>dFdx/dFdy</code> 构造 TBN 并应用法线贴图，④按湿润度 <code>wetK</code> 调暗 albedo、降低粗糙度、压平法线，⑤用 GGX + Smith + Schlick 算直接光，⑥加环境光并做 ACES + gamma；输出是最终像素颜色。</p>
+<p><strong>看懂这段代码：</strong>输入是 <code>uv</code>、物体/世界法线、世界位置和四张纹理（albedo/ORM/normal/noise）；步骤是①三平面投影或普通 UV 采样 albedo/ORM/normal，②解码 sqrt 编码的 albedo，③用 <code>dFdx/dFdy</code> 构造 TBN 并应用法线贴图，④按湿润度 <code>wetK</code> 调暗 albedo、降低粗糙度、压平法线，⑤用 GGX + Smith + Schlick 算直接光并乘 PCSS 阴影，⑥叠加 split-sum 解析天空环境光与雾，⑦按 <code>u_tonemap</code> 做 ACES + gamma 或输出线性 HDR；输出是最终像素颜色。</p>
 </div>
-${T.code(TRIPLANAR_SRC, { file: 'examples/saltline/src/materials/surface-shader.ts', lines: '248-269', title: '三平面投影与 albedo 解码' })}
-${T.code(WETNESS_SRC, { file: 'examples/saltline/src/materials/surface-shader.ts', lines: '294-311', title: '湿润 wetK' })}
-${T.code(NORMAL_MAP_SRC, { file: 'examples/saltline/src/materials/surface-shader.ts', lines: '354-367', title: '屏幕导数 TBN 法线映射' })}
-${T.code(PBR_SRC, { file: 'examples/saltline/src/materials/surface-shader.ts', lines: '388-403', title: 'PBR 直接光' })}
+${T.code(TRIPLANAR_SRC, { file: 'examples/saltline/src/materials/surface-shader.ts', lines: '251-274', title: '三平面投影与 albedo 解码' })}
+${T.code(WETNESS_SRC, { file: 'examples/saltline/src/materials/surface-shader.ts', lines: '299-316', title: '湿润 wetK' })}
+${T.code(NORMAL_MAP_SRC, { file: 'examples/saltline/src/materials/surface-shader.ts', lines: '361-373', title: '屏幕导数 TBN 法线映射' })}
+${T.code(PBR_SRC, { file: 'examples/saltline/src/materials/surface-shader.ts', lines: '395-410', title: 'PBR 直接光' })}
 
 <div class="demo">
 <div class="demo-head"><span class="demo-tag">拆解</span><h3>材质通道与烘焙：Base Color / ORM / Normal / Height / Roughness / Lit</h3><span class="demo-hint">Canvas2D 示意 · 程序化混凝土</span></div>
@@ -1841,20 +2008,20 @@ ${T.shaderTabs({
   note: '<strong>阅读提示：</strong>为便于新手阅读，三个标签页只保留核心函数，省略的重复代码用 <code>// ...</code> 标出；完整源码见 <code>examples/saltline/src/materials/surface-shader.ts</code>。<br>' +
     '<strong>实时演示：</strong>材质通道演示用 Canvas2D 在 CPU 上计算，方便逐通道观察；真正的 GPU 版本见上面的三个标签页。<br>' +
     '<strong>WebGL1 回退：</strong>运行时表面着色器可以翻译到 GLSL ES 1.00：<code>texture()</code> → <code>texture2D()</code>，<code>in/out</code> → <code>varying</code>，<code>fragColor</code> → <code>gl_FragColor</code>；<code>dFdx/dFdy</code> 需要 <code>GL_OES_standard_derivatives</code> 扩展（<code>#extension</code> 声明），不支持时退回 <code>N = normalize(vNormal)</code> 跳过法线贴图。但 <strong>烘焙 Pass 无法在 WebGL1 核心规范里表达</strong>：它需要 MRT（<code>drawBuffers</code>，WebGL2 原生）和 <code>pcg3</code> 的整数位运算（GLSL ES 1.00 没有整数位运算），所以 WebGL1 的替代方案是 CPU/Canvas2D 烘焙或预生成纹理。<br>' +
-    '<strong>WebGPU 差异：</strong>WGSL 用 <code>dpdx/dpdy</code> 代替 <code>dFdx/dFdy</code>；纹理和采样器分开绑定，采样用 <code>textureSampleLevel(..., 0.0)</code>；uniform 打包进 16 字节对齐的结构体；代码里把 ACES 的标量偏移写成 <code>vec3&lt;f32&gt;(b)</code> 让类型更显式；WebGPU 的 NDC z 是 [0,1]，但本片元着色器不写深度。',
+    '<strong>WebGPU 差异：</strong>WGSL 用 <code>dpdx/dpdy</code> 代替 <code>dFdx/dFdy</code>，但 WebGPU 的 <code>dpdy</code> 方向与 GL 的 <code>dFdy</code> 相反（片元 y 向下），所以代码里取 <code>-dpdy</code> 才与 GLSL 的 TBN 一致；uniform 通过 <code>sceneWgsl(...)</code> 打包进 16 字节对齐的 <code>MaterialUniforms</code>（<code>u_tint</code>、<code>u_roughness</code> 等全部扩成 <code>vec4&lt;f32&gt;</code>），纹理和采样器分开绑定（<code>tAlbedo</code> / <code>s_tAlbedo</code> … 以及 4 个采样器之后的阴影绑定）；采样用 <code>textureSampleLevel(..., 0.0)</code>；<code>sceneShadowN</code> 在 <code>dpdx/dpdy</code> 需要统一控制流，因此放在 alpha-cut <code>discard</code> 之前采样；代码里把 ACES 的标量偏移写成 <code>vec3&lt;f32&gt;(b)</code> 让类型更显式；顶点颜色变体有各自的 WGSL 模块（<code>SURFACE_WGSL_COLOR/COLOR4</code>）。',
 })}
 
 <div class="prose">
 <h4>2.4 材质目录与 Surface 组件</h4>
 <p><strong>通用做法：</strong>引擎通常把材质定义成数据（catalog）：纹理集、tint、roughness/metalness 缩放、湿润参数、宏变化参数等；组件根据材质名解析出 spec，再提交绘制。</p>
-<p><strong>Saltline 的实现：</strong><code>catalog.ts</code> 有两层：<code>SET_DEFS</code> 定义纹理集（<code>fn</code> 对应 <code>SURFACE_FNS</code> 的函数名、<code>size</code> 烘焙分辨率比例、<code>tile</code> 世界空间平铺尺寸、<code>bump</code> 法线强度、<code>p</code> 参数、<code>seed</code>），<code>MATERIALS</code> 定义命名材质（<code>set</code>、<code>tint</code> 模式、<code>color</code>、<code>rough</code>、<code>metal</code>、<code>wet</code>、<code>macro</code>、<code>nrm</code>）。<code>getMaterial(name)</code> 解析并缓存 <code>MaterialSpec</code>，把 sRGB 十六进制颜色转成线性 tint；<code>surfaceValues()</code> 每帧生成 uniform 值；<code>surfaceTextures()</code> 返回 albedo/ORM/normal/noise 四张纹理。</p>
-<p><code>&lt;Surface&gt;</code> 组件（<code>materials/surface.tsx</code>）把几何体、材质 spec、顶点颜色变体、triplanar 开关组合成一个 <code>&lt;material&gt;</code> 节点。几何体带 <code>vertexColors</code> 时，它选择带 <code>a_color</code> 的着色器变体，在 tint 之后把 albedo 乘以顶点颜色（线性空间），对应 three.js 的 <code>vertexColors: true</code>。</p>
-<p><strong>看懂这段代码：</strong><code>MaterialDef</code> 是材质数据的形状（纹理集、tint 模式、颜色、粗糙度/金属度缩放、湿润/宏变化参数、法线强度）；<code>MATERIALS.concrete</code> 是一份具体数据；<code>getMaterial</code> 的输入是材质名，步骤是查缓存 → 找不到就用 fallback → 烘焙纹理集 → 把 sRGB 颜色转成线性 tint → 组装 <code>MaterialSpec</code> 并缓存，输出是可直接提交给渲染器的 spec；<code>Surface</code> 组件的输入是几何体 + 材质名/spec，步骤是解析 spec、选择着色器变体、准备 uniform/纹理，输出是一个 <code>&lt;material&gt;</code> 节点。</p>
+<p><strong>Saltline 的实现：</strong><code>materials/catalog.ts</code> 有两层：<code>SET_DEFS</code>（29 个）定义纹理集（<code>shader</code> 对应 <code>SURFACE_FNS</code> 的函数名、<code>size</code> 烘焙分辨率比例、<code>tile</code> 世界空间平铺尺寸、<code>bump</code> 法线强度、<code>params</code> 打包进 <code>uP</code>、<code>seed</code>、<code>hero</code>），<code>MATERIALS</code>（48 个）定义命名材质（<code>set</code>、<code>tint</code> 模式、<code>color</code>、<code>rough</code>、<code>metal</code>、<code>wet</code>、<code>macro</code>、<code>nrm</code>、可选的 <code>transparent</code> / <code>alphaCut</code> / <code>side</code>）。<code>getMaterial(name)</code> 解析并缓存 <code>MaterialSpec</code>，未知名字告警并回退 <code>FALLBACK_MATERIAL</code>，把 sRGB 十六进制颜色转成线性 tint（<code>srgbToLinear</code>）；<code>surfaceValues()</code> 每帧生成 uniform 值（含 <code>u_env*</code> / <code>u_exposure</code> / <code>u_tonemap</code> 等，来自可变的 <code>surfaceEnv</code>）；<code>surfaceTextures()</code> 返回 albedo/ORM/normal/noise 四张纹理，按 <code>SURFACE_SAMPLERS</code> 顺序。</p>
+<p><code>&lt;Surface&gt;</code> 组件（<code>materials/surface.tsx</code>）把几何体、材质 spec、顶点颜色变体、triplanar 开关组合成一个 <code>&lt;material&gt;</code> 节点，并同时传入 GLSL 与 <code>wgsl</code> 模块。几何体带 <code>vertexColors</code> 时，它选择带 <code>a_color</code> 的着色器变体（vec3 或 vec4），在 tint 之后把 albedo 乘以顶点颜色（线性空间），对应 three.js 的 <code>vertexColors: true</code>。<code>SurfaceProps</code> 还可设 <code>triplanar</code>、<code>castShadow</code>、<code>vertexColors: false</code>；几何体会经 <code>triangulateSurface</code> 转成非索引三角形并缓存。</p>
+<p><strong>看懂这段代码：</strong><code>MaterialDef</code> 是材质数据的形状（纹理集、tint 模式、颜色、粗糙度/金属度缩放、湿润/宏变化参数、法线强度）；<code>MATERIALS.concrete</code> 是一份具体数据；<code>getMaterial</code> 的输入是材质名，步骤是查缓存 → 找不到就用 fallback → 烘焙纹理集 → 把 sRGB 颜色转成线性 tint → 组装 <code>MaterialSpec</code> 并缓存，输出是可直接提交给渲染器的 spec；<code>Surface</code> 组件的输入是几何体 + 材质名/spec，步骤是三角化几何体、解析 spec、选择着色器变体、准备 uniform/纹理，输出是一个 <code>&lt;material&gt;</code> 节点。</p>
 </div>
-${T.code(MATERIAL_DEF_SRC, { file: 'examples/saltline/src/materials/catalog.ts', lines: '23-38', title: 'MaterialDef' })}
-${T.code(CONCRETE_MAT_SRC, { file: 'examples/saltline/src/materials/catalog.ts', lines: '265-284 (formatted)', title: 'MATERIALS.concrete' })}
-${T.code(GET_MATERIAL_SRC, { file: 'examples/saltline/src/materials/index.ts', lines: '143-173', title: 'getMaterial' })}
-${T.code(SURFACE_COMPONENT_SRC, { file: 'examples/saltline/src/materials/surface.tsx', lines: '94-140 (trimmed)', title: 'Surface 组件' })}
+${T.code(MATERIAL_DEF_SRC, { file: 'examples/saltline/src/materials/catalog.ts', lines: '25-40', title: 'MaterialDef' })}
+${T.code(CONCRETE_MAT_SRC, { file: 'examples/saltline/src/materials/catalog.ts', lines: '269-288 (formatted)', title: 'MATERIALS.concrete' })}
+${T.code(GET_MATERIAL_SRC, { file: 'examples/saltline/src/materials/index.ts', lines: '154-184', title: 'getMaterial' })}
+${T.code(SURFACE_COMPONENT_SRC, { file: 'examples/saltline/src/materials/surface.tsx', lines: '101-149', title: 'Surface 组件' })}
 
 <div class="prose">
 <h4>2.5 贴花：把一张图“贴”到表面上</h4>
@@ -1865,13 +2032,13 @@ ${T.code(SURFACE_COMPONENT_SRC, { file: 'examples/saltline/src/materials/surface
 <li><strong>深度状态</strong>：<code>depthTest = true</code>（被墙挡住的部分要隐藏），<code>depthWrite = false</code>（透明像素不写深度，避免遮挡后面的透明物体），<code>cull = none</code>（两面都可见）。</li>
 <li><strong>UV 方向</strong>：Canvas 2D 的像素行从上到下，而 WebGL 纹理坐标 v=0 在底部；Saltline 在 <code>decalPlane</code> 里把 v 翻转，保证贴花正立。</li>
 </ul>
-<p><strong>Saltline 的实现：</strong><code>decals.ts</code> 用离屏 Canvas 2D 程序化绘制 22 种内置贴花（警示标志、箭头、logo、污渍、弹孔、裂缝…），再用 <code>destination-out</code>（Canvas 合成模式：用新图形擦除已有像素的 alpha）的 <code>distress()</code> 做磨损（随机斑点、划痕、污渍）；<code>label()</code> 绘制模板字标签，<code>number()</code> 从数字图集裁出单个数字。结果缓存为 <code>DecalTexture</code>（bitmap + aspect + rough/metal/opacity）。<code>decal-surface.tsx</code> 的 <code>&lt;Decal&gt;</code> 用一个小型 GLSL ES 3.00 着色器（与表面着色器相同的太阳 + 解析天空环境 + ACES）绘制一个 XY 平面四边形，默认朝 +Z，通过 <code>rotationX/Y/Z</code> 摆放。</p>
-<p><strong>看懂这段代码：</strong><code>decalPlane</code> 的输入是宽高，步骤是生成两个三角形（6 个顶点）并翻转 v 坐标，输出是平面几何体；<code>Decal</code> 组件把几何体、贴花纹理和混合/深度状态组合成 <code>&lt;material&gt;</code>；<code>DECAL_FRAGMENT</code> 的输入是贴花纹理和光照参数，步骤是采样 → <code>discard</code>（片元着色器丢弃该像素，不写入颜色/深度）透明像素 → 计算 PBR → ACES，输出带 alpha 的颜色；<code>distress</code> 的输入是 Canvas 上下文、尺寸、磨损量和随机数，步骤是用 <code>destination-out</code> 随机擦除斑点/划痕，输出是带磨损的贴花图。</p>
+<p><strong>Saltline 的实现：</strong><code>decals.ts</code> 用离屏 Canvas 2D 程序化绘制 22 种内置贴花（警示标志、箭头、logo、污渍、弹孔、裂缝…），再用 <code>destination-out</code>（Canvas 合成模式：用新图形擦除已有像素的 alpha）的 <code>distress()</code> 做磨损（随机斑点、划痕、污渍）；<code>label()</code> 按预计算的字宽表绘制模板字标签（字体加载完成后可重建），<code>number()</code> 从数字图集裁出单个数字；<code>buildLabelAtlas</code>/<code>refreshLabelAtlas</code> 把所有标签打包成图集供 <code>DecalBatch</code> 批量绘制。结果缓存为 <code>DecalTexture</code>（bitmap + aspect + rough/metal/opacity），<code>decalBitmap()</code> 返回 <code>RawPixelSource</code>。<code>decal-surface.tsx</code> 的 <code>&lt;Decal&gt;</code> 用一个小型 GLSL ES 3.00 着色器（与表面着色器相同的太阳 + 解析天空 IBL + PCSS 阴影 + ACES）绘制一个 XY 平面四边形，默认朝 +Z，通过 <code>rotationX/Y/Z</code> 摆放，并同时提供 WGSL 模块 <code>DECAL_WGSL</code>；同文件还有 <code>DecalBatch</code> 合并关卡里的批量贴花。</p>
+<p><strong>看懂这段代码：</strong><code>decalPlane</code> 的输入是宽高，步骤是生成两个三角形（6 个顶点）并翻转 v 坐标，输出是平面几何体；<code>Decal</code> 组件把几何体、贴花纹理、混合/深度状态以及 GLSL/WGSL 着色器组合成 <code>&lt;material&gt;</code>；<code>DECAL_FRAGMENT</code> 的输入是贴花纹理和光照参数，步骤是采样 → <code>discard</code>（片元着色器丢弃该像素，不写入颜色/深度）透明像素 → 计算 PBR + 环境光 IBL + 阴影 → 按 <code>u_tonemap</code> 做 ACES，输出带 alpha 的颜色；<code>distress</code> 的输入是 Canvas 上下文、尺寸、磨损量和随机数，步骤是用 <code>destination-out</code> 随机擦除斑点/划痕，输出是带磨损的贴花图。</p>
 </div>
-${T.code(DECAL_PLANE_SRC, { file: 'examples/saltline/src/materials/decal-surface.tsx', lines: '269-292', title: 'decalPlane · UV 翻转' })}
-${T.code(DECAL_COMPONENT_SRC, { file: 'examples/saltline/src/materials/decal-surface.tsx', lines: '313-348 (trimmed)', title: 'Decal 组件' })}
-${T.code(DECAL_FRAGMENT_SRC, { file: 'examples/saltline/src/materials/decal-surface.tsx', lines: '180-229 (trimmed)', title: 'DECAL_FRAGMENT · alpha 与 discard' })}
-${T.code(DISTRESS_SRC, { file: 'examples/saltline/src/materials/decals.ts', lines: '113-130 (trimmed)', title: 'distress · destination-out 磨损' })}
+${T.code(DECAL_PLANE_SRC, { file: 'examples/saltline/src/materials/decal-surface.tsx', lines: '474-497', title: 'decalPlane · UV 翻转' })}
+${T.code(DECAL_COMPONENT_SRC, { file: 'examples/saltline/src/materials/decal-surface.tsx', lines: '519-555', title: 'Decal 组件' })}
+${T.code(DECAL_FRAGMENT_SRC, { file: 'examples/saltline/src/materials/decal-surface.tsx', lines: '181-230', title: 'DECAL_FRAGMENT · alpha、discard 与环境光' })}
+${T.code(DISTRESS_SRC, { file: 'examples/saltline/src/materials/decals.ts', lines: '129-175', title: 'distress · destination-out 磨损' })}
 
 <div class="diagram">${decalDiagram()}
 <div class="diagram-caption">贴花：沿法线偏移 ε 避免 z-fighting；alpha 混合 + depthTest true + depthWrite false + cull none</div></div>
@@ -1910,16 +2077,16 @@ ${T.code(DISTRESS_SRC, { file: 'examples/saltline/src/materials/decals.ts', line
 <div class="card"><div class="card-tag">Z-fighting</div><h4>深度冲突</h4><p>两个面共面时深度值相同，像素在两者之间闪烁。贴花偏移 ε 就是为了避开它。</p></div>
 <div class="card"><div class="card-tag">Discard</div><h4>丢弃片元</h4><p>片元着色器里直接放弃当前像素，不写颜色也不写深度，常用于贴花的透明区域。</p></div>
 <div class="card"><div class="card-tag">PCG / Voronoi</div><h4>哈希与细胞噪声</h4><p>PCG 是快速伪随机数哈希；Voronoi 按最近格点划分细胞，用来生成裂纹、石子、气孔。</p></div>
-<div class="card"><div class="card-tag">IBL / PMREM</div><h4>环境光照</h4><p>IBL 用环境图照亮物体；PMREM 是预过滤的环境贴图。Saltline 用解析天空函数近似，省掉贴图。</p></div>
+<div class="card"><div class="card-tag">IBL / PMREM</div><h4>环境光照</h4><p>IBL 用环境图照亮物体；PMREM 是预过滤的环境贴图。Saltline 不贴图，用解析天空 <code>skySharp</code> + 辐照度拟合 + split-sum <code>dfgApprox</code> 近似。</p></div>
 </div>
 
 <div class="summary"><h4>本章要点</h4><ul>
-<li>程序化天空 = 方向重建 + 渐变 + 噪声云 + 太阳光晕；Saltline 用 2×2×2 盒子、256×256 噪声纹理、fBm 域扭曲云层和 GLSL ES 3.00 片元着色器。</li>
+<li>程序化天空 = 方向重建 + 渐变 + 噪声云 + 太阳光晕；Saltline 用 2×2×2 盒子、256×256 噪声纹理、fBm 域扭曲云层，GLSL ES 3.00 与 WGSL（<code>SKY_WGSL</code>，经 <code>sceneWgsl</code> 打包 uniform）双实现。</li>
 <li>云层投影：q = d.xz / (d.y + 0.10) ⊙ (0.62, 0.95)；分母加 0.10 避免地平线奇点。</li>
-<li>PBR 金属度-粗糙度：F0 = mix(0.04, albedo, metallic)，GGX D + Smith V + Schlick F；ORM 打包 R=AO/G=Rough/B=Metal。</li>
-<li>烘焙：全屏四边形 + MRT 写 albedo/ORM/height，readPixels 读回，normalFromHeight 用有限差分生成法线；albedo 用 sqrt 编码、height 用 16 位拆分。</li>
-<li>表面着色器：三平面投影、屏幕导数 TBN、湿润（粗糙度/反照率/法线）、tint 模式、解析天空环境光。</li>
-<li>贴花：沿法线偏移 ε 避免 z-fighting；alpha 混合 + depthTest true + depthWrite false + cull none；Canvas 2D 程序化绘制 + distress 磨损。</li>
+<li>PBR 金属度-粗糙度：F0 = mix(0.04, albedo, metallic)，GGX D + Smith V + Schlick F + PCSS 阴影；ORM 打包 R=AO/G=Rough/B=Metal；环境光用解析天空 split-sum DFG + multiscatter 近似 IBL。</li>
+<li>烘焙（<code>bake.ts</code>）：全屏四边形 + MRT 写 albedo/ORM/height，readPixels 读回，normalFromHeight 用有限差分生成法线；albedo 用 sqrt 编码、height 用 16 位拆分；48 个材质共享 29 个纹理集，按 set 缓存一次。</li>
+<li>表面着色器（<code>surface-shader.ts</code>）：三平面投影、屏幕导数 TBN、湿润（粗糙度/反照率/法线/雨滴）、tint 模式、宏变化、<code>u_alphaCut</code> LOD、顶点颜色变体、解析天空 IBL、阴影、雾与可切换的 ACES；WGSL 孪生用 <code>-dpdy</code> 修正 WebGPU 方向。</li>
+<li>贴花（<code>decal-surface.tsx</code>）：沿法线偏移 ε 避免 z-fighting；alpha 混合 + depthTest true + depthWrite false + cull none；Canvas 2D 程序化绘制 22 种贴花 + distress 磨损；GLSL 与 <code>DECAL_WGSL</code> 双实现，<code>DecalBatch</code> 合并批量贴花。</li>
 </ul></div>
 
 `;

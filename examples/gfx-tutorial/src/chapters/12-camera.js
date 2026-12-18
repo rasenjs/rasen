@@ -284,17 +284,17 @@
         '<p><strong>投影矩阵（projection）</strong>：把相机看到的 3D 空间“压”到屏幕能显示的 2D 范围。透视投影像人眼/相机镜头（近大远小），正交投影像工程制图（远近一样大）。</p>' +
         '<p><strong>FOV（Field of View，视场角）</strong>：镜头张开的夹角，越大看到的范围越广、边缘变形越明显。<strong>aspect（宽高比）</strong>：画布宽 ÷ 高，用来防止画面被拉扁。</p>' +
         '<p><strong>视锥体（frustum）</strong>：相机能看到的空间范围，透视时是一个四棱台，正交时是一个长方体；<code>near</code> / <code>far</code> 是它的前后两个切面。</p>' +
-        '<p><strong>裁剪空间（clip space）</strong>：顶点着色器输出的 4D 坐标空间；<strong>NDC（Normalized Device Coordinates，标准化设备坐标）</strong>：GPU 用 <code>xyz / w</code>（透视除法）把裁剪空间压到 <code>[-1, 1]</code> 后的坐标，再映射到屏幕像素。</p>' +
+        '<p><strong>裁剪空间（clip space）</strong>：顶点着色器输出的 4D 坐标空间；<strong>NDC（Normalized Device Coordinates，标准化设备坐标）</strong>：GPU 用 <code>xyz / w</code>（透视除法）把裁剪空间压到标准化范围后的坐标（x、y 在 <code>[-1, 1]</code>，z 的范围因后端而异），再映射到屏幕像素。</p>' +
         '<p><strong>深度测试（depth test）</strong>：每个像素记录一个“离相机多近”的值（深度缓冲 / z-buffer），新片元只有更近才覆盖旧像素，用来决定谁挡住谁。<strong>背面剔除（culling）</strong>：背对相机的三角形直接不画，省性能。</p></div>' +
         '<p>投影有两种基本形式：<strong>透视投影（perspective）</strong>（<code>fov</code>、<code>aspect</code>、<code>near</code>、<code>far</code>）让远处的物体变小，<strong>正交投影（orthographic）</strong>（<code>left/right/bottom/top/near/far</code>）保持平行线平行、物体大小不随距离变化。两者都用 <code>near</code> / <code>far</code> 定义可见深度范围，超出范围的片元会被裁剪。</p>' +
         '<p>投影后的坐标处于<strong>裁剪空间（clip space）</strong>，GPU 做透视除法（<code>xyz / w</code>）得到 <strong>NDC</strong>。这里有一个重要的后端差异：<strong>OpenGL / WebGL 的 NDC z 范围是 <code>[-1, 1]</code></strong>，而 <strong>WebGPU（以及 D3D / Metal）是 <code>[0, 1]</code></strong>。深度测试把片元深度与深度缓冲比较（OpenGL 默认 <code>LESS</code>，也可以设为 <code>LEQUAL</code>），决定谁挡住谁；3D 场景通常开启深度测试，2D 场景通常关闭。</p>' +
-        '<p><strong>gfx 的实现是……</strong>gfx 把相机做成画布上的一个扁平配置 <code>CameraConfig</code>，而不是场景树里的组件。2D 模式下 <code>x / y</code> 表示落在屏幕正中心的世界坐标，<code>zoom</code> 是缩放倍数，可见世界矩形是 <code>[x ± W/(2·zoom)] × [y ± H/(2·zoom)]</code>，再用正交投影映射到 NDC。注意：<strong>“世界原点在画布中心、y 轴向上”是 gfx 的选择，不是 2D 的通用约定</strong>——Canvas 2D 和 DOM 都使用左上角原点、y 轴向下。3D 模式下，给出 <code>target</code> 就切换到 <code>lookAt</code> 视图，再给出 <code>fov</code> 是透视投影，不给 <code>fov</code> 则是正交投影：</p>' +
+        '<p><strong>gfx 的实现是……</strong>gfx 把相机做成画布上的一个扁平配置 <code>CameraConfig</code>，而不是场景树里的组件。2D 模式下 <code>x / y</code> 表示落在屏幕正中心的世界坐标，<code>zoom</code> 是缩放倍数，可见世界矩形是 <code>[x ± W/(2·zoom)] × [y ± H/(2·zoom)]</code>，再用正交投影映射到 NDC；它等价于 Canvas2D 的 <code>translate(W/2,H/2) ∘ scale(Z,-Z) ∘ translate(-x,-y)</code>。注意：<strong>“世界原点在画布中心、y 轴向上”是 gfx 的选择，不是 2D 的通用约定</strong>——Canvas 2D 和 DOM 都使用左上角原点、y 轴向下。3D 使用右手系（+X 向右、+Y 向上、+Z 指向屏幕外、朝向观察者，相机沿 -Z 看），给出 <code>target</code> 就切换到 <code>lookAt</code> 视图，再给出 <code>fov</code> 是透视投影，不给 <code>fov</code> 则是正交投影（可用 <code>left/right/top/bottom</code> 显式给出包围盒，否则按 eye 到 target 的距离推导）：</p>' +
         '<div class="formula">' +
         'fov 存在      → <span class="hl">perspective</span>（透视）<br>' +
         'target 存在   → <span class="hl">orthographic</span>（正交）<br>' +
         '两者都没有    → <span class="hl2">2d</span>（gfx 的 2D 正交相机）' +
         '</div>' +
-        '<p>gfx 的 GL 后端直接使用 WebGL 的 <code>[-1, 1]</code> NDC z 约定；WebGPU 后端目前仍复用同一套 <code>computeCameraMatrix</code> 投影矩阵，尚未把 z 重映射到 <code>[0, 1]</code>（这是 gfx 当前的实现差异，不是标准做法）。gfx 在 <code>setCamera()</code> 里对 lookAt 相机自动开启深度测试（<code>DEPTH_TEST</code>），2D 相机则关闭它。</p>' +
+        '<p>gfx 的 GL 后端直接使用 WebGL 的 <code>[-1, 1]</code> NDC z 约定；WebGPU 后端的主相机仍复用同一套 <code>computeCameraMatrix</code> 投影矩阵，但辅助投影（<code>renderMaterialDrawsTo</code>，例如平面反射预通道）现在会通过 <code>toWebGpuClipProjection</code> 把 z 从 <code>[-1, 1]</code> 重映射到 <code>[0, 1]</code>（<code>gpu/index.ts:408-424</code>）。gfx 在 <code>setCamera()</code> 里用引用计数的 <code>setCameraDepth()</code> 对 lookAt 相机自动开启深度测试（<code>DEPTH_TEST</code>）：进入 3D 时 <code>depthCount++</code>，切回 2D 时 <code>depthCount--</code>，计数归零才真正关闭深度测试，因此不会覆盖其他调用方持有的 <code>enableDepth()</code>。</p>' +
         '<p>下图展示了 view 矩阵如何把世界空间变换到视图空间。</p>' +
         '</div>' +
         VIEW_DIAGRAM +
@@ -414,7 +414,7 @@
             '  gl_FragColor = vec4(c, 1.0);',
             '}',
           ].join('\n'),
-          note: '<strong>绑定与 uniform：</strong>WebGL 的 uniform 是全局名字（<code>u_view</code>、<code>u_proj</code>、<code>u_lightDir</code>），WebGPU 则通过 <code>@group(0) @binding(0)</code> 显式绑定一个 uniform 块；WGSL 的 uniform 地址空间要求 16 字节对齐，所以 <code>vec3&lt;f32&gt;</code> 后面补了一个 <code>pad: f32</code>。<br><strong>NDC z 差异：</strong>WebGL 的 NDC z 范围是 <code>[-1, 1]</code>，而 WebGPU 是 <code>[0, 1]</code>（与 D3D / Metal 一致）。因此 WebGPU 版本不能直接照搬 WebGL 的 <code>perspective()</code> / <code>ortho()</code> 矩阵，需要把 near/far 映射到 0..1，并把深度清除值设为 1.0；gfx 的 GL 后端使用 WebGL 约定，WebGPU 后端目前仍复用同一投影矩阵、尚未做 z 重映射（这是 gfx 当前的实现差异）。<br><strong>WebGL1 回退：</strong>GLSL ES 1.00 版本就是上面实时演示使用的着色器，在 WebGL1 和 WebGL2 上都能运行；WebGL2 版本只是升级到 <code>#version 300 es</code> 与 <code>in/out</code>，功能完全等价。',
+          note: '<strong>绑定与 uniform：</strong>WebGL 的 uniform 是全局名字（<code>u_view</code>、<code>u_proj</code>、<code>u_lightDir</code>），WebGPU 则通过 <code>@group(0) @binding(0)</code> 显式绑定一个 uniform 块；WGSL 的 uniform 地址空间要求 16 字节对齐，所以 <code>vec3&lt;f32&gt;</code> 后面补了一个 <code>pad: f32</code>。<br><strong>NDC z 差异：</strong>WebGL 的 NDC z 范围是 <code>[-1, 1]</code>，而 WebGPU 是 <code>[0, 1]</code>（与 D3D / Metal 一致）。因此 WebGPU 版本不能直接照搬 WebGL 的 <code>perspective()</code> / <code>ortho()</code> 矩阵，需要把 near/far 映射到 0..1，并把深度清除值设为 1.0；gfx 的 GL 后端使用 WebGL 约定，WebGPU 主相机复用同一投影矩阵，辅助投影由 <code>toWebGpuClipProjection</code> 做 z 重映射。<br><strong>WebGL1 回退：</strong>GLSL ES 1.00 版本就是上面实时演示使用的着色器，在 WebGL1 和 WebGL2 上都能运行；WebGL2 版本只是升级到 <code>#version 300 es</code> 与 <code>in/out</code>，功能完全等价。',
         }) +
 
         '<div class="prose">' +
@@ -498,7 +498,7 @@
           "export function isLookAtCamera(c: CameraConfig | undefined): boolean {\n" +
           "  return cameraType(c) !== '2d'\n" +
           "}",
-          { file: 'packages/gfx/src/camera.ts', lines: '101-111', title: '相机类型判断' }
+          { file: 'packages/gfx/src/camera.ts', lines: '103-113', title: '相机类型判断' }
         ) +
         '<div class="prose">' +
         '<p><strong>看懂这段代码：</strong>输入是相机配置和画布宽高；2D 分支把可见世界矩形 <code>[x ± W/(2·zoom)] × [y ± H/(2·zoom)]</code> 交给 <code>ortho()</code>，视图矩阵用单位矩阵；3D 分支先用 <code>lookAt(eye, target, up)</code> 得到视图矩阵，再按类型选 <code>perspective()</code> 或 <code>ortho()</code>。输出是 <code>{ projection, view }</code> 两个矩阵。</p>' +
@@ -523,28 +523,33 @@
           "  if (type === 'perspective') {\n" +
           "    return { projection: Mat4x4f.perspective(c.fov!, aspect, near, far), view }\n" +
           "  }\n" +
-          "  // ... orthographic 分支：按 eye 到 target 的距离取包围盒\n" +
+          "  // ... orthographic 分支：显式 left/right/top/bottom（除以 zoom），\n" +
+          "  // ... 或按 eye 到 target 的距离取包围盒\n" +
           "}",
-          { file: 'packages/gfx/src/camera.ts', lines: '127-165', title: 'computeCameraMatrix' }
+          { file: 'packages/gfx/src/camera.ts', lines: '129-184', title: 'computeCameraMatrix' }
         ) +
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是新的相机配置；先算出 <code>projection</code> / <code>view</code> 两个矩阵并传给渲染器，再根据是不是 3D 相机开关深度测试，最后请求重绘。输出是更新后的相机状态。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是新的相机配置；先算出 <code>projection</code> / <code>view</code> 两个矩阵并传给渲染器，再通过引用计数的 <code>setCameraDepth()</code> 同步深度测试状态（3D → 开启并 <code>depthCount++</code>，2D → 关闭并 <code>depthCount--</code>，只有计数归零才真正 <code>disable(DEPTH_TEST)</code>），最后请求重绘。输出是更新后的相机状态。</p>' +
         '</div>' +
         T.code(
           "  setCamera(config: CameraConfig) {\n" +
+          "    this.lastCamera = config\n" +
           "    this.camera = config\n" +
           "    const w = this.logicalWidth ?? this.gl.canvas.width\n" +
           "    const h = this.logicalHeight ?? this.gl.canvas.height\n" +
           "    const { projection, view } = computeCameraMatrix(config, w, h)\n" +
           "    this.setProjectionMatrix(projection)\n" +
           "    this.setViewMatrix(view)\n" +
-          "    // 3D（lookAt）相机开启深度测试，2D 相机关闭\n" +
-          "    if (isLookAtCamera(config)) this.gl.enable(this.gl.DEPTH_TEST)\n" +
-          "    else this.gl.disable(this.gl.DEPTH_TEST)\n" +
+          "    // Depth test for 3D (lookAt) cameras — through the same ref-counted\n" +
+          "    // accounting as enableDepth()/disableDepth().\n" +
+          "    this.setCameraDepth(isLookAtCamera(config))\n" +
           "    this.requestRedraw()\n" +
           "  }",
-          { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '2332-2347', title: 'setCamera：矩阵与深度测试' }
+          { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '2495-2507', title: 'setCamera：矩阵与深度测试' }
         ) +
+        '<div class="prose">' +
+        '<p><strong>多相机 / overlay 相机：</strong><code>setOverlayCamera(layer, view, proj)</code> 会为叠加层（例如第一人称武器）单独配置相机并渲染到透明 FBO。GL 后端在 <code>renderOverlayPass()</code> 里先保存主相机的 <code>view / projection</code>，切到 overlay 相机 <code>flush(layer)</code>，并在 <code>finally</code> 中恢复主相机矩阵；合成后也会按 <code>depthCount / materialDepthCount</code> 恢复深度测试状态（<code>gl/index.ts:955-988</code>）。</p>' +
+        '</div>' +
 
         '<div class="prose">' +
         '<h3>术语速查</h3>' +
@@ -561,9 +566,10 @@
         '<div class="summary"><h4>本章要点</h4><ul>' +
         '<li>标准相机由视图矩阵（世界 → 视图空间，通常右手系、看向 -Z）和投影矩阵（透视或正交）组成；<code>lookAt</code> 构造视图矩阵。</li>' +
         '<li>顶点着色器输出裁剪空间坐标，GPU 除以 <code>w</code> 得到 NDC，再映射到屏幕像素；透视矩阵把 <code>-z</code> 写进 <code>w</code>，产生近大远小。</li>' +
-        '<li>NDC z 范围因后端而异：OpenGL / WebGL 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；<code>near / far</code> 定义深度范围，3D 场景通常开启深度测试。</li>' +
-        '<li>gfx 把相机做成画布配置：2D 用 <code>x / y / zoom</code> 描述可见世界矩形，3D 用 <code>target</code> 切换 lookAt、用 <code>fov</code> 切换透视。</li>' +
-        '<li>gfx 的 2D 相机把世界原点放在画布中心、y 向上（<code>ortho(x ± W/2zoom, y ± H/2zoom)</code>）；这是 gfx 的约定，不同于 Canvas 2D / DOM 的左上角原点、y 向下。</li>' +
+        '<li>NDC z 范围因后端而异：OpenGL / WebGL 是 <code>[-1, 1]</code>，WebGPU 是 <code>[0, 1]</code>；<code>near / far</code> 定义深度范围，3D 场景通常开启深度测试（gfx 用 <code>LEQUAL</code>）。</li>' +
+        '<li>gfx 把相机做成画布配置：2D 用 <code>x / y / zoom</code> 描述可见世界矩形，3D 用 <code>target</code> 切换 lookAt、用 <code>fov</code> 切换透视；3D 世界为右手系，+Z 指向屏幕外（朝向观察者）。</li>' +
+        '<li>gfx 的 2D 相机把世界原点放在画布中心、y 向上（<code>ortho(x ± W/2zoom, y ± H/2zoom)</code>），等价于 Canvas2D 的 <code>translate(W/2,H/2) ∘ scale(Z,-Z) ∘ translate(-x,-y)</code>；这是 gfx 的约定，不同于 Canvas 2D / DOM 的左上角原点、y 向下。</li>' +
+        '<li>gfx 的深度测试由 <code>depthCount</code> 引用计数管理：<code>setCamera()</code> 只通过 <code>setCameraDepth()</code> 增减计数，不会覆盖其他调用方的 <code>enableDepth()</code>；overlay 相机在主 pass 前后保存 / 恢复主相机矩阵。</li>' +
         '</ul></div>'
       );
     },

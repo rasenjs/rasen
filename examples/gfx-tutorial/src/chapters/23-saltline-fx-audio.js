@@ -56,7 +56,7 @@
     out.push(svgText(80, 52, 'ParticlePool', '#e8eefb', 12, 'middle', 700));
     out.push(svgText(80, 70, 'SoA 类型化数组', '#93a4c3', 10, 'middle'));
     out.push(svgText(80, 86, 'px py pz · vx vy vz', '#93a4c3', 9.5, 'middle'));
-    out.push(svgText(80, 102, 'age life s0 s1 · drag grav', '#93a4c3', 8.5, 'middle'));
+    out.push(svgText(80, 102, 'age life sizeStart/End · grav', '#93a4c3', 8, 'middle'));
     out.push(svgText(80, 118, 'free[] · order[]', '#ffb703', 9.5, 'middle'));
 
     out.push(svgBox(170, 30, 140, 104, 'rgba(124,92,255,0.12)', '#7c5cff'));
@@ -428,7 +428,10 @@ void main() {
   readonly vz: Float32Array
   readonly age: Float32Array
   readonly life: Float32Array
-  // ... s0 s1 sk rot rotv r g b a drag grav wind turb seed fin fout ...
+  readonly sizeStart: Float32Array
+  readonly sizeEnd: Float32Array
+  readonly sizePower: Float32Array
+  // ... rot rotVel r g b a drag grav wind turb seed fadeIn fadeOut stretch shade key groundY ...
   readonly order: Uint16Array
   readonly free: Uint16Array
 
@@ -436,14 +439,24 @@ void main() {
     this.cap = cap
     this.sorted = sorted
     this.freeTop = cap
-    // ... allocate one Float32Array(cap) per field ...
+    const f = (): Float32Array => new Float32Array(cap)
+    // ... call f() once per Float32Array field; Uint8Array for frame/mode/flags/ramp ...
     this.order = new Uint16Array(cap)
     this.free = new Uint16Array(cap)
     for (let i = 0; i < cap; i++) this.free[i] = cap - 1 - i
   }`;
 
-  var POOL_EMIT_SRC = `  emit(px: number, py: number, pz: number, vx: number, vy: number, vz: number,
-       life: number, s0: number, s1: number): number {
+  var POOL_EMIT_SRC = `  emit(
+    px: number,
+    py: number,
+    pz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    sizeStart: number,
+    sizeEnd: number,
+  ): number {
     if (this.freeTop === 0) return -1        // pool full: caller drops the spawn
     const u = this.free[--this.freeTop]      // pop a free slot from the stack
     this.order[this.n++] = u
@@ -455,21 +468,31 @@ void main() {
     this.vz[u] = vz
     this.age[u] = -1                         // -1 = not yet started
     this.life[u] = life
-    this.s0[u] = s0
-    this.s1[u] = s1
-    this.sk[u] = 2
-    // ... defaults for rot, colour, drag, grav, wind, turb, flags ...
-    this.fin[u] = 0
-    this.fout[u] = 0.5
+    this.sizeStart[u] = sizeStart
+    this.sizeEnd[u] = sizeEnd
+    this.sizePower[u] = 2
+    // ... defaults for rot, colour, drag, grav, wind, turb, seed, flags ...
+    this.fadeIn[u] = 0
+    this.fadeOut[u] = 0.5
     this.frame[u] = 0
     return u
   }`;
 
-  var POOL_UPDATE_SRC = `  update(dt: number, batch: ParticleBatch, camX: number, camY: number, camZ: number,
-         windX: number, windY: number, windZ: number, time: number): void {
-    const { px, py, pz, vx, vy, vz, age, life, order } = this
+  var POOL_UPDATE_SRC = `  update(
+    dt: number,
+    batch: ParticleBatch,
+    camX: number,
+    camY: number,
+    camZ: number,
+    windX: number,
+    windY: number,
+    windZ: number,
+    time: number,
+  ): void {
+    const { px, py, pz, vx, vy, vz, age, life, order, flags } = this
     let b = 0
-    for (let i = 0; i < this.n; i++) {
+    const m = this.n
+    for (let i = 0; i < m; i++) {
       const idx = order[i]
       if (age[idx] < 0) age[idx] = 0
       else {
@@ -481,8 +504,18 @@ void main() {
         vy[idx] += (windY * windK - vy[idx]) * dragK
         vz[idx] += (windZ * windK - vz[idx]) * dragK
         vy[idx] -= this.grav[idx] * dt
-        // ... turbulence, floor bounce, kill / stop flags ...
-        px[idx] += vx[idx] * dt; py[idx] += vy[idx] * dt; pz[idx] += vz[idx] * dt
+        const turb = this.turb[idx]
+        if (turb > 0) {
+          const seed = this.seed[idx]
+          vx[idx] += Math.sin(py[idx] * 2.3 + seed + time * 1.7) * turb * dt
+          vz[idx] += Math.cos(px[idx] * 1.9 + seed * 1.3 + time * 1.3) * turb * dt
+          vy[idx] += Math.sin(pz[idx] * 2.1 + seed * 0.7 + time * 2.1) * turb * 0.4 * dt
+        }
+        px[idx] += vx[idx] * dt
+        py[idx] += vy[idx] * dt
+        pz[idx] += vz[idx] * dt
+        this.rot[idx] += this.rotVel[idx] * dt
+        // ... FLAG_KILL / FLAG_BOUNCE / FLAG_STOP floor handling ...
       }
       if (this.sorted) {
         const dx = px[idx] - camX, dy = py[idx] - camY, dz = pz[idx] - camZ
@@ -493,14 +526,15 @@ void main() {
     this.n = b
     if (this.sorted && b > 1) {
       // insertion sort: far to near (key descending)
+      const key = this.key
       for (let i = 1; i < b; i++) {
-        const idx = order[i], k = this.key[idx]
+        const idx = order[i], k = key[idx]
         let j = i - 1
-        while (j >= 0 && this.key[order[j]] < k) { order[j + 1] = order[j]; j-- }
+        while (j >= 0 && key[order[j]] < k) { order[j + 1] = order[j]; j-- }
         order[j + 1] = idx
       }
     }
-    // ... size / alpha / colour ramp, then batch.push(...) ...
+    // ... size from sizeStart/sizeEnd/sizePower, fadeIn/fadeOut, ramp colour, then batch.push(...) ...
   }`;
 
   var BATCH_PUSH_SRC = `export class ParticleBatch {
@@ -515,7 +549,24 @@ void main() {
 
   begin(): void { this.n = 0 }
 
-  push(px, py, pz, size, ax, ay, az, roll, r, g, b, a, frame, mode, age, shade): boolean {
+  push(
+    px: number,
+    py: number,
+    pz: number,
+    size: number,
+    ax: number,
+    ay: number,
+    az: number,
+    roll: number,
+    r: number,
+    g: number,
+    b: number,
+    a: number,
+    frame: number,
+    mode: number,
+    age: number,
+    shade: number,
+  ): boolean {
     if (this.n >= this.cap) return false
     const base = this.n * 6 * PARTICLE_STRIDE
     const d = this.data
@@ -537,17 +588,27 @@ void main() {
 
   var LIT_FRAGMENT_SRC = `export const LIT_FRAGMENT = \`#version 300 es
 precision highp float;
-in vec2 vUv; in vec4 vCol; in vec3 vOff; in vec3 vToCam;
-in vec3 vInfo; in float vSoftD; in vec3 vT; in vec3 vB;
+in vec2 vUv;
+in vec4 vCol;
+in vec3 vOff;
+in vec3 vToCam;
+in vec3 vInfo;
+in float vSoftD;
+in vec3 vT;
+in vec3 vB;
 uniform sampler2D uTex;
-uniform vec3 uSun; uniform vec3 uSunDir;
-uniform vec3 uAmbLo; uniform vec3 uAmbHi;
-uniform float uExposure; uniform float uTonemap;
+uniform vec3 uSun;
+uniform vec3 uSunDir;
+uniform vec3 uAmbLo;
+uniform vec3 uAmbHi;
+uniform float uExposure;
+uniform float uTonemap;
 out vec4 fragColor;
 \${ACES_GLSL}
 void main() {
   vec4 t = texture(uTex, vUv);
-  float a = smoothstep(vInfo.y * 0.45, vInfo.y * 0.45 + (vInfo.z > 1.5 ? 0.38 : 0.6), t.a) * vCol.a;
+  float er = vInfo.y * 0.45;
+  float a = smoothstep(er, er + (vInfo.z > 1.5 ? 0.38 : 0.6), t.a) * vCol.a;
   a *= smoothstep(0.2, 0.9, -vInfo.x);
   if (a < 0.004) discard;
   vec3 V = normalize(vToCam);
@@ -558,15 +619,18 @@ void main() {
   vec3 Nb = vT * tn.x + vB * tn.y + V * sqrt(max(1.0 - dot(tn, tn), 0.0));
   vec3 N = normalize(Ns * 0.55 + Nb);
   float wrap = clamp((dot(N, uSunDir) + 0.45) / 1.45, 0.0, 1.0);
+  float back = pow(clamp(dot(-V, uSunDir), 0.0, 1.0), 5.0);
+  float thin = 1.0 - t.b * smoothstep(0.0, 0.5, a);
   float hot = step(1.5, vInfo.z);
   float shade = vInfo.z - 2.0 * hot;
-  vec3 sun = uSun * (wrap * wrap * 0.85 + pow(clamp(dot(-V, uSunDir), 0.0, 1.0), 5.0) * (0.15 + 1.3 * (1.0 - t.b * smoothstep(0.0, 0.5, a)))) * shade;
+  vec3 sun = uSun * (wrap * wrap * 0.85 + back * (0.15 + 1.3 * thin)) * shade;
   vec3 amb = mix(uAmbLo, uAmbHi, N.y * 0.5 + 0.5) * (1.0 - 0.35 * t.b);
   vec3 col = vCol.rgb * (amb + sun);
   if (hot > 0.5) {
-    // ... fire core: dark body + emissive core from t.b and t.a ...
+    float lump = clamp(dot(tn, vec2(0.6, 0.8)) * 0.6 + 0.5, 0.0, 1.0);
     float core = t.b * t.b * smoothstep(0.15, 0.9, t.a);
-    col = vec3(0.045, 0.042, 0.04) * (amb + sun) + vCol.rgb * (0.10 + 1.7 * core);
+    vec3 fire = vCol.rgb * (0.10 + 1.7 * core) * (0.45 + 1.1 * lump);
+    col = vec3(0.045, 0.042, 0.04) * (amb + sun) + fire;
   }
   if (uTonemap > 0.5) {
     col = aces(col * uExposure);
@@ -575,27 +639,57 @@ void main() {
   fragColor = vec4(col, a);
 }\``;
 
-  var DEBRIS_ADD_SRC = `  add(px, py, pz, vx, vy, vz, sx, sy, sz, r, g, b, life, floor): void {
+  var DEBRIS_ADD_SRC = `  add(
+    px: number,
+    py: number,
+    pz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    r: number,
+    g: number,
+    b: number,
+    life: number,
+    floor: number,
+  ): void {
     const v = this.next
     this.next = (v + 1) % this.cap          // ring buffer: overwrite oldest
-    this.px[v] = px; this.py[v] = py; this.pz[v] = pz
-    this.vx[v] = vx; this.vy[v] = vy; this.vz[v] = vz
+    this.px[v] = px
+    this.py[v] = py
+    this.pz[v] = pz
+    this.vx[v] = vx
+    this.vy[v] = vy
+    this.vz[v] = vz
     const gx = Math.random() - 0.5
     const gy = Math.random() - 0.5
     const gz = Math.random() - 0.5
     const len = Math.hypot(gx, gy, gz) || 1
-    this.ax[v] = gx / len; this.ay[v] = gy / len; this.az[v] = gz / len
+    this.ax[v] = gx / len
+    this.ay[v] = gy / len
+    this.az[v] = gz / len
     this.ang[v] = Math.random() * 6.28
     this.spin[v] = (Math.random() - 0.5) * 50
-    this.sx[v] = sx; this.sy[v] = sy; this.sz[v] = sz
-    this.age[v] = 0; this.life[v] = life; this.floor[v] = floor
-    this.cr[v] = r; this.cg[v] = g; this.cb[v] = b
+    this.sx[v] = sx
+    this.sy[v] = sy
+    this.sz[v] = sz
+    this.age[v] = 0
+    this.life[v] = life
+    this.floor[v] = floor
+    this.cr[v] = r
+    this.cg[v] = g
+    this.cb[v] = b
     this.state[v] = 1
   }`;
 
   var DEBRIS_UPDATE_SRC = `  update(dt: number, batch: SimpleLitBatch): void {
     const state = this.state
     let live = 0
+    const pos = DEBRIS_MESH.positions
+    const nor = DEBRIS_MESH.normals
+    const count = pos.length / 3
     for (let i = 0; i < this.cap; i++) {
       const st = state[i]
       if (!st) continue
@@ -613,7 +707,12 @@ void main() {
         if (this.py[i] < floor && this.vy[i] < 0) {
           this.py[i] = floor
           if (this.vy[i] > -1.2) { state[i] = 2; this.vx[i] = this.vy[i] = this.vz[i] = 0 }
-          else { this.vy[i] = -this.vy[i] * 0.32; this.vx[i] *= 0.55; this.vz[i] *= 0.55 }
+          else {
+            this.vy[i] = -this.vy[i] * 0.32
+            this.vx[i] *= 0.55
+            this.vz[i] *= 0.55
+            this.spin[i] *= 0.5
+          }
         }
       }
       const scale = remaining < 0.5 ? remaining / 0.5 : 1
@@ -623,23 +722,35 @@ void main() {
     this.live = live
   }`;
 
-  var DECAL_ADD_SRC = `  add(point, normal, type, size?, color = 1, alpha = 1): void {
+  var DECAL_ADD_SRC = `  add(
+    point: { x: number; y: number; z: number },
+    normal: { x: number; y: number; z: number },
+    type: string,
+    size?: number,
+    color = 1,
+    alpha = 1,
+  ): void {
     const frames = this.uvs[type] || this.uvs.bullet_concrete
     const rect = frames[(Math.random() * frames.length) | 0]
-    const c = (size || DECAL_SIZES[type] || 0.25) * (0.85 + Math.random() * 0.3) * 0.5
-    const u = this.next
-    this.next = (u + 1) % this.cap
+    const halfSize = (size || DECAL_SIZES[type] || 0.25) * (0.85 + Math.random() * 0.3) * 0.5
+    const slot = this.next
+    this.next = (slot + 1) % this.cap
     if (this.count < this.cap) this.count++
-    // ... build an orthonormal tangent basis (v, g, x) around the surface normal ...
-    const M = type === 'bullet_wood' ? (Math.random() - 0.5) * 0.3 : Math.random() * 6.283
-    const E = Math.cos(M), w = Math.sin(M)
-    // ... write 4 corners into pos / nor / uv / col ...
+    // ... build an orthonormal tangent basis (tx, ty, tz) around the surface normal ...
+    const bx = ny * tz - nz * ty
+    const by = nz * tx - nx * tz
+    const bz = nx * ty - ny * tx
+    const angle = type === 'bullet_wood' ? (Math.random() - 0.5) * 0.3 : Math.random() * 6.283
+    // ... rotate tangent/bitangent by angle, write 4 corners into positions / normals / uvs / colors ...
     if (this.count >= this.cap) {
       for (let i = 0; i < 14; i++) {
         const idx = (this.next + i) % this.cap
-        const a = (this.baseA[idx] * (i + 1)) / 15
+        const fade = (this.baseA[idx] * (i + 1)) / 15
         const o = idx * 16
-        K[o + 3] = a; K[o + 7] = a; K[o + 11] = a; K[o + 15] = a
+        colors[o + 3] = fade
+        colors[o + 7] = fade
+        colors[o + 11] = fade
+        colors[o + 15] = fade
       }
     }
     this.dirty = true
@@ -680,17 +791,23 @@ void main() {
     const cam = this.cameraPos
     const wind = this.wind
     this.litBatch.begin()
-    this.litPool.update(dt, this.litBatch, cam.x, cam.y, cam.z, wind.x, wind.y, wind.z, this.time)
+    this.litPool.update(
+      dt, this.litBatch, cam.x, cam.y, cam.z,
+      wind.x, wind.y, wind.z, this.time,
+    )
     this.litGeometry.value = this.litBatch.end()
     this.addBatch.begin()
-    this.addPool.update(dt, this.addBatch, cam.x, cam.y, cam.z, wind.x, wind.y, wind.z, this.time)
+    this.addPool.update(
+      dt, this.addBatch, cam.x, cam.y, cam.z,
+      wind.x, wind.y, wind.z, this.time,
+    )
     this.tracerPool.update(dt, this.addBatch, FRAME_CONE, FRAME_GLOW)
     this.addGeometry.value = this.addBatch.end()
     this.debrisBatch.begin()
     this.debrisPool.update(dt, this.debrisBatch)
     this.debrisGeometry.value = this.debrisBatch.end()
     this.shellBatch.begin()
-    // ... raycast callback, shellPool.update, shellGeometry ...
+    // ... raycast callback, shellPool.update (emits 'shell:bounce'), shellGeometry ...
     this.decalGeometry.value = this.decalPool.buildGeometry()
   }`;
 
@@ -704,12 +821,17 @@ void main() {
       const vertices = unref(props.vertices)
       const visible = unref(props.visible) ?? true
       if (!visible || !vertices || vertices.length === 0) return
+
       if (!compiled) {
         compiled = true
         handle = node.createMaterial({
-          vertex: props.vertex, fragment: props.fragment,
-          attributes: props.attributes, uniforms: props.uniforms,
-          samplers: props.samplers, blend: props.blend,
+          vertex: props.vertex,
+          fragment: props.fragment,
+          wgsl: props.wgsl,
+          attributes: props.attributes,
+          uniforms: props.uniforms,
+          samplers: props.samplers,
+          blend: props.blend,
           transparent: unref(props.transparent) ?? false,
           depthWrite: unref(props.depthWrite) ?? true,
           depthTest: unref(props.depthTest) ?? true,
@@ -717,40 +839,69 @@ void main() {
         })
       }
       if (!handle) return
-      // ... create textures from props.textures, then node.drawMaterial(...) ...
+
+      const textureOptions = unref(props.textureOptions) ?? []
+      const textures = (unref(props.textures) ?? []).map((source, index) =>
+        source ? node.createTexture(source, textureOptions[index]) : null,
+      )
+
       node.drawMaterial({
         material: handle,
         vertices,
         uniforms: unref(props.values),
-        textures: (unref(props.textures) ?? []).map((source, index) =>
-          source ? node.createTexture(source, unref(props.textureOptions)?.[index]) : null),
+        textures,
       })
     },
-    deps: () => [unref(props.vertices), unref(props.visible), unref(props.values), unref(props.textures)],
+    deps: () => [
+      unref(props.vertices),
+      unref(props.visible),
+      unref(props.values),
+      unref(props.textures),
+      unref(props.textureOptions),
+    ],
   })
 })`;
 
-  var BIQUAD_SRC = `export function biquadCoeffs(type: FilterType, freq: number, q: number, sr: number) {
+  var BIQUAD_SRC = `export function biquadCoeffs(
+  type: FilterType,
+  freq: number,
+  q: number,
+  sr: number
+): [number, number, number, number, number] {
   const w0 = (TAU * Math.max(10, Math.min(freq, sr * 0.47))) / sr
   const cos = Math.cos(w0)
   const sin = Math.sin(w0)
   const alpha = sin / (2 * q)
+  let b0: number
+  let b1: number
+  let b2: number
   const a0 = 1 + alpha
   const a1 = -2 * cos
   const a2 = 1 - alpha
-  let b0: number, b1: number, b2: number
   if (type === 'lp') {
-    b0 = (1 - cos) / 2; b1 = 1 - cos; b2 = b0
+    b0 = (1 - cos) / 2
+    b1 = 1 - cos
+    b2 = b0
   } else if (type === 'hp') {
-    b0 = (1 + cos) / 2; b1 = -(1 + cos); b2 = b0
+    b0 = (1 + cos) / 2
+    b1 = -(1 + cos)
+    b2 = b0
   } else {
-    b0 = alpha; b1 = 0; b2 = -alpha
+    b0 = alpha
+    b1 = 0
+    b2 = -alpha
   }
   return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
 }
 
 /** In-place biquad filter — the original's \`tn\`. */
-export function biquadInPlace(buf: Float32Array, type: FilterType, freq: number, q: number, sr: number) {
+export function biquadInPlace(
+  buf: Float32Array,
+  type: FilterType,
+  freq: number,
+  q: number,
+  sr: number
+): Float32Array {
   const [b0, b1, b2, a1, a2] = biquadCoeffs(type, freq, q, sr)
   let z1 = 0
   let z2 = 0
@@ -772,9 +923,7 @@ export const decayEnv =
       ? (1 - Math.exp(-t / attack)) * Math.exp(-t / tau)
       : Math.exp(-t / tau)`;
 
-  var MODAL_SRC = `export type Partial = [freq: number, decay: number, amp: number]
-
-/** Sum of exponentially decaying sine partials — the original's \`dn\`. */
+  var MODAL_SRC = `/** Sum of exponentially decaying sine partials — the original's \`dn\`. */
 export function modal(
   sr: number,
   seconds: number,
@@ -803,63 +952,110 @@ export function modal(
   const pitch = [1, 0.955, 1.045, 0.985][variant & 3]
   const bright = [1, 1.12, 0.9, 1.05][variant & 3]
   const out = alloc(sr, 0.32)
-  // 1. transient crack: very short high-passed noise
   mixAt(out, filteredNoise(sr, rng, 0.012, 0.0011, { hp: 2600 * bright }), 0, 2.6, sr)
   mixAt(out, filteredNoise(sr, rng, 0.02, 0.003, { hp: 1200, lp: 8000 }), 2e-4, 1.2, sr)
-  // 2. body: sine sweep 160 Hz -> 45 Hz
   mixAt(out, sineSweep(sr, 0.11, 160 * pitch, 45 * pitch, 0.024, 0.03, 0.003), 0, 0.62, sr)
-  // 3. tail: filtered noise bursts
-  mixAt(out, filteredNoise(sr, rng, 0.22, 0.03, { hp: 300 * pitch, lp: 2500 * pitch * bright, att: 0.0012 }), 0, 1.5, sr)
+  mixAt(out, filteredNoise(sr, rng, 0.22, 0.03, {
+    hp: 300 * pitch,
+    lp: 2500 * pitch * bright,
+    att: 0.0012,
+  }), 0, 1.5, sr)
   mixAt(out, filteredNoise(sr, rng, 0.09, 0.016, { bp: 760 * pitch, q: 2.2, att: 0.001 }), 0, 0.9, sr)
   mixAt(out, filteredNoise(sr, rng, 0.16, 0.04, { hp: 4800 }), 0.001, 0.34, sr)
-  // 4. mechanical clicks: modal partials at ~35 ms and ~62 ms
   const mech = 0.035 + (variant - 1.5) * 0.0015
-  mixAt(out, modal(sr, 0.05, [[2150 * pitch, 0.007, 1], [3420 * pitch, 0.006, 0.7], [5230, 0.004, 0.5], [880 * pitch, 0.012, 0.5]], rng), mech, 0.26, sr)
+  mixAt(out, modal(sr, 0.05, [
+    [2150 * pitch, 0.007, 1],
+    [3420 * pitch, 0.006, 0.7],
+    [5230, 0.004, 0.5],
+    [880 * pitch, 0.012, 0.5],
+  ], rng), mech, 0.26, sr)
   mixAt(out, filteredNoise(sr, rng, 0.012, 0.002, { bp: 3100, q: 1.2 }), mech, 0.3, sr)
-  mixAt(out, modal(sr, 0.05, [[1780 * pitch, 0.008, 1], [2890 * pitch, 0.006, 0.6], [640 * pitch, 0.02, 0.5]], rng), mech + 0.027, 0.17, sr)
-  // ... one more click + low modal ring ...
+  mixAt(out, modal(sr, 0.05, [
+    [1780 * pitch, 0.008, 1],
+    [2890 * pitch, 0.006, 0.6],
+    [640 * pitch, 0.02, 0.5],
+  ], rng), mech + 0.027, 0.17, sr)
+  mixAt(out, filteredNoise(sr, rng, 0.01, 0.002, { bp: 2400, q: 1.2 }), mech + 0.027, 0.16, sr)
+  mixAt(out, modal(sr, 0.2, [
+    [712 * pitch, 0.05, 1],
+    [1466 * pitch, 0.03, 0.4],
+  ], rng), mech + 0.03, 0.035, sr)
   return saturate(scale(out, 0.46), 1.5)
 }`;
 
-  var SOUND_DEF_SRC = `export interface SoundDef {
+  var SOUND_DEF_SRC = `/** Synthesis and playback metadata for one sound. */
+export interface SoundDef {
   gen: SynthFn
-  n: number          // pre-rendered variants
-  sr: number         // sample rate
-  peak: number       // peak normalization target
+  /** Number of pre-rendered variants. */
+  variants: number
+  /** Default sample rate. */
+  sr: number
+  /** Peak normalization target. */
+  peak: number
   bus?: BusName
-  max?: number       // max simultaneous voices of this sound
-  pri?: number       // voice-stealing priority
-  boot?: boolean     // render synchronously at boot
-  ref?: number       // panner reference distance
-  roll?: number      // panner rolloff factor
+  /** Maximum simultaneous voices of this sound. */
+  max?: number
+  /** Voice-stealing priority. */
+  pri?: number
+  /** Render synchronously at boot. */
+  boot?: boolean
+  /** Panner reference distance. */
+  ref?: number
+  /** Panner rolloff factor. */
+  roll?: number
   loop?: boolean
   music?: boolean
-  ir?: boolean
+  impulse?: boolean
 }
 
+const SR_44K = 44100
+const SR_32K = 32000
+const SR_22K = 22050
+
+/** Complete sound catalog keyed by sound name. */
 export const SOUNDS: Record<string, SoundDef> = {
   rifle_shot: {
-    gen: rifleShot, n: 4, sr: 44100, peak: 0.97,
-    bus: 'near', max: 5, pri: 9, boot: true,
+    gen: rifleShot,
+    variants: 4,
+    sr: SR_44K,
+    peak: 0.97,
+    bus: 'near',
+    max: 5,
+    pri: 9,
+    boot: true,
   },
-  // ... ~60 more sounds: impacts, steps, enemies, ambience, music, IRs ...
+  // ... ~57 more sounds: impacts, steps, enemies, ambience, music, IRs ...
 }`;
 
-  var AUDIO_MAIN_SRC = `  // main chain: master -> compressor -> compGain -> shaper -> volume -> speakers
-  const master = gain(1)
+  var AUDIO_MAIN_SRC = `  const master = gain(1)
   const compressor = ctx.createDynamicsCompressor()
   const compGain = gain(0.45)
   const shaper = ctx.createWaveShaper()
   const volume = gain(0.9)
-  // ... threshold -10 dB, knee 6, ratio 6, attack 2 ms, release 140 ms ...
-  // ... 2049-point soft-clip curve: linear below 0.6, tanh above ...
+  compressor.threshold.value = -10
+  compressor.knee.value = 6
+  compressor.ratio.value = 6
+  compressor.attack.value = 0.002
+  compressor.release.value = 0.14
+  {
+    const curve = new Float32Array(2049)
+    for (let i = 0; i < 2049; i++) {
+      const x = ((i / 2048) * 2 - 1) * 2
+      const a = Math.abs(x)
+      curve[i] =
+        Math.sign(x) * (a <= 0.6 ? a : 0.6 + 0.4 * Math.tanh((a - 0.6) / 0.4))
+    }
+    shaper.curve = curve
+    try {
+      shaper.oversample = '2x'
+    } catch {}
+  }
   master.connect(compressor)
   compressor.connect(compGain)
   compGain.connect(shaper)
   shaper.connect(volume)
   volume.connect(ctx.destination)
 
-  // global lowpass + pause fade
   const lowpass = ctx.createBiquadFilter()
   lowpass.type = 'lowpass'
   lowpass.frequency.value = 20000
@@ -868,9 +1064,12 @@ export const SOUNDS: Record<string, SoundDef> = {
   lowpass.connect(pauseGain)
   pauseGain.connect(master)
 
-  // five buses: world / near / amb -> lowpass, dry -> master, music -> musicDuck
   const buses: Record<BusName, GainNode> = {
-    world: gain(1), near: gain(0.95), amb: gain(0.55), dry: gain(1), music: gain(0.62),
+    world: gain(1),
+    near: gain(0.95),
+    amb: gain(0.55),
+    dry: gain(1),
+    music: gain(0.62),
   }
   buses.world.connect(lowpass)
   buses.near.connect(lowpass)
@@ -880,8 +1079,7 @@ export const SOUNDS: Record<string, SoundDef> = {
   buses.music.connect(musicDuck)
   musicDuck.connect(master)`;
 
-  var AUDIO_REVERB_SRC = `  // reverb sends: world 0.9 + near 0.32 -> reverbSend
-  const reverbSend = gain(1)
+  var AUDIO_REVERB_SRC = `  const reverbSend = gain(1)
   const reverbDry = gain(1)
   const reverbInterior = gain(0)
   const convolverOutdoor = ctx.createConvolver()
@@ -905,8 +1103,12 @@ export const SOUNDS: Record<string, SoundDef> = {
   reverbShedGain.connect(lowpass)
   buses.music.connect(musicSend)
   musicSend.connect(convolverShed)
-  getBuffer('ir_outdoor', 0, (buffer) => { convolverOutdoor.buffer = buffer })
-  getBuffer('ir_shed', 0, (buffer) => { convolverShed.buffer = buffer })`;
+  getBuffer('ir_outdoor', 0, (buffer) => {
+    convolverOutdoor.buffer = buffer
+  })
+  getBuffer('ir_shed', 0, (buffer) => {
+    convolverShed.buffer = buffer
+  })`;
 
   var PANNER_SRC = `  function createPanner(hrtf: boolean): PannerNode {
     const panner = ctx.createPanner()
@@ -919,27 +1121,36 @@ export const SOUNDS: Record<string, SoundDef> = {
     return panner
   }`;
 
-  var SELECT_VOICE_SRC = `  function selectVoice(pool: Voice[], name: string, def: SoundDef, now: number): Voice | null {
+  var SELECT_VOICE_SRC = `  function selectVoice(
+    pool: Voice[],
+    name: string,
+    def: SoundDef,
+    now: number
+  ): Voice | null {
     let free: Voice | null = null
     let sameCount = 0
     let oldestSame: Voice | null = null
     let lowest: Voice | null = null
     for (let i = 0; i < pool.length; i++) {
       const voice = pool[i]
-      if (voice.end <= now) {
+      if (voice.endTime <= now) {
         if (!free) free = voice
         continue
       }
       if (voice.name === name) {
         sameCount++
-        if (!oldestSame || voice.start < oldestSame.start) oldestSame = voice
+        if (!oldestSame || voice.startTime < oldestSame.startTime) oldestSame = voice
       }
-      if (!lowest || voice.pri < lowest.pri ||
-          (voice.pri === lowest.pri && voice.start < lowest.start)) lowest = voice
+      if (
+        !lowest ||
+        voice.priority < lowest.priority ||
+        (voice.priority === lowest.priority && voice.startTime < lowest.startTime)
+      )
+        lowest = voice
     }
     if (sameCount >= (def.max || 4)) return oldestSame   // same-name cap
     if (free) return free                                // reuse a finished voice
-    return lowest && lowest.pri <= (def.pri || 0) ? lowest : null  // steal or drop
+    return lowest && lowest.priority <= (def.pri || 0) ? lowest : null  // steal or drop
   }`;
 
   var AUDIO_UPDATE_SRC = `  function update(dt: number): void {
@@ -969,11 +1180,11 @@ export const SOUNDS: Record<string, SoundDef> = {
     reverbInterior.gain.value = interior
     if (!isRunning()) return
     startMusic()
-    // ... ambience levels, wind, enemy tracking, music intensity ...
+    // ... rifle tail trigger, ambience levels, wind, enemy tracking ...
     deafness += ((gameState === 'dead' ? 0.85 : 0) - deafness) * damp(gameState === 'dead' ? 3 : 0.9)
     lowpass.frequency.value = 20000 * Math.pow(0.03, clamp(deafness, 0, 1))
     volume.gain.value = volumeLevel
-    // ... music layer gains follow musicTargets(musicIntensity) ...
+    // ... music layer gains follow musicTargets(musicIntensity); activeLoops fade ...
   }`;
 
   var MUSIC_TARGETS_SRC = `  function musicTargets(intensity: number): number[] {
@@ -992,12 +1203,16 @@ export const SOUNDS: Record<string, SoundDef> = {
 
   var MUSIC_TIMING_SRC = `export const MUSIC_TIMING = {
   bpm: 100,
-  bar: 2.4,        // seconds per bar (4 beats at 100 BPM)
+  bar: 2.4,
   loopBars: 8,
   sr: 32000,
 }
 
-interface Chord { root: number; tones: number[]; base: number }
+interface Chord {
+  root: number
+  tones: number[]
+  base: number
+}
 
 const CHORDS: Chord[] = [
   { root: 38, tones: [0, 3, 7, 12, 10], base: 50 },
@@ -1007,7 +1222,15 @@ const CHORDS: Chord[] = [
 ]
 
 /** Detuned saw drone voice — the original's \`Jb\`. */
-function droneVoice(sr, freq, attackTime, attackTau, releaseTime, detune, rng) {
+function droneVoice(
+  sr: number,
+  freq: number,
+  attackTime: number,
+  attackTau: number,
+  releaseTime: number,
+  detune: number,
+  rng: Rng
+): Float32Array {
   const len = Math.round((attackTime + releaseTime) * sr)
   const out = new Float32Array(len)
   const phases = [rng(), rng(), rng()]
@@ -1031,13 +1254,21 @@ function droneVoice(sr, freq, attackTime, attackTau, releaseTime, detune, rng) {
     const r = createRng(seed)
     const out = alloc(sr, 1.4)
     const taps: Array<[number, number]> = [
-      [0.062, 0.55], [0.089, 0.42], [0.118, 0.36],
-      [0.151, 0.26], [0.178, 0.2], [0.243, 0.1],
+      [0.062, 0.55],
+      [0.089, 0.42],
+      [0.118, 0.36],
+      [0.151, 0.26],
+      [0.178, 0.2],
+      [0.243, 0.1],
     ]
     for (const [t, gain] of taps)
-      mixAt(out, filteredNoise(sr, r, 0.01, 0.0018, { hp: 700, lp: 5500 }),
+      mixAt(
+        out,
+        filteredNoise(sr, r, 0.01, 0.0018, { hp: 700, lp: 5500 }),
         t * (variant ? 1.07 : 0.96) + randRange(r, 0, 0.006),
-        gain * randRange(r, 0.6, 1.15), sr)
+        gain * randRange(r, 0.6, 1.15),
+        sr
+      )
     const tail = noise(sr, 1.3, r)
     biquadInPlace(tail, 'hp', 300, 0.7, sr)
     filterSweep(tail, 'lp', expSweep(6000, 900, 0.6), 0.7, sr)
@@ -3205,9 +3436,9 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '<div class="grid-3">' +
         '<div class="card"><div class="card-tag">effects/particles.ts</div><h4>粒子池与批次</h4><p>固定容量、SoA 类型化数组、空闲栈、每帧扁平三角形列表（6 顶点/粒子，stride 16）。</p><div class="src-ref">ParticlePool · ParticleBatch · TracerPool</div></div>' +
         '<div class="card"><div class="card-tag">effects/pools.ts</div><h4>碎片 / 弹壳 / 贴花</h4><p>环形缓冲池：碎片 256、弹壳 60、贴花 160；程序化 4×2 贴花图集（map + orm + nrm）。</p><div class="src-ref">DebrisPool · ShellPool · DecalPool</div></div>' +
-        '<div class="card"><div class="card-tag">effects/effects.ts</div><h4>特效系统</h4><p>5 个池 + 5 个批次 + 3 张图集；spawn API、24 个发射器槽位、5 次 draw call。</p><div class="src-ref">Effects · EffectsView · EffectsMaterial</div></div>' +
+        '<div class="card"><div class="card-tag">effects/system.ts</div><h4>特效系统</h4><p>6 个池 + 4 个批次 + 3 张图集；spawn API、24 个发射器槽位、5 次 draw call。</p><div class="src-ref">Effects · EffectsView · EffectsMaterial</div></div>' +
         '<div class="card"><div class="card-tag">audio/synthesis.ts</div><h4>程序化合成</h4><p>振荡器、噪声、包络、RBJ 双二阶滤波、模态合成、tanh 饱和、卷积混响 IR。</p><div class="src-ref">biquadCoeffs · modal · rifleShot</div></div>' +
-        '<div class="card"><div class="card-tag">audio/audio.ts</div><h4>WebAudio 节点图</h4><p>5 条总线、2 条卷积混响路径、4 个声部池、压缩/限幅主链、HRTF 定位。</p><div class="src-ref">createEngine · selectVoice · update</div></div>' +
+        '<div class="card"><div class="card-tag">audio/audio.ts</div><h4>WebAudio 节点图</h4><p>5 条总线、2 条卷积混响路径、4 个声部池、压缩/限幅主链、HRTF 定位。</p><div class="src-ref">createAudio · createEngine · selectVoice · update</div></div>' +
         '<div class="card"><div class="card-tag">audio/music.ts</div><h4>音乐与 IR</h4><p>100 BPM、4 个和弦、5 个循环层；室外 1.4 s / 棚内 2.2 s 程序化脉冲响应。</p><div class="src-ref">musicDrone · musicOst · irOutdoor · irShed</div></div>' +
         '</div>' +
 
@@ -3232,20 +3463,20 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '&nbsp;&nbsp;v<sub>z</sub> += cos(p<sub>x</sub> · 1.9 + seed · 1.3 + t · 1.3) · turb · &Delta;t' +
         '</div>' +
         '<div class="prose">' +
-        '<p>外观由归一化年龄 <code>t</code> 驱动。尺寸曲线用 <code>w = 1 &minus; (1 &minus; t)<sup>sk</sup></code> 在起始尺寸 <code>s0</code> 和结束尺寸 <code>s1</code> 之间插值；<code>sk</code> 越大，尺寸越晚才长到目标值。透明度有淡入段和淡出段，淡出用 smoothstep <code>q&sup2;(3 &minus; 2q)</code> 让边缘更柔和。颜色可以用色带（ramp）随年龄变化，例如火焰从白黄逐渐变红变暗。</p>' +
+        '<p>外观由归一化年龄 <code>t</code> 驱动。尺寸曲线用 <code>w = 1 &minus; (1 &minus; t)<sup>sizePower</sup></code> 在起始尺寸 <code>sizeStart</code> 和结束尺寸 <code>sizeEnd</code> 之间插值；<code>sizePower</code> 越大，尺寸越晚才长到目标值。透明度有淡入段和淡出段，淡出用 smoothstep <code>q&sup2;(3 &minus; 2q)</code> 让边缘更柔和。颜色可以用色带（ramp）随年龄变化，例如火焰从白黄逐渐变红变暗。</p>' +
         '</div>' +
         '<div class="formula">' +
         't = age / life<br>' +
-        'w = 1 &minus; (1 &minus; t)<sup>sk</sup><br>' +
-        'size = s<sub>0</sub> + (s<sub>1</sub> &minus; s<sub>0</sub>) · w<br><br>' +
-        '<span class="hl">淡入</span>：t &lt; fin 时 &nbsp; &alpha; *= t / fin<br>' +
-        '<span class="hl">淡出</span>：t &gt; fout 时 &nbsp; q = 1 &minus; (t &minus; fout) / (1 &minus; fout)，&alpha; *= q&sup2;(3 &minus; 2q)<br><br>' +
+        'w = 1 &minus; (1 &minus; t)<sup>sizePower</sup><br>' +
+        'size = sizeStart + (sizeEnd &minus; sizeStart) · w<br><br>' +
+        '<span class="hl">淡入</span>：t &lt; fadeIn 时 &nbsp; &alpha; *= t / fadeIn<br>' +
+        '<span class="hl">淡出</span>：t &gt; fadeOut 时 &nbsp; q = 1 &minus; (t &minus; fadeOut) / (1 &minus; fadeOut)，&alpha; *= q&sup2;(3 &minus; 2q)<br><br>' +
         '<span class="hl">火焰色带</span>（ramp 1）：<br>' +
         '&nbsp;&nbsp;r *= (1 &minus; t)<sup>0.5</sup> &nbsp;&nbsp; g *= (1 &minus; t)<sup>1.4</sup> &nbsp;&nbsp; b *= (1 &minus; t)<sup>3</sup>' +
         '</div>' +
         '<div class="prose">' +
         '<p><strong>排序：</strong>alpha 混合是有顺序的（<code>C = C<sub>src</sub>·&alpha; + C<sub>dst</sub>·(1 &minus; &alpha;)</code>），所以半透明粒子必须从远到近画。加性混合（additive）满足交换律，不需要排序。Saltline 的 lit 粒子池开启排序，按到相机的距离平方降序排列；因为相邻帧顺序变化很小，用插入排序就足够快。add 粒子池不排序。</p>' +
-        '<p><strong>Saltline 的实现：</strong><code>ParticlePool</code>（<code>src/effects/particles.ts</code>）把每个字段存成独立的 <code>Float32Array</code>（SoA，Structure of Arrays，结构数组：所有粒子的同一个字段连续存放，方便批量读写），容量固定：lit 池 1400、add 池 3040、tracer 池 48。粒子槽位用<strong>空闲栈</strong>回收：<code>emit()</code> 从 <code>free[--freeTop]</code> 取槽位，过期时 <code>free[freeTop++] = idx</code> 归还；栈空时返回 <code>-1</code>，调用方丢弃这次发射。每帧 <code>update()</code> 把存活粒子写进 <code>ParticleBatch</code>：每个粒子展开成 6 个顶点（两个三角形），每个顶点 16 个 float（<code>PARTICLE_STRIDE = 16</code>，stride 即步长，表示相邻顶点在数组里相隔 16 个 float），所以一个粒子占 96 个 float。批次写完后 <code>end()</code> 返回 <code>subarray()</code>，赋给响应式 <code>SignalRef&lt;Float32Array&gt;</code>（一个可被订阅的引用，值一变就通知视图重绘），触发 <code>&lt;EffectsView&gt;</code> 重绘。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>ParticlePool</code>（<code>src/effects/particles.ts</code>）把每个字段存成独立的类型化数组（大多是 <code>Float32Array</code>，枚举字段用 <code>Uint8Array</code>；SoA，Structure of Arrays，结构数组：所有粒子的同一个字段连续存放，方便批量读写），容量固定：lit 池 1400、add 池 3040、tracer 池 48。粒子槽位用<strong>空闲栈</strong>回收：<code>emit()</code> 从 <code>free[--freeTop]</code> 取槽位，过期时 <code>free[freeTop++] = idx</code> 归还；栈空时返回 <code>-1</code>，调用方丢弃这次发射。每帧 <code>update()</code> 把存活粒子写进 <code>ParticleBatch</code>：每个粒子展开成 6 个顶点（两个三角形），每个顶点 16 个 float（<code>PARTICLE_STRIDE = 16</code>，stride 即步长，表示相邻顶点在数组里相隔 16 个 float），所以一个粒子占 96 个 float。批次写完后 <code>end()</code> 返回 <code>subarray()</code>，赋给响应式 <code>SignalRef&lt;Float32Array&gt;</code>（一个可被订阅的引用，值一变就通知视图重绘），触发 <code>&lt;EffectsView&gt;</code> 重绘。</p>' +
         '</div>' +
 
         '<div class="diagram">' + particlePipelineSvg() +
@@ -3278,17 +3509,17 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '<div class="diagram-caption">空闲栈不覆盖存活粒子、满了丢弃；环形缓冲永不失败、覆盖最旧槽位</div></div>' +
 
         codeNote('输入是容量 <code>cap</code> 和是否排序；步骤是给每个字段分配一个 <code>Float32Array</code>，并用 <code>free[]</code> 初始化空闲栈；输出是一个固定容量、运行时不再分配内存的粒子池。') +
-        T.code(POOL_FIELDS_SRC, { file: 'examples/saltline/src/effects/particles.ts', lines: '370-457 (trimmed)', title: 'ParticlePool：SoA 字段与空闲栈初始化' }) +
+        T.code(POOL_FIELDS_SRC, { file: 'examples/saltline/src/effects/particles.ts', lines: '397-478 (trimmed)', title: 'ParticlePool：SoA 字段与空闲栈初始化' }) +
         codeNote('输入是位置、速度、寿命和起止尺寸；步骤是从空闲栈弹出一个槽位、写入字段、把 <code>age</code> 设为 <code>-1</code>（下一帧才开始计时）；输出是槽位下标，池满时返回 <code>-1</code>。') +
-        T.code(POOL_EMIT_SRC, { file: 'examples/saltline/src/effects/particles.ts', lines: '459-506 (trimmed)', title: 'ParticlePool.emit()' }) +
+        T.code(POOL_EMIT_SRC, { file: 'examples/saltline/src/effects/particles.ts', lines: '486-533 (trimmed)', title: 'ParticlePool.emit()' }) +
         codeNote('输入是 <code>dt</code>、相机位置、风和全局时间；步骤是遍历存活粒子做积分与过期回收、按到相机距离平方算排序键、用插入排序从远到近排列；输出是写满的 <code>ParticleBatch</code> 和更新后的存活数 <code>n</code>。') +
-        T.code(POOL_UPDATE_SRC, { file: 'examples/saltline/src/effects/particles.ts', lines: '508-600 (trimmed)', title: 'ParticlePool.update()：积分、回收、排序' }) +
+        T.code(POOL_UPDATE_SRC, { file: 'examples/saltline/src/effects/particles.ts', lines: '535-687 (trimmed)', title: 'ParticlePool.update()：积分、回收、排序' }) +
         codeNote('输入是一个粒子的 16 个属性；步骤是把同一个粒子的 6 个顶点（两个三角形）依次写进扁平 <code>Float32Array</code>，每个顶点占 16 个 float；输出是 <code>end()</code> 返回的 <code>subarray</code>，可直接上传 GPU。') +
-        T.code(BATCH_PUSH_SRC, { file: 'examples/saltline/src/effects/particles.ts', lines: '303-367', title: 'ParticleBatch：6 顶点/粒子，stride 16' }) +
+        T.code(BATCH_PUSH_SRC, { file: 'examples/saltline/src/effects/particles.ts', lines: '323-390', title: 'ParticleBatch：6 顶点/粒子，stride 16' }) +
 
         '<div class="prose">' +
         '<h4>图集与混合</h4>' +
-        '<p><strong>通用做法：</strong>图集（atlas）把多帧小图打包进一张纹理，粒子用帧号选择子矩形，减少纹理切换。UV 是纹理坐标（u 横向、v 纵向，通常取 0–1），子矩形 UV 就是“这张小图在大图里的位置”。Saltline 的三张图集都是启动时程序化生成的：<code>lit</code> 4×2（烟/火，RG 存法线、B 存厚度、A 存密度）、<code>add</code> 4×2（辉光、火花、枪口 A/B、环、火、点、锥）、<code>decal</code> 4×2（弹孔、焦痕、烟灰、玻璃，带 map/orm/nrm 三张图；ORM 是 Occlusion-Roughness-Metallic 的打包贴图，nrm 是法线贴图）。</p>' +
+        '<p><strong>通用做法：</strong>图集（atlas）把多帧小图打包进一张纹理，粒子用帧号选择子矩形，减少纹理切换。UV 是纹理坐标（u 横向、v 纵向，通常取 0–1），子矩形 UV 就是“这张小图在大图里的位置”。Saltline 的三张图集都是启动时程序化生成的：<code>lit</code> 4×2（烟/火，RG 存法线、B 存厚度、A 存密度）、<code>add</code> 4×2（辉光、火花、枪口 A/B、环、火、点、锥）、<code>decal</code> 4×2（弹孔、焦痕、烟灰、玻璃，带 map/orm/nrm 三张图；ORM 的 G 通道存粗糙度、B 通道存金属度，nrm 是法线贴图）。</p>' +
         '<p><strong>混合：</strong>lit 粒子用 alpha 混合（<code>transparent: true</code>、<code>depthWrite: false</code>、<code>depthTest: true</code>），add 粒子用 <code>blend="additive"</code>。两者都在片元着色器里做 ACES 色调映射（Academy Color Encoding System，电影行业常用的高光压缩曲线）和 gamma 2.2 编码（把线性光转成显示器能正确显示的亮度，<code>uTonemap &gt; 0.5</code> 时）。</p>' +
         '</div>' +
         '<div class="formula">' +
@@ -3326,13 +3557,13 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
           webgpu: ADD_FRAGMENT_WGSL,
           webgl2: ADD_FRAGMENT_GLSL300,
           webgl1: ADD_FRAGMENT_GLSL100,
-          note: '<strong>Saltline 实现：</strong>使用 GLSL ES 3.00（WebGL2），源码在 <code>particles.ts</code> 的 <code>ADD_FRAGMENT</code>（998-1023 行），<code>${ACES_GLSL}</code> 展开为上面的 <code>aces()</code> 函数。<br>' +
+          note: '<strong>Saltline 实现：</strong>使用 GLSL ES 3.00（WebGL2），源码在 <code>particles.ts</code> 的 <code>ADD_FRAGMENT</code>（1038-1063 行），<code>${ACES_GLSL}</code> 展开为上面的 <code>aces()</code> 函数。<br>' +
             '<strong>WebGL1 回退：</strong>这个片元着色器本身完全可以用 GLSL ES 1.00 表达（<code>texture()</code> → <code>texture2D()</code>、<code>in</code> → <code>varying</code>、<code>out</code> → <code>gl_FragColor</code>）。但完整的粒子顶点着色器用了 <code>gl_VertexID</code>（WebGL2 才有）来生成四边形角点；WebGL1 回退需要把角点索引放进顶点属性，或用 <code>ANGLE_instanced_arrays</code> 扩展做实例化。<br>' +
-            '<strong>WebGPU 差异：</strong>纹理和采样器分开绑定（<code>@binding(0)</code> / <code>@binding(1)</code>）；uniform 必须放进 16 字节对齐的 uniform buffer（这里两个 f32 占 8 字节，结构体对齐 4）；<code>textureSample</code> 要求统一控制流，所以先采样再 <code>discard</code>；加性混合是管线状态（<code>srcFactor: \'one\', dstFactor: \'one\'</code>，或 <code>\'src-alpha\', \'one\'</code>），不是着色器里的操作；WebGPU 的 NDC（Normalized Device Coordinates，归一化设备坐标）z 是 [0,1]，纹理原点在左上角。',
+            '<strong>WebGPU 差异：</strong>纹理和采样器分开绑定（源文件通过 <code>sceneWgsl()</code> 生成的 uniform 绑定占第 0 组，纹理在 <code>@binding(1)</code>、采样器在 <code>@binding(2)</code>）；uniform 必须放进 16 字节对齐的 uniform buffer（这里每个 uniform 占 vec4）；<code>textureSample</code> 要求统一控制流，所以先采样再 <code>discard</code>；加性混合是管线状态（<code>srcFactor: \'one\', dstFactor: \'one\'</code>，或 <code>\'src-alpha\', \'one\'</code>），不是着色器里的操作；WebGPU 的 NDC（Normalized Device Coordinates，归一化设备坐标）z 是 [0,1]，纹理原点在左上角。',
         }) +
 
         codeNote('输入是图集采样 <code>t</code>、顶点颜色、法线/切线基和太阳方向；步骤是先算 alpha 并丢弃透明像素，再用球面法线 + 切线空间法线混合出受光法线，叠加太阳/环境光和火焰自发光，最后做 ACES 色调映射与 gamma 编码；输出是片元颜色。') +
-        T.code(LIT_FRAGMENT_SRC, { file: 'examples/saltline/src/effects/particles.ts', lines: '945-996', title: 'LIT_FRAGMENT：受光粒子的法线、太阳与火焰核心' }) +
+        T.code(LIT_FRAGMENT_SRC, { file: 'examples/saltline/src/effects/particles.ts', lines: '984-1035', title: 'LIT_FRAGMENT：受光粒子的法线、太阳与火焰核心' }) +
 
         // ---------------------------------------------------------------------
         // Section 2 — debris / shell / decal pools
@@ -3355,26 +3586,26 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '</div>' +
 
         codeNote('输入是碎片的位置、速度、尺寸、颜色、寿命和地面高度；步骤是把写指针 <code>next</code> 往后挪一格（绕回开头就覆盖最旧碎片），写入状态并随机生成一个旋转轴；输出是槽位里的一份新碎片数据。') +
-        T.code(DEBRIS_ADD_SRC, { file: 'examples/saltline/src/effects/pools.ts', lines: '859-903', title: 'DebrisPool.add()：环形缓冲写入' }) +
+        T.code(DEBRIS_ADD_SRC, { file: 'examples/saltline/src/effects/pools.ts', lines: '960-1004', title: 'DebrisPool.add()：环形缓冲写入' }) +
         codeNote('输入是 <code>dt</code> 和批次；步骤是遍历所有槽位，对存活碎片做重力积分、地面反弹/静止判定、按剩余寿命缩放，再用 Rodrigues 矩阵旋转网格顶点；输出是写进批次的三角形和存活数 <code>live</code>。') +
-        T.code(DEBRIS_UPDATE_SRC, { file: 'examples/saltline/src/effects/pools.ts', lines: '904-975 (trimmed)', title: 'DebrisPool.update()：重力、反弹、Rodrigues 旋转' }) +
+        T.code(DEBRIS_UPDATE_SRC, { file: 'examples/saltline/src/effects/pools.ts', lines: '1006-1091 (trimmed)', title: 'DebrisPool.update()：重力、反弹、Rodrigues 旋转' }) +
         codeNote('输入是命中点、表面法线、贴花类型和大小；步骤是随机挑一帧图集、在环形缓冲里占一个槽位、围绕法线构造切线基并写入 4 个角；如果池已满，就把最旧的 14 个贴花透明度按 <code>(i+1)/15</code> 渐隐；输出是更新后的顶点缓冲。') +
-        T.code(DECAL_ADD_SRC, { file: 'examples/saltline/src/effects/pools.ts', lines: '1420-1525 (trimmed)', title: 'DecalPool.add()：切线基、四角写入、最旧渐隐' }) +
+        T.code(DECAL_ADD_SRC, { file: 'examples/saltline/src/effects/pools.ts', lines: '1640-1753 (trimmed)', title: 'DecalPool.add()：切线基、四角写入、最旧渐隐' }) +
 
         // ---------------------------------------------------------------------
         // Section 3 — effects system
         // ---------------------------------------------------------------------
         '<div class="prose">' +
         '<h3>3. 特效系统：池、批次与响应式几何</h3>' +
-        '<p><strong>Saltline 的实现：</strong><code>Effects</code>（<code>src/effects/effects.ts</code>）把 5 个池、5 个批次、3 张图集和 5 个响应式几何信号组合在一起。容量常量：<code>LIT_CAP = 1400</code>、<code>ADD_CAP = 3200</code>、<code>ADD_POOL_CAP = 3040</code>、<code>TRACER_CAP = 48</code>、<code>DEBRIS_CAP = 256</code>、<code>SHELL_CAP = 60</code>、<code>DECAL_CAP = 160</code>、<code>EMITTER_SLOTS = 24</code>。对外暴露 <code>sparks</code>、<code>smoke</code>、<code>dust</code>、<code>debris</code>、<code>splash</code>、<code>impact</code>、<code>tracer</code>、<code>muzzleFlash</code>、<code>shell</code>、<code>explosion</code>、<code>decal</code>、<code>addEmitter</code>、<code>footstep</code>、<code>land</code> 等生成接口（spawn API；发射器 emitter 是持续产生粒子的“水龙头”，例如烟囱、火焰点）。</p>' +
-        '<p>每帧 <code>update(dt, cameraPos)</code> 依次更新发射器、lit 池、add 池、tracer 池、碎片池、弹壳池和贴花池，把结果写进 5 个 <code>SignalRef&lt;Float32Array&gt;</code>。<code>&lt;EffectsView&gt;</code>（<code>src/effects/components.tsx</code>）用 5 个 <code>&lt;EffectsMaterial&gt;</code> 分别绘制贴花、碎片、弹壳、lit 粒子和 add 粒子，所以 <code>stats().drawCalls</code> 恒为 5（draw call 是一次“让 GPU 画一批东西”的调用，越少越省 CPU）。因为 gfx 的共享 <code>&lt;material&gt;</code> 组件只接受 4 个内置属性数组，Saltline 在本地写了一个 <code>EffectsMaterial</code>，直接接收预交错的顶点缓冲和任意属性名。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>Effects</code>（<code>src/effects/system.ts</code>）把 6 个池（lit / add / tracer 粒子池，碎片、弹壳、贴花池）、4 个批次、3 张图集和 5 个响应式几何信号组合在一起。容量常量：<code>LIT_CAP = 1400</code>、<code>ADD_CAP = 3200</code>、<code>ADD_POOL_CAP = 3040</code>、<code>TRACER_CAP = 48</code>、<code>DEBRIS_CAP = 256</code>、<code>SHELL_CAP = 60</code>、<code>DECAL_CAP = 160</code>、<code>EMITTER_SLOTS = 24</code>。对外暴露 <code>sparks</code>、<code>smoke</code>、<code>dust</code>、<code>debris</code>、<code>splash</code>、<code>impact</code>、<code>tracer</code>、<code>muzzleFlash</code>、<code>shell</code>、<code>explosion</code>、<code>decal</code>、<code>addEmitter</code>、<code>footstep</code>、<code>land</code> 等生成接口（spawn API；发射器 emitter 是持续产生粒子的“水龙头”，例如烟囱、火焰点）。</p>' +
+        '<p>每帧 <code>update(dt, cameraPos)</code> 依次更新发射器、lit 池、add 池、tracer 池、碎片池、弹壳池和贴花池，把结果写进 5 个 <code>SignalRef&lt;Float32Array&gt;</code>。<code>&lt;EffectsView&gt;</code>（<code>src/effects/EffectsView.tsx</code>）用 5 个 <code>&lt;EffectsMaterial&gt;</code> 分别绘制贴花、碎片、弹壳、lit 粒子和 add 粒子，所以 <code>stats().drawCalls</code> 恒为 5（draw call 是一次“让 GPU 画一批东西”的调用，越少越省 CPU）。因为 gfx 的共享 <code>&lt;material&gt;</code> 组件只接受 4 个内置属性数组，Saltline 在本地写了一个 <code>EffectsMaterial</code>，直接接收预交错的顶点缓冲和任意属性名，并支持 WGSL 与纹理选项。</p>' +
         '</div>' +
 
-        T.code(EFFECTS_FIELDS_SRC, { file: 'examples/saltline/src/effects/effects.ts', lines: '289-310', title: 'Effects：池、批次、图集与响应式几何' }) +
+        T.code(EFFECTS_FIELDS_SRC, { file: 'examples/saltline/src/effects/system.ts', lines: '307-328', title: 'Effects：池、批次、图集与响应式几何' }) +
         codeNote('输入是 <code>dt</code> 和相机位置；步骤是更新发射器，然后对每个池依次 <code>begin()</code> → <code>update()</code> → <code>end()</code>，把返回的顶点数组赋给对应的 <code>SignalRef</code>；输出是 5 份新的顶点缓冲，视图层据此重绘。') +
-        T.code(EFFECTS_UPDATE_SRC, { file: 'examples/saltline/src/effects/effects.ts', lines: '2113-2168 (trimmed)', title: 'Effects.update()：每帧重建 5 个顶点缓冲' }) +
+        T.code(EFFECTS_UPDATE_SRC, { file: 'examples/saltline/src/effects/system.ts', lines: '2138-2192 (trimmed)', title: 'Effects.update()：每帧重建 5 个顶点缓冲' }) +
         codeNote('输入是响应式的顶点数组、材质参数和纹理；步骤是第一次绘制时创建材质，之后每次绘制把当前顶点数组和 uniform 交给 <code>drawMaterial</code>；输出是一次带混合状态的 GPU 绘制。') +
-        T.code(EFFECTS_MATERIAL_SRC, { file: 'examples/saltline/src/effects/components.tsx', lines: '71-112', title: 'EffectsMaterial：预交错顶点缓冲 + 任意属性名' }) +
+        T.code(EFFECTS_MATERIAL_SRC, { file: 'examples/saltline/src/effects/EffectsView.tsx', lines: '77-126', title: 'EffectsMaterial：预交错顶点缓冲 + 任意属性名' }) +
 
         // ---------------------------------------------------------------------
         // Section 4 — procedural audio synthesis
@@ -3436,18 +3667,18 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '</div>' +
 
         codeNote('输入是滤波类型、截止频率、Q 值和采样率；步骤是先用 RBJ 公式算出 5 个系数 <code>b0 b1 b2 a1 a2</code>，再对每个样本做直接 II 型转置的“读入 x → 算 y → 更新 z1/z2”；输出是原地滤波后的样本数组。') +
-        T.code(BIQUAD_SRC, { file: 'examples/saltline/src/audio/synthesis.ts', lines: '81-135', title: 'RBJ 双二阶系数与直接 II 型转置' }) +
-        T.code(DECAY_ENV_SRC, { file: 'examples/saltline/src/audio/synthesis.ts', lines: '189-196', title: 'decayEnv：指数衰减包络' }) +
-        T.code(MODAL_SRC, { file: 'examples/saltline/src/audio/synthesis.ts', lines: '339-361', title: 'modal：衰减正弦分音叠加' }) +
+        T.code(BIQUAD_SRC, { file: 'examples/saltline/src/audio/synthesis.ts', lines: '85-137', title: 'RBJ 双二阶系数与直接 II 型转置' }) +
+        T.code(DECAY_ENV_SRC, { file: 'examples/saltline/src/audio/synthesis.ts', lines: '193-199', title: 'decayEnv：指数衰减包络' }) +
+        T.code(MODAL_SRC, { file: 'examples/saltline/src/audio/synthesis.ts', lines: '344-367', title: 'modal：衰减正弦分音叠加' }) +
         codeNote('输入是采样率、随机数、变体和音高/亮度参数；步骤是把 4 类声音叠在一起：极短的高通噪声（枪口爆裂）、160→45 Hz 的正弦扫频（枪身）、几段滤波噪声（尾音）、两组模态分音（机械咔哒声）；输出是经过 tanh 饱和和峰值缩放的 0.32 s 单声道样本。') +
-        T.code(RIFLE_SHOT_SRC, { file: 'examples/saltline/src/audio/synthesis.ts', lines: '450-523', title: 'rifleShot：噪声瞬态 + 正弦扫频 + 模态机械声 + 饱和' }) +
+        T.code(RIFLE_SHOT_SRC, { file: 'examples/saltline/src/audio/synthesis.ts', lines: '456-529', title: 'rifleShot：噪声瞬态 + 正弦扫频 + 模态机械声 + 饱和' }) +
 
         '<div class="prose">' +
-        '<p><strong>Saltline 的合成架构：</strong>每个声音是一个 <code>SynthFn(sr, rng, variant)</code>，返回 <code>Float32Array</code>（单声道）或 <code>Float32Array[]</code>（立体声/IR）。耗时长的生成器写成 <code>function*</code>，在分块之间 <code>yield</code>，引擎的 <code>pumpQueue()</code> 每帧最多花 6 ms 渲染，剩下的用 <code>setTimeout(pumpQueue, 12)</code> 继续，避免卡住主线程。每个声音在 <code>library.ts</code> 的 <code>SOUNDS</code> 里声明变体数 <code>n</code>、采样率 <code>sr</code>、峰值归一化目标 <code>peak</code>、总线 <code>bus</code>、同名最大声部数 <code>max</code>、抢占优先级 <code>pri</code>、是否启动时同步渲染 <code>boot</code>、定位参数 <code>ref</code>/<code>roll</code>，以及 <code>loop</code>/<code>music</code>/<code>ir</code> 标记。渲染完成后统一做边缘淡入淡出和峰值归一化。</p>' +
+        '<p><strong>Saltline 的合成架构：</strong>每个声音是一个 <code>SynthFn(sr, rng, variant)</code>，返回 <code>Float32Array</code>（单声道）或 <code>Float32Array[]</code>（立体声/IR）。耗时长的生成器写成 <code>function*</code>，在分块之间 <code>yield</code>，引擎的 <code>pumpQueue()</code> 每帧最多花 6 ms 渲染，剩下的用 <code>setTimeout(pumpQueue, 12)</code> 继续，避免卡住主线程。每个声音在 <code>library.ts</code> 的 <code>SOUNDS</code> 里声明变体数 <code>variants</code>、采样率 <code>sr</code>、峰值归一化目标 <code>peak</code>、总线 <code>bus</code>、同名最大声部数 <code>max</code>、抢占优先级 <code>pri</code>、是否启动时同步渲染 <code>boot</code>、定位参数 <code>ref</code>/<code>roll</code>，以及 <code>loop</code>/<code>music</code>/<code>impulse</code> 标记。渲染完成后统一做边缘淡入淡出和峰值归一化。</p>' +
         '</div>' +
 
         codeNote('输入是声音名和它的生成函数；步骤是声明变体数、采样率、峰值、总线、同名上限、抢占优先级等元数据；输出是 <code>SOUNDS</code> 表里的一条记录，引擎据此预渲染并缓存样本。') +
-        T.code(SOUND_DEF_SRC, { file: 'examples/saltline/src/audio/library.ts', lines: '74-120 (trimmed)', title: 'SoundDef 与 rifle_shot 条目' }) +
+        T.code(SOUND_DEF_SRC, { file: 'examples/saltline/src/audio/library.ts', lines: '75-115 (trimmed)', title: 'SoundDef 与 rifle_shot 条目' }) +
 
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">交互</span><h3>程序化合成：波形与频谱</h3><span class="demo-hint">WebAudio · Canvas2D</span></div>' +
@@ -3469,7 +3700,7 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '<div class="prose">' +
         '<h3>5. WebAudio 节点图与引擎</h3>' +
         '<p><strong>通用做法：</strong>WebAudio（浏览器内置的音频 API）是一个节点图（node graph）：源节点（<code>AudioBufferSourceNode</code>、振荡器）→ 处理节点（<code>GainNode</code> 增益、<code>BiquadFilterNode</code> 双二阶滤波、<code>ConvolverNode</code> 卷积混响、<code>DynamicsCompressorNode</code> 动态压缩、<code>WaveShaperNode</code> 波形整形/软限幅、<code>PannerNode</code> 空间定位）→ 输出节点（<code>AudioContext.destination</code>）。参数用 <code>AudioParam</code> 调度（<code>setValueAtTime</code>、<code>linearRampToValueAtTime</code>、<code>setTargetAtTime</code>），时间基准是 <code>ctx.currentTime</code>。浏览器有自动播放策略：<code>AudioContext</code> 通常要在用户手势（点击/按键）里 <code>resume()</code> 才能出声。</p>' +
-        '<p><strong>Saltline 的实现：</strong><code>createEngine()</code>（<code>src/audio/audio.ts</code>）搭了一张固定图：</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>createAudio(context)</code>（<code>src/audio/audio.ts</code>）创建 <code>AudioContext</code> 并调用内部 <code>createEngine()</code> 搭了一张固定图（无 WebAudio 时退回 <code>createSilentAudio()</code>）：</p>' +
         '<ul>' +
         '<li><strong>主链：</strong><code>master → compressor → compGain(0.45) → shaper → volume(0.9) → destination</code>。压缩器阈值 −10 dB、拐点 6 dB、比率 6:1、attack 2 ms、release 140 ms；<code>WaveShaperNode</code> 用 2049 点曲线做软限幅（|x| ≤ 0.6 线性，超过 0.6 用 tanh 压到 1），2× 过采样。</li>' +
         '<li><strong>总线（bus）：</strong>把同类声音先汇到一条“公共通道”再统一调音量/加效果，就像调音台的推子。Saltline 有 5 条：<code>world(1.0)</code>、<code>near(0.95)</code>、<code>amb(0.55)</code>、<code>dry(1.0)</code>、<code>music(0.62)</code>。world/near/amb 先经过全局 <code>lowpass</code>（20000 Hz，Q 0.5）和 <code>pauseGain</code> 再进 master；dry 直接进 master；music 经过 <code>musicDuck</code> 再进 master。</li>' +
@@ -3502,12 +3733,12 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '</div>' +
 
         codeNote('输入是 <code>ctx</code> 和增益工具函数；步骤是先连主链（master → 压缩 → 补偿增益 → 软限幅 → 音量 → 扬声器），再建全局低通/暂停增益和 5 条总线；输出是一张可用的 WebAudio 节点图。') +
-        T.code(AUDIO_MAIN_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '516-600 (trimmed)', title: '主链与总线：压缩、软限幅、lowpass、5 条 bus' }) +
+        T.code(AUDIO_MAIN_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '535-585', title: '主链与总线：压缩、软限幅、lowpass、5 条 bus' }) +
         codeNote('输入是已经建好的总线节点；步骤是把 world/near 的发送汇到 <code>reverbSend</code>，按室内/室外分成两条卷积路径，再把返回信号接回 lowpass；输出是两条可切换的卷积混响路径。') +
-        T.code(AUDIO_REVERB_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '516-600 (trimmed)', title: '混响发送：两条卷积路径与 IR 绑定' }) +
-        T.code(PANNER_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '609-620', title: 'createPanner：HRTF / equalpower + inverse 距离模型' }) +
+        T.code(AUDIO_REVERB_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '587-616', title: '混响发送：两条卷积路径与 IR 绑定' }) +
+        T.code(PANNER_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '628-637', title: 'createPanner：HRTF / equalpower + inverse 距离模型' }) +
         codeNote('输入是声部池、声音名、声音定义和当前时间；步骤是遍历池子找空闲声部、统计同名数量、记录最旧同名和最低优先级声部；输出是选中的声部（或 <code>null</code> 表示丢弃）。') +
-        T.code(SELECT_VOICE_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '685-716', title: 'selectVoice：空闲声部、同名上限、优先级抢占' }) +
+        T.code(SELECT_VOICE_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '704-734', title: 'selectVoice：空闲声部、同名上限、优先级抢占' }) +
 
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">交互</span><h3>声部池与优先级抢占</h3><span class="demo-hint">Canvas2D · 8 槽位</span></div>' +
@@ -3524,8 +3755,8 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '</div>' +
 
         codeNote('输入是每帧的 <code>dt</code>；步骤是同步监听者位置、检测是否进入室内、平滑 <code>interior</code> 并更新两条混响增益，再按死亡状态平滑 <code>deafness</code> 并压低全局低通；输出是下一帧的混响混合和低通截止频率。') +
-        T.code(AUDIO_UPDATE_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '1557-1660 (trimmed)', title: 'update()：监听者、室内检测、混响混合、耳鸣低通' }) +
-        T.code(MUSIC_TARGETS_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '938-960', title: 'musicTargets：按战斗强度混合 5 个音乐层' }) +
+        T.code(AUDIO_UPDATE_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '1576-1684 (trimmed)', title: 'update()：监听者、室内检测、混响混合、耳鸣低通' }) +
+        T.code(MUSIC_TARGETS_SRC, { file: 'examples/saltline/src/audio/audio.ts', lines: '957-969', title: 'musicTargets：按战斗强度混合 5 个音乐层' }) +
 
         // ---------------------------------------------------------------------
         // Section 6 — music & IR
@@ -3560,9 +3791,9 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '</div>' +
 
         codeNote('输入是采样率、随机数、音高和包络时间；步骤是用 3 个略微失谐的锯齿波相位累加器叠加，再乘上 attack/release 包络；输出是一段可循环的 drone 样本。') +
-        T.code(MUSIC_TIMING_SRC, { file: 'examples/saltline/src/audio/music.ts', lines: '35-86', title: 'MUSIC_TIMING、CHORDS 与失谐锯齿 drone 声部' }) +
+        T.code(MUSIC_TIMING_SRC, { file: 'examples/saltline/src/audio/music.ts', lines: '36-86', title: 'MUSIC_TIMING、CHORDS 与失谐锯齿 drone 声部' }) +
         codeNote('输入是采样率和随机数；步骤是先在时间轴上放几个早期反射抽头，再叠加一段指数衰减的滤波噪声作为晚期混响尾；输出是 1.4 s（室外）或 2.2 s（棚内）的脉冲响应数组。') +
-        T.code(IR_SRC, { file: 'examples/saltline/src/audio/music.ts', lines: '428-492', title: 'irOutdoor / irShed：程序化脉冲响应' }) +
+        T.code(IR_SRC, { file: 'examples/saltline/src/audio/music.ts', lines: '429-493', title: 'irOutdoor / irShed：程序化脉冲响应' }) +
 
         '<div class="demo">' +
         '<div class="demo-head"><span class="demo-tag">交互</span><h3>卷积混响：脉冲响应 × 输入信号</h3><span class="demo-hint">Canvas2D · 实时卷积</span></div>' +
@@ -3579,7 +3810,7 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '</div>' +
 
         '<div class="callout tip"><div class="callout-title">读源码的顺序</div>' +
-        '<p>特效：先看 <code>effects/particles.ts</code> 的 <code>ParticlePool</code> 和 <code>ParticleBatch</code>，再看 <code>effects/pools.ts</code> 的环形缓冲池，最后看 <code>effects/effects.ts</code> 的 <code>Effects.update()</code> 和 <code>components.tsx</code> 的 <code>EffectsView</code>。音频：先看 <code>audio/synthesis.ts</code> 的滤波/包络/模态原语，再看 <code>audio/library.ts</code> 的 <code>SoundDef</code>，然后看 <code>audio/audio.ts</code> 的节点图和 <code>update()</code>，最后看 <code>audio/music.ts</code> 的音乐层与 IR。</p></div>' +
+        '<p>特效：先看 <code>effects/particles.ts</code> 的 <code>ParticlePool</code> 和 <code>ParticleBatch</code>，再看 <code>effects/pools.ts</code> 的环形缓冲池，最后看 <code>effects/system.ts</code> 的 <code>Effects.update()</code> 和 <code>effects/EffectsView.tsx</code> 的 <code>EffectsView</code>。音频：先看 <code>audio/synthesis.ts</code> 的滤波/包络/模态原语，再看 <code>audio/library.ts</code> 的 <code>SoundDef</code>，然后看 <code>audio/audio.ts</code> 的节点图和 <code>update()</code>，最后看 <code>audio/music.ts</code> 的音乐层与 IR。</p></div>' +
 
         '<div class="prose"><h3>术语速查表</h3>' +
         '<p>下面把本章出现的缩写和术语集中解释一遍，方便回头查。</p></div>' +
@@ -3603,7 +3834,7 @@ export function irShed(sr: number, rng: Rng): Float32Array[] {
         '<div class="summary"><h4>本章要点</h4><ul>' +
         '<li>粒子 = 状态 + 半隐式欧拉积分 + 按年龄计算外观；阻力用 <code>1 &minus; e<sup>&minus;drag·&Delta;t</sup></code> 做到帧率无关；alpha 混合需要从远到近排序，additive 不需要。</li>' +
         '<li>固定容量池避免运行时分配：空闲栈（不覆盖、满了丢弃）适合 <code>ParticlePool</code>；环形缓冲（覆盖最旧、永不失败）适合碎片/弹壳/贴花。</li>' +
-        '<li>Saltline 的粒子池是 SoA 类型化数组，每帧写进扁平三角形列表（6 顶点/粒子，stride 16），通过响应式 <code>SignalRef</code> 交给 <code>EffectsMaterial</code>；5 个池共 5 次 draw call。</li>' +
+        '<li>Saltline 的粒子池是 SoA 类型化数组，每帧写进扁平三角形列表（6 顶点/粒子，stride 16），通过响应式 <code>SignalRef</code> 交给 <code>EffectsMaterial</code>；6 个池共 5 次 draw call。</li>' +
         '<li>图集把多帧打包进一张纹理，UV 由帧号算出；三张图集（lit/add/decal）全部程序化生成。</li>' +
         '<li>程序化音频 = 采样 + 振荡器/噪声 + 包络 + 双二阶滤波 + 模态合成 + 饱和 + 卷积混响；Saltline 用 <code>function*</code> 分帧渲染，按 <code>SoundDef</code> 归一化并缓存变体。</li>' +
         '<li>WebAudio 图：5 条总线 → lowpass/pauseGain → master → 压缩/软限幅 → 扬声器；world/near/music 有混响发送，室内/室外用两条卷积路径按 <code>interior</code> 混合。</li>' +

@@ -622,9 +622,11 @@
       '}',
       'fn sunVis(p: vec3<f32>) -> f32 {',
       '  let sp = u.shadowMatrix * vec4<f32>(p, 1.0);',
-      '  let uvz = sp.xyz / sp.w * 0.5 + vec3<f32>(0.5);',
-      '  if (any(uvz < vec3<f32>(0.0)) || any(uvz > vec3<f32>(1.0))) { return 1.0; }',
-      '  return step(uvz.z - 0.0006, textureSampleLevel(tShadow, sShadow, uvz.xy, 0.0));',
+      '  let ndc = sp.xyz / sp.w;',
+      '  let uvz = ndc * 0.5 + vec3<f32>(0.5);',
+      '  if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z > 1.0 || uvz.z < 0.0) { return 1.0; }',
+      '  let d = textureSampleLevel(tShadow, sShadow, uvz.xy, 0.0).r;',
+      '  return step(uvz.z - 0.0006, d);',
       '}',
       '@fragment',
       'fn fs_main(in: VOut) -> @location(0) vec4<f32> {',
@@ -703,7 +705,7 @@
       '  gl_FragColor = vec4(acc, T);',
       '}',
     ].join('\n'),
-    note: '<strong>WebGL1 说明：</strong>体积光需要深度纹理（<code>WEBGL_depth_texture</code>）和阴影贴图深度纹理，以及 HDR 浮点目标（<code>OES_texture_half_float</code> + <code>EXT_color_buffer_half_float</code>）。没有浮点目标时 <code>acc</code> 会被截断到 1.0，光束会失去 HDR 层次；没有深度纹理时可以把深度打包进 RGBA8 再解码。循环次数用 <code>#define VOL_STEPS</code> 固定。WGSL 版本把阴影贴图声明为 <code>texture_depth_2d</code>，并用 <code>textureSampleLevel</code> 避免在循环/分支内采样的统一性限制。',
+    note: '<strong>WebGL1 说明：</strong>体积光需要深度纹理（<code>WEBGL_depth_texture</code>）和阴影贴图深度纹理，以及 HDR 浮点目标（<code>OES_texture_half_float</code> + <code>EXT_color_buffer_half_float</code>）。没有浮点目标时 <code>acc</code> 会被截断到 1.0，光束会失去 HDR 层次；没有深度纹理时可以把深度打包进 RGBA8 再解码。循环次数用 <code>#define VOL_STEPS</code> 固定。WGSL 版本把阴影贴图声明为普通 <code>texture_2d&lt;f32&gt;</code> + sampler（与 WebGPU 材质绑定一致），并用 <code>textureSampleLevel</code> 避免在循环/分支内采样的统一性限制。',
   };
 
   // ---------------------------------------------------------------------------
@@ -1124,7 +1126,7 @@
       '  if (!u_useShadow) return 1.0;',
       '  vec4 sp = u_shadowMatrix * vec4(worldPos, 1.0);',
       '  vec3 sc = sp.xyz / sp.w * 0.5 + 0.5;',
-      '  // ... frustum check + receiver-plane depth bias (dFdx/dFdy) -> zr',
+      '  // ... frustum check + receiver-plane depth bias (dFdx/dFdy) -> zr, dz',
       '  vec2 texel = 1.0 / u_shadowMapSize;',
       '  float phi = slIGN(gl_FragCoord.xy) * 6.2831853;',
       '  // --- blocker search: 8 Vogel disk samples ---',
@@ -1133,7 +1135,8 @@
       '  for (int i = 0; i < 8; i++) {',
       '    vec2 o = slVogel(i, 8, phi) * searchR;',
       '    float d = texture(u_shadowMap, sc.xy + o).r;',
-      '    if (d < zr) { blk += d; nb += 1.0; }',
+      '    float z = zr + dot(o, dz);',
+      '    if (d < z) { blk += d; nb += 1.0; }',
       '  }',
       '  if (nb < 0.5) return 1.0;',
       '  float avg = blk / nb;',
@@ -1145,8 +1148,11 @@
       '  float lit = 0.0;',
       '  for (int i = 0; i < SHADOW_TAPS; i++) {',
       '    vec2 o = slVogel(i, SHADOW_TAPS, phi + 1.7) * filtR;',
-      '    lit += step(zr, texture(u_shadowMap, sc.xy + o).r);',
+      '    float d = texture(u_shadowMap, sc.xy + o).r;',
+      '    lit += step(zr + dot(o, dz), d);',
       '  }',
+      '  vec2 e = min(sc.xy, 1.0 - sc.xy);',
+      '  lit = mix(1.0, lit, smoothstep(0.0, 0.02, min(e.x, e.y)));',
       '  return lit / float(SHADOW_TAPS);',
       '}',
     ].join('\n'),
@@ -1162,15 +1168,16 @@
       '  if (u.useShadow < 0.5) { return 1.0; }',
       '  let sp = u.shadowMatrix * vec4<f32>(worldPos, 1.0);',
       '  let sc = sp.xyz / sp.w * 0.5 + vec3<f32>(0.5);',
-      '  // ... frustum check + receiver-plane depth bias (dpdx/dpdy) -> zr',
+      '  // ... frustum check + receiver-plane depth bias (dpdx/dpdy) -> zr, dz',
       '  let texel = 1.0 / u.shadowMapSize;',
       '  let phi = slIGN(fragCoord) * 6.2831853;',
       '  let searchR = (0.55 * u.radius) / u.frustum;',
       '  var blk = 0.0; var nb = 0.0;',
       '  for (var i: i32 = 0; i < 8; i = i + 1) {',
       '    let o = slVogel(i, 8, phi) * searchR;',
-      '    let d = textureSampleLevel(tShadow, sShadow, sc.xy + o, 0.0);',
-      '    if (d < zr) { blk = blk + d; nb = nb + 1.0; }',
+      '    let d = textureSampleLevel(tShadow, sShadow, sc.xy + o, 0.0).r;',
+      '    let z = zr + dot(o, dz);',
+      '    if (d < z) { blk = blk + d; nb = nb + 1.0; }',
       '  }',
       '  if (nb < 0.5) { return 1.0; }',
       '  let avg = blk / nb;',
@@ -1180,8 +1187,11 @@
       '  var lit = 0.0;',
       '  for (var i: i32 = 0; i < SHADOW_TAPS; i = i + 1) {',
       '    let o = slVogel(i, SHADOW_TAPS, phi + 1.7) * filtR;',
-      '    lit = lit + step(zr, textureSampleLevel(tShadow, sShadow, sc.xy + o, 0.0));',
+      '    let d = textureSampleLevel(tShadow, sShadow, sc.xy + o, 0.0).r;',
+      '    lit = lit + step(zr + dot(o, dz), d);',
       '  }',
+      '  let e = min(sc.xy, 1.0 - sc.xy);',
+      '  lit = mix(1.0, lit, smoothstep(0.0, 0.02, min(e.x, e.y)));',
       '  return lit / f32(SHADOW_TAPS);',
       '}',
     ].join('\n'),
@@ -1201,7 +1211,7 @@
       '  if (!u_useShadow) return 1.0;',
       '  vec4 sp = u_shadowMatrix * vec4(worldPos, 1.0);',
       '  vec3 sc = sp.xyz / sp.w * 0.5 + 0.5;',
-      '  // ... frustum check + receiver-plane depth bias (dFdx/dFdy) -> zr',
+      '  // ... frustum check + receiver-plane depth bias (dFdx/dFdy) -> zr, dz',
       '  vec2 texel = 1.0 / u_shadowMapSize;',
       '  float phi = slIGN(gl_FragCoord.xy) * 6.2831853;',
       '  vec2 searchR = (0.55 * SL_SHADOW_RADIUS) / SL_FRUSTUM;',
@@ -1209,7 +1219,8 @@
       '  for (int i = 0; i < 8; i++) {',
       '    vec2 o = slVogel(i, 8, phi) * searchR;',
       '    float d = texture2D(u_shadowMap, sc.xy + o).r;',
-      '    if (d < zr) { blk += d; nb += 1.0; }',
+      '    float z = zr + dot(o, dz);',
+      '    if (d < z) { blk += d; nb += 1.0; }',
       '  }',
       '  if (nb < 0.5) return 1.0;',
       '  float avg = blk / nb;',
@@ -1219,12 +1230,15 @@
       '  float lit = 0.0;',
       '  for (int i = 0; i < SHADOW_TAPS; i++) {',
       '    vec2 o = slVogel(i, SHADOW_TAPS, phi + 1.7) * filtR;',
-      '    lit += step(zr, texture2D(u_shadowMap, sc.xy + o).r);',
+      '    float d = texture2D(u_shadowMap, sc.xy + o).r;',
+      '    lit += step(zr + dot(o, dz), d);',
       '  }',
+      '  vec2 e = min(sc.xy, 1.0 - sc.xy);',
+      '  lit = mix(1.0, lit, smoothstep(0.0, 0.02, min(e.x, e.y)));',
       '  return lit / float(SHADOW_TAPS);',
       '}',
     ].join('\n'),
-    note: '<strong>WebGL1 说明：</strong>PCSS 依赖三样 WebGL1 默认没有的能力：<code>dFdx/dFdy</code>（需要 <code>OES_standard_derivatives</code>）、深度纹理（<code>WEBGL_depth_texture</code>）和常量循环边界（用 <code>#define SHADOW_TAPS</code> 固定）。三者都可用时上面的 ES 1.00 版本可以工作；缺少导数扩展时，可以退回固定 bias + 3×3 PCF（不做 receiver plane bias 和 blocker search），缺少深度纹理时则把深度打包进 RGBA8 再解码。WGSL 用 <code>dpdx/dpdy</code> 对应 <code>dFdx/dFdy</code>，阴影贴图声明为 <code>texture_depth_2d</code>。',
+    note: '<strong>WebGL1 说明：</strong>PCSS 依赖三样 WebGL1 默认没有的能力：<code>dFdx/dFdy</code>（需要 <code>OES_standard_derivatives</code>）、深度纹理（<code>WEBGL_depth_texture</code>）和常量循环边界（用 <code>#define SHADOW_TAPS</code> 固定）。三者都可用时上面的 ES 1.00 版本可以工作；缺少导数扩展时，可以退回固定 bias + 3×3 PCF（不做 receiver plane bias 和 blocker search），缺少深度纹理时则把深度打包进 RGBA8 再解码。WGSL 用 <code>dpdx/dpdy</code> 对应 <code>dFdx/dFdy</code>，阴影贴图用 <code>texture_2d&lt;f32&gt;</code> + sampler 采样，片元坐标显式传进 <code>sceneShadow</code>。',
   };
 
   // ---------------------------------------------------------------------------
@@ -3497,7 +3511,7 @@
         '      ],',
         "      dirt: ctx.createTarget({ format: 'rgba8', filter: 'linear', width: 512, height: 288 }),",
         '    }',
-      ], { file: 'src/post/index.ts', lines: '355-378', title: 'PostTarget 列表' }));
+      ], { file: 'src/post/index.ts', lines: '399-417', title: 'PostTarget 列表' }));
 
       html.push(
         '<div class="prose">' +
@@ -3513,22 +3527,25 @@
 
       html.push(codeBlock([
         'function readQuality(): PostQuality {',
-        '  const g = (globalThis as { __G?: { quality?: Partial<PostQuality> } }).__G',
-        '  const q = g?.quality ?? {}',
-        "  const search = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams()",
+        '  const globals = (globalThis as { __G?: { quality?: Partial<PostQuality> } }).__G',
+        '  const preset = globals?.quality ?? {}',
+        '  const search =',
+        "    typeof location !== 'undefined'",
+        '      ? new URLSearchParams(location.search)',
+        '      : new URLSearchParams()',
         '  return {',
-        "    name: q.name ?? 'high',",
-        "    ao: search.get('ao') === '0' ? false : (q.ao ?? true),",
-        "    volSteps: search.get('vol') === '0' ? 0 : (q.volSteps ?? 10),",
-        "    bloom: search.get('bloom') === '0' ? false : (q.bloom ?? true),",
-        "    motionBlur: search.get('mb') === '1' ? true : (q.motionBlur ?? false),",
+        "    name: preset.name ?? 'high',",
+        "    ao: search.get('ao') === '0' ? false : (preset.ao ?? true),",
+        "    volSteps: search.get('vol') === '0' ? 0 : (preset.volSteps ?? 10),",
+        "    bloom: search.get('bloom') === '0' ? false : (preset.bloom ?? true),",
+        "    motionBlur: search.get('mb') === '1' ? true : (preset.motionBlur ?? false),",
         '  }',
         '}',
-      ], { file: 'src/post/index.ts', lines: '104-115', title: 'URL 开关与质量预设' }));
+      ], { file: 'src/post/index.ts', lines: '142-156', title: 'URL 开关与质量预设' }));
 
       html.push(
         '<div class="prose">' +
-        '<p>后处理链是 <strong>opt-in</strong> 的：<code>component.tsx</code> 在挂载时调用 <code>renderer.setPost(pipeline)</code>，并把 <code>surfaceEnv.tonemap</code> 设为 0，让场景着色器输出线性 HDR，把曝光、色调映射和 sRGB 编码全部交给后处理链。这样天空和表面才能在同一线性空间里一致地参与 Bloom 和曝光。</p>' +
+        '<p>后处理链是 <strong>opt-in</strong> 的：<code>component.tsx</code> 在挂载时调用 <code>renderer.setPost(pipeline)</code>，并把 <code>surfaceEnv.tonemap</code> 设为 0，让场景着色器输出线性 HDR，把曝光、色调映射和 sRGB 编码全部交给后处理链。这样天空和表面才能在同一线性空间里一致地参与 Bloom 和曝光。组件在创建管线之前还会调用 <code>installGroundReflection(renderer)</code> 安装地面反射预通道并启用阴影，并通过 <code>__saltlineRender.setQuality()</code> 在质量菜单切换时同步阴影贴图、后处理与地面质量。</p>' +
         '</div>'
       );
 
@@ -3549,14 +3566,14 @@
         '        }',
         '      }',
         '    }',
-        '    pipeline = createSaltlinePost({ fast })',
+        '    pipeline = createSaltlinePost({ fast: fastMode })',
         '    renderer.setPost(pipeline)',
         '    ;(globalThis as { __saltlinePost?: unknown }).__saltlinePost = pipeline',
         '    // The post chain owns exposure, tone mapping and the sRGB transfer; the',
         '    // surface shader must emit linear HDR so the sky and surfaces agree.',
         '    const previousTonemap = surfaceEnv.tonemap',
         '    surfaceEnv.tonemap = 0',
-      ], { file: 'src/post/component.tsx', lines: '55-72', title: '?post=0 回退与线性 HDR 约定' }));
+      ], { file: 'src/post/component.tsx', lines: '57-73', title: '?post=0 回退与线性 HDR 约定' }));
 
       html.push(
         '<div class="callout tip">' +
@@ -3624,7 +3641,7 @@
         '  fragColor = vec4(mix(texture(tHigh, vUv).rgb, t, uMix), 1.0);',
         '}',
         '`',
-      ], { file: 'src/post/shaders.ts', lines: '240-274', title: 'DOWN_FRAGMENT / UP_FRAGMENT' }));
+      ], { file: 'src/post/shaders.ts', lines: '245-279', title: 'DOWN_FRAGMENT / UP_FRAGMENT' }));
 
       html.push(T.shaderTabs(BLOOM_TABS));
 
@@ -3719,7 +3736,7 @@
         '  fragColor = vec4(ao, ao, ao, 1.0);',
         '}',
         '`',
-      ], { file: 'src/post/shaders.ts', lines: '62-96', title: 'AO_FRAGMENT' }));
+      ], { file: 'src/post/shaders.ts', lines: '64-98', title: 'AO_FRAGMENT' }));
 
       html.push(T.shaderTabs(SSAO_TABS));
 
@@ -3749,7 +3766,7 @@
         '  <span class="hl">单步更新</span>：T<sub>i</sub> = exp(−ext · ds)，&nbsp; acc += T · src · (1 − T<sub>i</sub>)，&nbsp; T *= T<sub>i</sub>' +
         '</div>' +
         '<div class="diagram">' + volumetricSvg() + '<div class="diagram-caption">沿视线步进：采样点近密远疏，透射率 T(t) 指数衰减，阴影贴图决定每个采样点是否被太阳照亮</div></div>' +
-        '<p><strong>Saltline 的实现：</strong><code>VOL_FRAGMENT</code> 在半分辨率运行，<code>VOL_STEPS</code> 默认 10（最低 6）。它用<strong>双瓣相位</strong>：<code>hg(mu, 0.78) * 0.55 + hg(mu, 0.25) * 0.45</code>，紧前向瓣负责朝太阳的金色光晕，宽瓣让侧向光束也可见。步长按 <code>t1 = maxD * f * (0.35 + 0.65 * f)</code> 分布，并用 IGN（交错梯度噪声）抖动采样起点；每个采样点用阴影贴图做 <code>sunVis()</code> 可见性测试。室内“棚屋”区域用 <code>uBoxMin/uBoxMax</code> 判断，增加尘埃密度（<code>uBoxDust = 6</code>）并降低环境光。超过 <code>uMaxDist</code> 的远处几何用解析的指数雾延续到地平线颜色。结果写入 <code>vec4(acc, T)</code>，经 7-tap 深度感知模糊（<code>BLUR_TOL = 0.30</code>）后，在 Composite 里用 <code>col = col * vol.a + vol.rgb</code> 合成。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>VOL_FRAGMENT</code> 在半分辨率运行；<code>VOL_STEPS</code> 在 <code>readQuality()</code> 里的回退值是 10，质量预设按档位给 10–40，创建管线时下限钳到 6。它用<strong>双瓣相位</strong>：<code>hg(mu, 0.78) * 0.55 + hg(mu, 0.25) * 0.45</code>，紧前向瓣负责朝太阳的金色光晕，宽瓣让侧向光束也可见。步长按 <code>t1 = maxD * f * (0.35 + 0.65 * f)</code> 分布，并用 IGN（交错梯度噪声）抖动采样起点；每个采样点用阴影贴图做 <code>sunVis()</code> 可见性测试。着色器里还预留了“棚屋”室内尘埃盒：<code>uBoxMin/uBoxMax</code> 内用 <code>uBoxDust</code> 增加尘埃密度并降低环境光，但当前 <code>post/index.ts</code> 把 <code>uBoxDust</code> 初始化为 0、盒范围是 ±1e6 的空区间（<code>TUNE.volInteriorDust = 6</code> 暂未接线），所以这个分支实际处于关闭状态。超过 <code>uMaxDist</code> 的远处几何用解析的指数雾延续到地平线颜色。结果写入 <code>vec4(acc, T)</code>，经 7-tap 深度感知模糊（<code>BLUR_TOL = 0.30</code>）后，在 Composite 里用 <code>col = col * vol.a + vol.rgb</code> 合成。</p>' +
         '</div>'
       );
 
@@ -3766,9 +3783,11 @@
         'float hg(float mu, float g){ float g2 = g * g; return (1.0 - g2) / (12.566371 * pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5)); }',
         'float sunVis(vec3 p){',
         '  vec4 sp = uShadowMatrix * vec4(p, 1.0);',
-        '  vec3 uvz = sp.xyz / sp.w * 0.5 + 0.5;',
-        '  if (any(lessThan(uvz, vec3(0.0))) || any(greaterThan(uvz, vec3(1.0)))) return 1.0;',
-        '  return step(uvz.z - 0.0006, texture(tShadow, uvz.xy).r);',
+        '  vec3 ndc = sp.xyz / sp.w;',
+        '  vec3 uvz = ndc * 0.5 + 0.5;',
+        '  if (uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0 || uvz.z > 1.0 || uvz.z < 0.0) return 1.0;',
+        '  float d = texture(tShadow, uvz.xy).r;',
+        '  return step(uvz.z - 0.0006, d);',
         '}',
         'void main(){',
         '  float z = texture(tDepthHalf, vUv).r;',
@@ -3800,7 +3819,7 @@
         '  fragColor = vec4(acc, T);',
         '}',
         '`',
-      ], { file: 'src/post/shaders.ts', lines: '98-160', title: 'VOL_FRAGMENT（节选）' }));
+      ], { file: 'src/post/shaders.ts', lines: '101-163', title: 'VOL_FRAGMENT（节选）' }));
 
       html.push(T.shaderTabs(VOL_TABS));
 
@@ -3830,7 +3849,7 @@
       html.push(
         '<div class="prose">' +
         '<h3>五、运动模糊与自动曝光</h3>' +
-        '<p><strong>运动模糊（行业标准）：</strong>用上一帧的视图投影矩阵把当前像素的世界位置重投影回上一帧屏幕，得到速度向量 <code>vel = (uv − uv_prev) · shutter</code>（velocity buffer = 速度缓冲：记录每个像素这一帧相对上一帧移动了多少；shutter = 快门：控制曝光时间长短的比例），然后沿速度方向做多次采样平均。关键是<strong>深度测试</strong>：只混合同一深度层的像素，否则前景会拖到背景上。Saltline 的 <code>MOTION_FRAGMENT</code> 用 9 个采样点，速度长度小于 0.75 像素时直接跳过，并把速度限制在 0.018 以内；<code>uShutter = min(0.5, 1/190 / dt)</code> 把快门时间换算成帧间比例。运动模糊默认关闭，需要 <code>?mb=1</code> 开启。</p>' +
+        '<p><strong>运动模糊（行业标准）：</strong>用上一帧的视图投影矩阵把当前像素的世界位置重投影回上一帧屏幕，得到速度向量 <code>vel = (uv − uv_prev) · shutter</code>（velocity buffer = 速度缓冲：记录每个像素这一帧相对上一帧移动了多少；shutter = 快门：控制曝光时间长短的比例），然后沿速度方向做多次采样平均。关键是<strong>深度测试</strong>：只混合同一深度层的像素，否则前景会拖到背景上。Saltline 的 <code>MOTION_FRAGMENT</code> 用 9 个采样点，速度长度小于 0.75 像素时直接跳过，并把速度限制在 0.018 以内；<code>uShutter = min(0.5, 1/190 / dt)</code> 把快门时间换算成帧间比例。运动模糊默认关闭；<code>?mb=1</code> 可强制开启，<code>high</code>/<code>ultra</code> 质量预设也默认开启。</p>' +
         '<div class="formula">' +
         '  <span class="hl">重投影</span>：uv<sub>prev</sub> = project(prevViewProj · worldPos)<br>' +
         '  <span class="hl">速度</span>：vel = (uv − uv<sub>prev</sub>) · shutter<br>' +
@@ -3876,7 +3895,7 @@
         '  fragColor = vec4(acc / ws, 1.0);',
         '}',
         '`',
-      ], { file: 'src/post/shaders.ts', lines: '215-238', title: 'MOTION_FRAGMENT' }));
+      ], { file: 'src/post/shaders.ts', lines: '220-242', title: 'MOTION_FRAGMENT' }));
 
       html.push(T.shaderTabs(MOTION_TABS));
 
@@ -3926,7 +3945,7 @@
         '  fragColor = vec4(a, v, 0.0, 1.0);',
         '}',
         '`',
-      ], { file: 'src/post/shaders.ts', lines: '293-323', title: 'ADAPT_FRAGMENT' }));
+      ], { file: 'src/post/shaders.ts', lines: '299-326', title: 'ADAPT_FRAGMENT' }));
 
       html.push(T.shaderTabs(ADAPT_TABS));
 
@@ -3945,7 +3964,7 @@
         '    const adaptFast = frameCount < 2 || fast',
         '    const rate = adaptFast ? (frameCount < 2 ? 1 : 0.6) : 1 - Math.exp(-frame.dt / TUNE.adaptTau)',
         '    const visRate = adaptFast ? 1 : 1 - Math.exp(-frame.dt / 0.12)',
-      ], { file: 'src/post/index.ts', lines: '697-699', title: '曝光适应速率（fast 模式 vs 时间常数）' }));
+      ], { file: 'src/post/index.ts', lines: '769-771', title: '曝光适应速率（fast 模式 vs 时间常数）' }));
 
       // =====================================================================
       // Section 6 — Tonemapping
@@ -3980,7 +3999,7 @@
         '  return clamp(outM * slRRTODT(inM * (c * 1.3)), 0.0, 1.0);',
         '}',
         'vec3 toSRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }',
-      ], { file: 'src/post/shaders.ts', lines: '372-378', title: 'slAces / toSRGB' }));
+      ], { file: 'src/post/shaders.ts', lines: '379-384', title: 'slAces / toSRGB' }));
 
       html.push(T.shaderTabs(ACES_TABS));
 
@@ -4060,7 +4079,7 @@
         '  fragColor = vec4(col, 1.0);',
         '}',
         '`',
-      ], { file: 'src/post/shaders.ts', lines: '455-486', title: 'FINAL_FRAGMENT' }));
+      ], { file: 'src/post/shaders.ts', lines: '461-492', title: 'FINAL_FRAGMENT' }));
 
       html.push(T.shaderTabs(FXAA_TABS));
 
@@ -4089,7 +4108,7 @@
         '  <span class="hl">接收面深度偏移</span>：z<sub>r</sub> = z + bias − (|dz<sub>x</sub>|·texel<sub>x</sub> + |dz<sub>y</sub>|·texel<sub>y</sub>) · 0.35' +
         '</div>' +
         '<div class="diagram">' + pcssSvg() + '<div class="diagram-caption">面光源 → 遮挡物 → 接收面：本影与半影；PCSS 用 blocker 距离估计半影宽度，再用 Vogel 盘做可变半径 PCF</div></div>' +
-        '<p><strong>Saltline 的实现：</strong><code>shadows.ts</code> 先根据场景包围盒拟合一个正交光源视锥（<code>SUN_SHADOW_FRUSTUM</code>），返回光源视图投影矩阵给 <code>renderer.enableShadows()</code>。着色器片段 <code>SCENE_SHADOW_PCSS_GLSL</code> 用 <code>dFdx/dFdy</code> 计算接收面在阴影贴图 UV 空间的深度梯度，做<strong>接收面深度偏移</strong>（receiver plane depth bias：按接收面倾斜程度自动调整深度比较，减少 shadow acne），再加 <code>SL_SHADOW_BIAS = -0.00012</code> 和法线偏移 <code>0.02</code>。Blocker search 用 8 个 Vogel 盘样本，半影半径 <code>penM = clamp(distM * 0.022 * radius, 0.012, 0.60)</code>，最后用 16 个（low/移动端 10 个）Vogel 盘样本做 PCF，并在贴图边缘淡出到受光，避免视锥边界露出硬边。</p>' +
+        '<p><strong>Saltline 的实现：</strong><code>shadows.ts</code> 先根据场景包围盒拟合一个正交光源视锥（<code>SUN_SHADOW_FRUSTUM</code>），返回光源视图投影矩阵给 <code>renderer.enableShadows()</code>。着色器片段 <code>SCENE_SHADOW_PCSS_GLSL</code> 用 <code>dFdx/dFdy</code> 计算接收面在阴影贴图 UV 空间的深度梯度 <code>dz</code>，做<strong>接收面深度偏移</strong>（receiver plane depth bias：按接收面倾斜程度自动调整深度比较，减少 shadow acne），再加 <code>SL_SHADOW_BIAS = -0.00012</code> 和法线偏移 <code>0.02</code>。Blocker search 用 8 个 Vogel 盘样本，并把每个样本的深度比较沿接收面斜率修正为 <code>zr + dot(o, dz)</code>；半影半径 <code>penM = clamp(distM * 0.022 * radius, 0.012, 0.60)</code>；最后用 16 个（low/移动端 10 个）Vogel 盘样本做 PCF（同样用 <code>zr + dot(o, dz)</code> 比较），并在贴图边缘 0.02 宽度内淡出到受光，避免视锥边界露出硬边。</p>' +
         '</div>'
       );
 
@@ -4112,7 +4131,7 @@
         '  if (!u_useShadow) return 1.0;',
         '  vec4 sp = u_shadowMatrix * vec4(worldPos, 1.0);',
         '  vec3 sc = sp.xyz / sp.w * 0.5 + 0.5;',
-        '  // ... frustum check + receiver-plane depth bias (dFdx/dFdy) -> zr',
+        '  // ... frustum check + receiver-plane depth bias (dFdx/dFdy) -> zr, dz',
         '  vec2 texel = 1.0 / u_shadowMapSize;',
         '  float phi = slIGN(gl_FragCoord.xy) * 6.2831853;',
         '  // --- blocker search: 8 Vogel disk samples ---',
@@ -4121,7 +4140,8 @@
         '  for (int i = 0; i < 8; i++) {',
         '    vec2 o = slVogel(i, 8, phi) * searchR;',
         '    float d = texture(u_shadowMap, sc.xy + o).r;',
-        '    if (d < zr) { blk += d; nb += 1.0; }',
+        '    float z = zr + dot(o, dz);',
+        '    if (d < z) { blk += d; nb += 1.0; }',
         '  }',
         '  if (nb < 0.5) return 1.0;',
         '  float avg = blk / nb;',
@@ -4133,12 +4153,20 @@
         '  float lit = 0.0;',
         '  for (int i = 0; i < ${SHADOW_TAPS}; i++) {',
         '    vec2 o = slVogel(i, ${SHADOW_TAPS}, phi + 1.7) * filtR;',
-        '    lit += step(zr, texture(u_shadowMap, sc.xy + o).r);',
+        '    float d = texture(u_shadowMap, sc.xy + o).r;',
+        '    lit += step(zr + dot(o, dz), d);',
         '  }',
-        '  return lit / float(${SHADOW_TAPS});',
+        '  lit /= ${SHADOW_TAPS}.0;',
+        '  // fade to lit at the very edge of the map so the frustum border never shows',
+        '  vec2 e = min(sc.xy, 1.0 - sc.xy);',
+        '  lit = mix(1.0, lit, smoothstep(0.0, 0.02, min(e.x, e.y)));',
+        '  return lit;',
+        '}',
+        'float sceneShadowN(vec3 worldPos, vec3 normal) {',
+        '  return sceneShadow(worldPos + normalize(normal) * 0.02);',
         '}',
         '`',
-      ], { file: 'src/post/shadows.ts', lines: '129-196', title: 'SCENE_SHADOW_PCSS_GLSL（节选）' }));
+      ], { file: 'src/post/shadows.ts', lines: '139-206', title: 'SCENE_SHADOW_PCSS_GLSL（节选）' }));
 
       html.push(T.shaderTabs(PCSS_TABS));
 
@@ -4181,8 +4209,8 @@
         '<h3>九、质量分级与调试开关</h3>' +
         '<p>Saltline 把后处理质量拆成几个独立维度，方便在菜单和动态分辨率下降时逐项降级：</p>' +
         '<div class="grid-2">' +
-        '<div class="card"><div class="card-tag">AO</div><h4>AO_TAPS：8 / 12 / 16</h4><p>test/low 用 8，high 用 12，ultra 用 16；<code>?ao=0</code> 完全跳过 AO 与模糊 Pass。</p></div>' +
-        '<div class="card"><div class="card-tag">Volumetric</div><h4>VOL_STEPS：最低 6</h4><p>默认 10；<code>?vol=0</code> 把 <code>volSteps</code> 设为 0 并跳过体积光与模糊 Pass。</p></div>' +
+        '<div class="card"><div class="card-tag">AO</div><h4>AO_TAPS：8 / 12 / 16</h4><p>test/low 用 8，high/medium 用 12，ultra 用 16；low 预设默认关闭 AO，<code>?ao=0</code> 也会完全跳过 AO 与模糊 Pass。</p></div>' +
+        '<div class="card"><div class="card-tag">Volumetric</div><h4>VOL_STEPS：10–40，最低 6</h4><p><code>readQuality()</code> 回退 10，质量预设给 10–40，创建管线时下限钳到 6；<code>?vol=0</code> 把 <code>volSteps</code> 设为 0 并跳过体积光与模糊 Pass。</p></div>' +
         '<div class="card"><div class="card-tag">Bloom</div><h4>6 级金字塔 + streak</h4><p><code>?bloom=0</code> 跳过 down/up 与 streak；Grade 里的 <code>uBloom/uDirt/uStreak</code> 同时置 0。</p></div>' +
         '<div class="card"><div class="card-tag">Motion blur</div><h4>默认关闭</h4><p>需要 <code>?mb=1</code> 或质量预设开启；开启后每帧多一个全分辨率 Pass。</p></div>' +
         '<div class="card"><div class="card-tag">Shadows</div><h4>PCSS：10 / 16 taps</h4><p>low/移动端 10，其余 16；ultra 或 shot 模式每帧更新阴影贴图，否则按需更新。</p></div>' +

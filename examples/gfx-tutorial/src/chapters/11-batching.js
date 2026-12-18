@@ -209,7 +209,7 @@ void main() {
     return groups;
   }
 
-  // 32-bit bitfield diagram for mergedGroupKey (bits 0-24 used, 25-31 unused).
+  // 32-bit bitfield diagram for mergedGroupKey (bits 0-25 used, 26-31 unused).
   function bitfieldSvg() {
     var fields = [
       { from: 0, to: 1, color: '#4cc9f0' },
@@ -222,7 +222,8 @@ void main() {
       { from: 8, to: 15, color: '#3ddc97' },
       { from: 16, to: 16, color: '#ffb703' },
       { from: 17, to: 24, color: '#f472b6' },
-      { from: 25, to: 31, color: '#8fa3c4' },
+      { from: 25, to: 25, color: '#ff6b6b' },
+      { from: 26, to: 31, color: '#8fa3c4' },
     ];
     function colorOf(bit) {
       for (var i = 0; i < fields.length; i++) {
@@ -255,6 +256,7 @@ void main() {
       ['#3ddc97', 'alphaCutoff 8-15'],
       ['#ffb703', 'fog 16'],
       ['#f472b6', 'speckle 17-24'],
+      ['#ff6b6b', 'packedColor 25'],
     ];
     var legend = '';
     for (var i = 0; i < items.length; i++) {
@@ -263,9 +265,9 @@ void main() {
       legend += '<rect x="' + lx + '" y="' + (ly - 8) + '" width="10" height="10" rx="2" fill="' + items[i][0] + '"/>' +
         '<text x="' + (lx + 16) + '" y="' + ly + '" fill="#c9d7ee" font-size="9.5" font-family="monospace">' + items[i][1] + '</text>';
     }
-    return '<svg viewBox="0 0 820 240" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="mergedGroupKey 位域">' +
+    return '<svg viewBox="0 0 820 270" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="mergedGroupKey 位域">' +
       cells + labels + legend +
-      '<text x="14" y="232" fill="#8fa3c4" font-size="9.5">32 位整数：低 25 位被 gfx 使用，高 7 位保留；两个形状的 key 相同才能进同一次 draw call</text>' +
+      '<text x="14" y="262" fill="#8fa3c4" font-size="9.5">32 位整数：低 26 位被 gfx 使用，高 6 位保留；两个形状的 key 相同才能进同一次 draw call</text>' +
       '</svg>';
   }
 
@@ -402,12 +404,12 @@ void main() {
         '</div>' +
         '<div class="diagram">' +
         bitfieldSvg() +
-        '<div class="diagram-caption">mergedGroupKey 的 32 位位域：低 25 位按字段划分，两个形状的 key 相同才能合并进同一次 draw call</div>' +
+        '<div class="diagram-caption">mergedGroupKey 的 32 位位域：低 26 位按字段划分（bit 25 = packedColor），两个形状的 key 相同才能合并进同一次 draw call</div>' +
         '</div>' +
         '<div class="grid-2">' +
         '<div class="card"><div class="card-tag">maxBatchSize = 100000</div><h4>中途 flush</h4><p>gfx 的实现：遍历场景时，待处理顶点数一旦达到 10 万就立刻 flush 一次。大网格不会把暂存数组撑爆，也避免索引超过 Uint32 的安全范围。</p></div>' +
-        '<div class="card"><div class="card-tag">staticContent</div><h4>静态内容缓存</h4><p>gfx 的实现：所有 item 都声明 <code>staticContent: true</code> 时，<code>transformGroup</code> 用签名（数组身份 + 变换值 + 标志位）查缓存，命中就跳过整趟 CPU 变换；WebGL2 还会把静态批次常驻在 GPU 上，连上传都省掉。</p></div>' +
-        '<div class="card"><div class="card-tag">beginMesh / endMesh</div><h4>封存快车道</h4><p>gfx 的实现：骨骼、粒子这类高频生产者可以直接往共享暂存数组里写世界坐标，再 <code>endMesh</code> 封存成一段索引网格；省掉中间缓冲和逐顶点再拷贝，按索引绘制。</p></div>' +
+        '<div class="card"><div class="card-tag">staticContent</div><h4>静态内容缓存</h4><p>gfx 的实现：所有 item 都声明 <code>staticContent: true</code> 时，<code>transformGroup</code> 用签名（源数组身份 + 变换矩阵 + 颜色 / 纹理 / 标志位）查缓存，命中就跳过整趟 CPU 变换；WebGL2 还会按签名把静态批次常驻在 GPU 上（最多 64 组，淘汰最旧的一组），连上传都省掉。WebGL1 冻结路径仍逐组上传。</p></div>' +
+        '<div class="card"><div class="card-tag">beginMesh / endMesh</div><h4>封存快车道</h4><p>gfx 的实现：骨骼、粒子这类高频生产者可以直接往共享暂存数组里写世界坐标，再 <code>endMesh</code> 封存成一段索引网格；WebGL2 省掉中间缓冲和逐顶点再拷贝，按索引绘制。<br>WebGL1 回退：<code>endMesh</code> 会把这段数据转成一个普通 legacy item（多一次拷贝）。GL 的 <code>drawSealedRun</code> 会显式重置每个 run 依赖的 uniform（<code>skipTonemap</code> / <code>speckle</code> / <code>useLighting = 0</code> / <code>useFog</code> / <code>alphaCutoff = 0</code>），多纹理 sealed run 也按纹理拆开。</p></div>' +
         '<div class="card"><div class="card-tag">InstancedRenderer</div><h4>实例化（instancing，进阶）</h4><p>通用进阶方案：几何相同、只有平移 / 旋转 / 缩放 / 颜色不同的物体，可以用实例化（WebGL2 的 <code>drawArraysInstanced</code> / WebGPU 的 instanced draw）：一份几何 + 每实例属性，一次 draw 画完。gfx 提供 <code>InstancedRenderer</code>。</p></div>' +
         '</div>' +
 
@@ -445,8 +447,8 @@ void main() {
             '<strong>实时演示用的是 WebGL1 版本（GLSL ES 1.00）</strong>，在 WebGL2 / WebGL1 上都能运行；批处理路径把世界坐标和颜色写进一个交错顶点缓冲（<code>[x, y, r, g, b]</code>，stride 20 字节），一次 draw call 画完。<br>' +
             '<strong>WebGPU：</strong>view/projection 放在 uniform buffer（<code>@group(0) @binding(0)</code>），位置和颜色是顶点缓冲里的两个 <code>@location</code> 属性，顶点着色器用 <code>@builtin(position)</code> 输出裁剪坐标，片元着色器用 <code>@location(0)</code> 输出颜色；顶点缓冲布局需要显式声明 stride 和 offset（与这里的 20 字节交错布局对应）。<br>' +
             '<strong>WebGL2：</strong>用 <code>#version 300 es</code>、<code>layout(location = ...) in</code>、<code>out vec3 v_color</code> 和 <code>out vec4 fragColor</code>；也可以像 gfx 一样把 <code>u_proj</code> 放进 <code>Frame</code> UBO（Uniform Buffer Object，统一缓冲对象）。<br>' +
-            '<strong>WebGL1 回退：</strong>完全可用——只需要一个 <code>mat4</code> uniform 和两个顶点属性，没有动态采样器数组索引 / UBO / flat varying 等 WebGL2 特性。gfx 的 WebGL1 旧分组路径一次 draw 只能绑定一张纹理，但本演示没有纹理，所以不受影响。<br>' +
-            '<strong>NDC z：</strong>WebGL / OpenGL 的 NDC z 是 [-1, 1]，WebGPU 是 [0, 1]；本演示输出 <code>z = 0</code>，在两种约定下都可见。',
+            '<strong>WebGL1 回退：</strong>完全可用——只需要一个 <code>mat4</code> uniform 和两个顶点属性，没有动态采样器数组索引 / UBO / flat varying 等 WebGL2 特性。gfx 的 WebGL1 冻结分组路径一次 draw 只能绑定一张纹理（按 <code>mergedGroupKey</code> + 纹理拆分），但本演示没有纹理，所以不受影响。<br>' +
+            '<strong>NDC z：</strong>WebGL / OpenGL 的 NDC z 是 [-1, 1]，WebGPU 是 [0, 1]；本演示输出 <code>z = 0</code>，在两种约定下都可见。gfx 的 WebGPU 主相机复用共享的 <code>computeCameraMatrix</code>（GL 约定），辅助投影在 <code>renderMaterialDrawsTo</code> 里通过 <code>toWebGpuClipProjection</code> 重映射到 [0, 1]。',
         }) +
         T.shaderTabs({
           title: '逐个绘制路径：uniform 变换 + 纯色（三后端对照）',
@@ -475,7 +477,7 @@ void main() {
 
         '<div class="prose">' +
         '<h3>动手：分组键探索器</h3>' +
-        '<p>6 个形状按顺序提交。改变任意一行的混合模式、纹理、depthWrite、fog 或 alphaCutoff，看 gfx 的 <code>mergedGroupKey</code> 十六进制值怎么变、哪些相邻形状还能合并成同一次 draw call。注意：<strong>只有连续同键</strong>才会合并；纹理 A 和纹理 B 的 key 相同（都只置位 bit 2），在 gfx 的 WebGL2 路径上最多 4 张不同纹理可以共享一次 draw，而 gfx 的 WebGL1 旧路径按 (纹理, 混合模式) 拆分，每张纹理单独一次 draw。混合模式对应标准混合方程：<code>C_out = C_src * F_src + C_dst * F_dst</code>（Porter-Duff（一种标准的 alpha 混合模型）用 alpha 因子；additive 常用 ONE/ONE；multiply 用 DST_COLOR/ONE_MINUS_SRC_ALPHA；screen 用 ONE/ONE_MINUS_SRC_COLOR）；gfx 的 <code>drawGroup</code> 用 <code>blendFuncSeparate</code> 实现这些模式（非预乘时 additive 的源因子是 SRC_ALPHA，预乘时是 ONE），具体因子见 <code>packages/gfx/src/renderer/gl/index.ts</code>。</p>' +
+        '<p>6 个形状按顺序提交。改变任意一行的混合模式、纹理、depthWrite、fog 或 alphaCutoff，看 gfx 的 <code>mergedGroupKey</code> 十六进制值怎么变、哪些相邻形状还能合并成同一次 draw call。注意：<strong>只有连续同键</strong>才会合并；纹理 A 和纹理 B 的 key 相同（都只置位 bit 2），在 gfx 的 WebGL2 / WebGPU 合并路径上最多 4 张不同纹理可以共享一次 draw（<code>MAX_TEXTURES_PER_DRAW = 4</code>）；sealed 快车道每段只绑定一张纹理，所以纹理变化会拆开 run。gfx 的 WebGL1 冻结路径按 <code>(mergedGroupKey, 纹理)</code> 拆分，一次 draw 只绑定一张纹理。混合模式对应标准混合方程：<code>C_out = C_src * F_src + C_dst * F_dst</code>（Porter-Duff（一种标准的 alpha 混合模型）用 alpha 因子；normal 用 SRC_ALPHA/ONE_MINUS_SRC_ALPHA；additive 非预乘用 SRC_ALPHA/ONE、预乘用 ONE/ONE；multiply 用 DST_COLOR/ONE_MINUS_SRC_ALPHA；screen 用 ONE/ONE_MINUS_SRC_COLOR）；gfx 的 <code>drawGroup</code> / <code>drawSealedRun</code> 用 <code>blendFuncSeparate</code> 实现这些模式（非预乘时 additive 的源因子是 SRC_ALPHA，预乘时是 ONE），具体因子见 <code>packages/gfx/src/renderer/gl/index.ts</code>。</p>' +
         '</div>' +
 
         '<div class="demo">' +
@@ -508,7 +510,7 @@ void main() {
 
         '<div class="prose">' +
         '<h3>源码对照</h3>' +
-        '<p>gfx 的实现：<code>addShape</code> 并不立刻画，而是把几何、颜色、变换和标志位暂存成一个 <code>BatchItem</code>（对象从池里复用，避免 GC（垃圾回收）抖动），并累加待处理顶点数；达到 <code>maxBatchSize</code> 就中途 flush（把暂存的形状真正提交绘制）。</p>' +
+        '<p>gfx 的实现：<code>addShape</code>（以及带命名选项的 <code>addShapeWith</code>）并不立刻画，而是把几何、颜色、变换和标志位暂存成一个 <code>BatchItem</code>（对象从池里复用，避免 GC（垃圾回收）抖动），并累加待处理顶点数；达到 <code>maxBatchSize</code> 就中途 flush（把暂存的形状真正提交绘制）。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是顶点数组、颜色、变换矩阵等；步骤是从对象池取一个 <code>BatchItem</code>、填字段、推进 <code>batchItems</code> 并累加顶点数；输出是暂存了一个待绘制的形状，顶点数达到上限时触发 <code>flush()</code>。</p>' +
         '</div>' +
         T.code(
@@ -518,7 +520,9 @@ void main() {
           "item.transform = transformMatrix\n" +
           "item.uv = uv\n" +
           "item.texture = texture\n" +
-          "// ... vertexColors, depthWrite, normals, layer, blendMode, indices, flags ...\n" +
+          "// ... vertexColors, depthWrite, normals, layer, skipTonemap, premultiplied,\n" +
+          "// ... blendMode, indices, translationOnly, packedColor, alphaCutoff, fog,\n" +
+          "// ... castShadow, speckleStrength ...\n" +
           "item.staticContent = staticContent === true\n" +
           "// ... shadow caster record (pooled, see shadow pass) ...\n" +
           "this.batchItems.push(item)\n" +
@@ -526,12 +530,12 @@ void main() {
           "if (this._pendingVertexCount >= this.maxBatchSize) {\n" +
           "  this.flush()\n" +
           "}",
-          { file: 'packages/gfx/src/renderer/base.ts', lines: '1301-1352', title: 'addShapeInternal：暂存一个 BatchItem' }
+          { file: 'packages/gfx/src/renderer/base.ts', lines: '1295-1383', title: 'addShapeInternal：暂存一个 BatchItem' }
         ) +
 
         '<div class="prose">' +
-        '<p>gfx 的实现：分组键是一个纯函数，把每个会影响 draw 状态的字段映射到位域。注意 <code>alphaCutoff</code> 和 <code>speckleStrength</code>（噪点/斑点强度）被量化成字节塞进高位，因为它们是片元着色器的 uniform，两个不同的值不能共享一次 draw。</p>' +
-        '<p><strong>看懂这段代码：</strong>输入是一个 <code>BatchItem</code>；步骤是把混合模式、纹理、深度写入、雾效、alphaCutoff 等状态分别左移 / 按位或进一个整数；输出是 <code>mergedGroupKey</code>——key 相同的形状才能进同一次 draw call。</p>' +
+        '<p>gfx 的实现：分组键是一个纯函数，把每个会影响 draw 状态的字段映射到位域。注意 <code>alphaCutoff</code> 和 <code>speckleStrength</code>（噪点/斑点强度）被量化成字节塞进高位，因为它们是片元着色器的 uniform，两个不同的值不能共享一次 draw；bit 25 还区分 packed（RGBA8）颜色与 float 颜色，两者顶点属性格式和上传路径不同。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是一个 <code>BatchItem</code>；步骤是把混合模式、纹理、premultiplied、skipTonemap、深度写入、法线、sealed、雾效、alphaCutoff、speckle、packedColor 等状态分别左移 / 按位或进一个整数；输出是 <code>mergedGroupKey</code>——key 相同的形状才能进同一次 draw call。</p>' +
         '</div>' +
         T.code(
           "export function mergedGroupKey(it: BatchItem): number {\n" +
@@ -552,12 +556,15 @@ void main() {
           "    // The speckle strength is a shader UNIFORM too — quantized to a byte\n" +
           "    // above the fog bit so two strengths never merge into one draw.\n" +
           "    | (speckleByteOf(it) << 17)\n" +
+          "    // Packed (RGBA8) and float colour items use different attribute formats\n" +
+          "    // and upload paths; a mixed group would upload one stream for both.\n" +
+          "    | (it.packedColor !== undefined ? (1 << 25) : 0)\n" +
           "}",
-          { file: 'packages/gfx/src/renderer/base.ts', lines: '569-587', title: 'mergedGroupKey' }
+          { file: 'packages/gfx/src/renderer/base.ts', lines: '584-605', title: 'mergedGroupKey' }
         ) +
 
         '<div class="prose">' +
-        '<p>gfx 的实现：<code>transformGroup</code> 是 CPU 变换的入口。如果组里所有 item 都声明了 <code>staticContent</code>（静态内容：每帧不变的形状），它会先查静态缓存：签名（源数组身份、变换矩阵、标志位）没变就直接复用上次的顶点流，跳过整趟变换。</p>' +
+        '<p>gfx 的实现：<code>transformGroup</code> 是 CPU 变换的入口。如果组里所有 item 都声明了 <code>staticContent</code>（静态内容：每帧不变的形状），它会先查静态缓存：签名（源数组身份、变换矩阵、颜色、纹理、标志位等）没变就直接复用上次的顶点流，跳过整趟变换。注意：legacy 组共享 GPU 缓冲的低地址范围，所以这里只跳过 CPU 变换、上传仍会执行；常驻 GPU 的静态批次由 WebGL2 的 <code>drawGroup</code> 通过 <code>staticBatch()</code> 单独管理（上限 64 组）。</p>' +
         '<p><strong>看懂这段代码：</strong>输入是一组 <code>BatchItem</code>；步骤是先检查是否全部 <code>staticContent</code> 且缓存命中，命中就直接返回缓存的顶点流，否则调用 <code>buildGroupStreams</code> 做 CPU 变换并写回缓存；输出是可直接上传 GPU 的顶点流。</p>' +
         '</div>' +
         T.code(
@@ -584,34 +591,40 @@ void main() {
           "  }\n" +
           "  return streams\n" +
           "}",
-          { file: 'packages/gfx/src/renderer/base.ts', lines: '1946-1968', title: 'transformGroup：静态内容缓存' }
+          { file: 'packages/gfx/src/renderer/base.ts', lines: '1986-2008', title: 'transformGroup：静态内容缓存' }
         ) +
 
         '<div class="prose">' +
-        '<p>gfx 的实现：最后是 <code>drawGroup</code>，WebGL2 走 VAO（Vertex Array Object，顶点数组对象）+ <code>bufferSubData</code>（只更新缓冲的一部分）快路径，把变换好的顶点流上传到容量已分配好的缓冲区，然后一次 <code>drawElements</code>（按索引画顶点）或 <code>drawArrays</code>（按顺序画顶点）画完整个组。</p>' +
-        '<p><strong>看懂这段代码：</strong>输入是变换好的顶点流；步骤是绑定 VAO、确保缓冲容量、用 <code>bufferSubData</code> 上传位置 / 颜色 / 法线 / UV，最后按是否有索引选择 <code>drawElements</code> 或 <code>drawArrays</code>；输出是一次 draw call 画完整个组。</p>' +
+        '<p>gfx 的实现：最后是 <code>drawGroup</code>。带静态缓存的组若已有常驻 GPU 的静态批次（WebGL2），直接绑定它的 VAO 绘制、完全不上传；否则 WebGL2 走 VAO（Vertex Array Object，顶点数组对象）+ <code>bufferSubData</code>（只更新缓冲的一部分）快路径，把变换好的顶点流上传到容量已分配好的缓冲区，然后一次 <code>drawElements</code>（按索引画顶点）或 <code>drawArrays</code>（按顺序画顶点）画完整个组。WebGL1（冻结路径）仍逐组 <code>bufferData</code> + 设置 attribute pointer。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是变换好的顶点流；步骤是静态组尝试常驻批次，否则绑定 VAO、确保缓冲容量、用 <code>bufferSubData</code> 上传位置 / 颜色 / 法线 / UV，最后按是否有索引选择 <code>drawElements</code> 或 <code>drawArrays</code>；输出是一次 draw call 画完整个组。</p>' +
         '</div>' +
         T.code(
-          "// WebGL2 fast path: attrib pointers live in a per-combination VAO\n" +
-          "// (configured once), buffers are allocated once at capacity and filled\n" +
-          "// per group with bufferSubData — no per-group reallocation or pointer\n" +
-          "// setup. Validated by benchmark/gfx A/B E1+E2.\n" +
-          "const vao = this.getVao(hasNormals, hasTexture, allPackedColor)\n" +
-          "this.gl2!.bindVertexArray(vao)\n" +
-          "this.ensureBufferCapacity(totalVertices)\n" +
-          "// ...\n" +
-          "gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer)\n" +
-          "gl.bufferSubData(gl.ARRAY_BUFFER, 0, positions.subarray(0, totalVertices * 3))\n" +
-          "// ... colors / normals / uvs ...\n" +
-          "if (allIndexed) {\n" +
-          "  // Uint32 indices: a merged group can hold ~100k unique vertices (the\n" +
-          "  // maxBatchSize flush cap), past the Uint16 index range. Unsigned-int\n" +
-          "  // element buffers are WebGL2 core.\n" +
-          "  gl.drawElements(gl.TRIANGLES, totalIndices, gl.UNSIGNED_INT, 0)\n" +
+          "// Static groups with a resident GPU copy: bind VAO and draw, no upload.\n" +
+          "const resident = s.staticKey ? this.staticBatch(s.staticKey, s) : null\n" +
+          "if (resident) {\n" +
+          "  this.gl2!.bindVertexArray(resident.vao)\n" +
+          "  // ... drawElements / drawArrays from resident buffers\n" +
+          "} else if (this.isWebGL2) {\n" +
+          "  // WebGL2 fast path: attrib pointers live in a per-combination VAO\n" +
+          "  // (configured once), buffers are allocated once at capacity and filled\n" +
+          "  // per group with bufferSubData — no per-group reallocation or pointer\n" +
+          "  // setup.\n" +
+          "  const vao = this.getVao(hasNormals, hasTexture, allPackedColor, textures.length <= 1)\n" +
+          "  this.gl2!.bindVertexArray(vao)\n" +
+          "  this.ensureBufferCapacity(totalVertices)\n" +
+          "  // ... position / color / normal / uv bufferSubData ...\n" +
+          "  if (allIndexed) {\n" +
+          "    // Uint32 indices: a merged group can hold ~100k unique vertices (the\n" +
+          "    // maxBatchSize flush cap), past the Uint16 index range. Unsigned-int\n" +
+          "    // element buffers are WebGL2 core.\n" +
+          "    gl.drawElements(gl.TRIANGLES, totalIndices, gl.UNSIGNED_INT, 0)\n" +
+          "  } else {\n" +
+          "    gl.drawArrays(gl.TRIANGLES, 0, totalVertices)\n" +
+          "  }\n" +
           "} else {\n" +
-          "  gl.drawArrays(gl.TRIANGLES, 0, totalVertices)\n" +
+          "  // WebGL1 frozen legacy path: bufferData + attribute pointers per group\n" +
           "}",
-          { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '1974-2112', title: 'drawGroup：上传 + 一次 draw' }
+          { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '2026-2257', title: 'drawGroup：上传 + 一次 draw' }
         ) +
 
         '<div class="prose"><h3>术语速查</h3></div>' +
@@ -629,9 +642,9 @@ void main() {
         '<div class="summary"><h4>本章要点</h4><ul>' +
         '<li>draw call 有 CPU 开销；批处理是通用 GPU 技术：把多个形状的顶点在 CPU 上变换到世界坐标，打包进大顶点缓冲，一次上传、一次 draw。</li>' +
         '<li>状态变化（混合模式、纹理绑定、深度写入、雾效、alpha cutoff 等）会阻止合并；gfx 用 <code>mergedGroupKey</code> 位域和 <code>flushMerged</code> 连续同键分组来实现。</li>' +
-        '<li>gfx 的实现细节：<code>maxBatchSize = 100000</code> 中途 flush；<code>staticContent</code> 缓存变换结果（WebGL2 还可常驻 GPU）；<code>beginMesh</code>/<code>endMesh</code> 是直接写暂存数组的快车道；<code>InstancedRenderer</code> 是共享几何的进阶方案。</li>' +
-        '<li>WebGL1 走旧分组路径（按纹理 + 混合模式），WebGL2 才启用 <code>mergedGrouping</code>；这是 gfx 的策略，不是 WebGL 标准规定。</li>' +
-        '<li>标准 NDC z：WebGL / OpenGL 是 [-1, 1]，WebGPU 是 [0, 1]；演示的正交投影按 WebGL 约定构造，WebGPU 后端需适配。</li>' +
+        '<li>gfx 的实现细节：<code>maxBatchSize = 100000</code> 中途 flush；<code>staticContent</code> 缓存变换结果（WebGL2 还可按签名常驻 GPU，最多 64 组）；<code>beginMesh</code>/<code>endMesh</code> 是直接写暂存数组的快车道（WebGL1 回退成 legacy item）；<code>InstancedRenderer</code> 是共享几何的进阶方案。</li>' +
+        '<li>WebGL1 走旧的冻结分组路径（按 <code>mergedGroupKey</code> + 单张纹理拆分），WebGL2 与 WebGPU 才启用 <code>mergedGrouping</code>（最多 4 张纹理 / draw）；这是 gfx 的策略，不是 WebGL 标准规定。</li>' +
+        '<li>标准 NDC z：WebGL / OpenGL 是 [-1, 1]，WebGPU 是 [0, 1]；演示的正交投影按 WebGL 约定构造，WebGPU 后端需适配（辅助投影由 <code>toWebGpuClipProjection</code> 重映射）。</li>' +
         '</ul></div>'
       );
     },
@@ -1142,6 +1155,7 @@ void main() {
           { bits: '8-15', label: 'alphaCutoff', color: '#3ddc97' },
           { bits: '16', label: 'fog=false', color: '#ffb703' },
           { bits: '17-24', label: 'speckle', color: '#f472b6' },
+          { bits: '25', label: 'packedColor', color: '#ff6b6b' },
         ];
         return '<div style="font-size:11.5px;color:var(--dim);margin-bottom:6px">mergedGroupKey 位布局（32 位整数，每个标志位对应一个 shader uniform 或 GL 状态）</div>' +
           '<div style="display:flex;flex-wrap:wrap;gap:5px">' +

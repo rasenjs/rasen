@@ -95,7 +95,7 @@
   }
 
   function aces(c) {
-    c = clamp01(c);
+    c = Math.max(0, c);
     return clamp01((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14));
   }
 
@@ -221,7 +221,7 @@
       return (
         '<div class="prose">' +
         '<h3>颜色与混合：标准模型</h3>' +
-        '<p>在 GPU 里，颜色通常表示为每个通道 0..1 的浮点数（<strong>RGBA</strong>：红 Red、绿 Green、蓝 Blue、透明度 Alpha）。CSS 的 <code>#rrggbb</code>、<code>rgb()</code>、<code>rgba()</code> 是 8 位 <strong>sRGB</strong> 编码值，需要除以 255 转成 0..1；<code>a</code> 表示不透明度（0 透明，1 不透明）。<strong>直通 alpha（straight alpha）</strong>的 RGB 不预先乘 alpha；<strong>预乘 alpha（premultiplied alpha）</strong>的 RGB 已经乘过 alpha，混合时源因子应使用 <code>ONE</code> 而不是 <code>SRC_ALPHA</code>，避免乘两次。</p>' +
+        '<p>在 GPU 里，颜色通常表示为每个通道 0..1 的浮点数（<strong>RGBA</strong>：红 Red、绿 Green、蓝 Blue、透明度 Alpha）。CSS 的 <code>#rgb</code> / <code>#rgba</code> / <code>#rrggbb</code> / <code>#rrggbbaa</code>、<code>rgb()</code>、<code>rgba()</code> 是 8 位 <strong>sRGB</strong> 编码值（也支持现代空格语法、<code>/</code> alpha 与百分比），需要换算成 0..1 并 clamp 到 0..1；<code>a</code> 表示不透明度（0 透明，1 不透明）。<strong>直通 alpha（straight alpha）</strong>的 RGB 不预先乘 alpha；<strong>预乘 alpha（premultiplied alpha）</strong>的 RGB 已经乘过 alpha，混合时源因子应使用 <code>ONE</code> 而不是 <code>SRC_ALPHA</code>，避免乘两次。</p>' +
         '<div class="callout tip"><div class="callout-title">术语解释：颜色与混合里的几个词</div>' +
         '<p><strong>源（source）</strong>：正在画的新像素；<strong>目标（destination）</strong>：画布/帧缓冲里已经有的像素。<strong>混合因子（blend factor）</strong>：给源和目标分配的权重，比如 <code>SRC_ALPHA</code> 表示“乘上源的透明度”。</p>' +
         '<p><strong>直通 alpha</strong>：颜色和透明度分开存，RGB 是“本来有多亮”，alpha 是“有多不透明”。<strong>预乘 alpha</strong>：RGB 已经乘过 alpha，相当于“已经按透明度调暗了”，所以混合时不能再乘一次。</p>' +
@@ -232,12 +232,12 @@
         '<div class="formula">' +
         '混合方程：<span class="hl">C_out = C_src · F_src + C_dst · F_dst</span><br>' +
         'normal（source-over）: SRC_ALPHA, ONE_MINUS_SRC_ALPHA<br>' +
-        'additive            : SRC_ALPHA, ONE<br>' +
+        'additive            : SRC_ALPHA, ONE（预乘 alpha 时源因子改为 ONE）<br>' +
         'multiply            : DST_COLOR, ONE_MINUS_SRC_ALPHA<br>' +
         'screen              : ONE, ONE_MINUS_SRC_COLOR' +
         '</div>' +
         '<p>混合是逐通道进行的：源颜色乘以源因子，目标颜色（帧缓冲里已有的颜色）乘以目标因子，两者相加。下面这个演示用真实的 <code>gl.blendFuncSeparate</code> 画两个重叠的圆，切换模式观察结果。</p>' +
-        '<p><strong>gfx 的实现是……</strong>gfx 用 <code>parseColor()</code> 把 CSS 颜色解析成 <code>{ r, g, b, a }</code>（0..1）：<code>#rrggbb</code> / <code>#rrggbbaa</code> 按十六进制除以 255，<code>rgb()</code> / <code>rgba()</code> 用正则取出通道再除以 255。解析结果放进一个 <code>Map</code> 缓存（最多 100 条），命中时返回拷贝；无法识别的字符串默认返回不透明白色。gfx 默认使用直通 alpha，并在 <code>drawGroup</code> 里用 <code>blendFuncSeparate</code> 实现上面的因子映射（见下文源码）。</p>' +
+        '<p><strong>gfx 的实现是……</strong>gfx 用 <code>parseColor()</code> 把 CSS 颜色解析成 <code>{ r, g, b, a }</code>（0..1）：支持 <code>#rgb</code> / <code>#rgba</code> / <code>#rrggbb</code> / <code>#rrggbbaa</code>（三位 / 四位缩写会展开成重复位），以及 <code>rgb()</code> / <code>rgba()</code> 的逗号旧语法和空格 + <code>/</code> 新语法（支持百分比）；所有通道最后都会 clamp 到 0..1。非法输入返回不透明白色的<b>新拷贝</b>。解析结果放在一个按「输入色彩空间 + trim 后字符串」为键的 <code>Map</code> 缓存里（最多 100 条），无论命中与否都返回新拷贝，调用方修改返回值不会污染缓存。默认 <code>inputColorSpace: \'linear\'</code> 原样返回 CSS 的 sRGB 通道值；传 <code>\'srgb\'</code>（或 <code>{ linear: true }</code>）时会经 <code>srgbToLinearChannel</code> 解码到线性光，对应渲染器的 <code>colorSpace: \'srgb\'</code>。gfx 默认使用直通 alpha（<code>createTexture</code> 关闭 <code>UNPACK_PREMULTIPLY_ALPHA</code>，渲染项默认 <code>premultiplied: false</code>），并在 <code>drawGroup</code> / <code>drawSealedRun</code> 里用 <code>blendFuncSeparate</code> 实现上面的因子映射（见下文源码）。</p>' +
         '</div>' +
         BLEND_EQUATION_DIAGRAM +
 
@@ -258,7 +258,7 @@
         '<p>混合解决的是“半透明像素怎么叠”，深度测试解决的是“谁挡住谁”。深度缓冲为每个像素保存一个深度值；开启深度测试后，片元只有通过比较（OpenGL 默认 <code>LESS</code>，也可设为 <code>LEQUAL</code>）才会写入颜色和深度。半透明物体通常关闭深度写入（<code>depthWrite: false</code>），否则它会挡住后面本来应该透出来的东西。</p>' +
         '<p><strong>Alpha Cutoff</strong> 是另一种思路：不混合，而是直接丢弃 alpha 低于阈值的片元（<code>discard</code>）。被丢弃的片元不会写入颜色，也不会写入深度，所以像素画或树叶这类“要么完全透明、要么完全不透明”的贴图可以正常参与深度测试。</p>' +
         '<p><strong>颜色空间：</strong>光照和混合通常在<strong>线性空间</strong>里进行，而显示器按 <strong>sRGB</strong> 曲线解释亮度。标准的 sRGB 传输函数是分段曲线：低值段近似线性（<code>c · 12.92</code>），高值段是 <code>1.055 · c^(1/2.4) − 0.055</code>。ACES 是电影工业常用的色调映射曲线，用来把高动态范围颜色压回 0..1 并保持饱和度。</p>' +
-        '<p><strong>gfx 的实现是……</strong>gfx 的默认片元着色器先做 ACES 色调映射，再做 <code>1/1.15</code> 的 gamma 提升——这是 gfx 的默认风格选择，不是标准 sRGB 传输曲线；如果设置 <code>colorSpace: \'srgb\'</code>，则改用标准 sRGB 分段曲线，此时宿主需要传入线性颜色（见 <code>srgbToLinear</code>）。</p>' +
+        '<p><strong>gfx 的实现是……</strong>gfx 的默认片元着色器在非负的未 clamp HDR 颜色上做 ACES 色调映射，再 clamp 到 0..1 并做 <code>1/1.15</code> 的 gamma 提升——这是 gfx 的默认风格选择，不是标准 sRGB 传输曲线；如果设置 <code>colorSpace: \'srgb\'</code>，则改用标准 sRGB 分段曲线，此时宿主需要传入线性颜色（见 <code>srgbToLinear</code>）。启用后处理时着色器走 <code>u_useTonemap == 2</code> 的线性 HDR 分支，把色调映射与输出传输交给后处理管线，避免做两次。</p>' +
         '</div>' +
         ALPHA_CUTOFF_DIAGRAM +
 
@@ -396,7 +396,7 @@
             '  }',
             '}',
           ].join('\n'),
-          note: '<strong>混合状态的位置：</strong>标准混合方程由源/目标因子决定。WebGL 用全局状态 <code>gl.enable(gl.BLEND)</code> + <code>gl.blendFuncSeparate(...)</code> 设置因子；WebGPU 没有全局混合开关，混合因子写在创建渲染管线时的 <code>fragment.targets[0].blend</code> 描述符里（例如 normal：<code>color.srcFactor = "src-alpha"</code>、<code>color.dstFactor = "one-minus-src-alpha"</code>，alpha 通道单独给 <code>srcFactor = "one"</code>、<code>dstFactor = "one-minus-src-alpha"</code>）。gfx 的批量路径（<code>drawGroup</code>）用 <code>blendFuncSeparate</code> 实现同一组因子；材质路径另有 <code>applyMaterialBlend</code>。<br><strong>discard：</strong>WGSL 同样支持 <code>discard;</code>，被丢弃的片元不写颜色也不写深度，语义与 GLSL 一致。<br><strong>绑定与 uniform：</strong>WebGL 的 uniform 是全局名字，WebGPU 通过 <code>@group(0) @binding(0)</code> 绑定 uniform 块；本示例不采样纹理，因此不涉及 WebGL 纹理原点在左下角、WebGPU 在左上角的差异（采样图片时通常需要翻转 V 或调整 UV）。<br><strong>WebGL1 回退：</strong>GLSL ES 1.00 版本就是上面实时演示使用的着色器，在 WebGL1 和 WebGL2 上都能运行；WebGL2 版本只是升级到 <code>#version 300 es</code>、<code>in/out</code> 和 <code>fragColor</code>，功能完全等价。',
+          note: '<strong>混合状态的位置：</strong>标准混合方程由源/目标因子决定。WebGL 用全局状态 <code>gl.enable(gl.BLEND)</code> + <code>gl.blendFuncSeparate(...)</code> 设置因子；WebGPU 没有全局混合开关，混合因子写在创建渲染管线时的 <code>fragment.targets[0].blend</code> 描述符里（例如 normal：<code>color.srcFactor = "src-alpha"</code>、<code>color.dstFactor = "one-minus-src-alpha"</code>，alpha 通道单独给 <code>srcFactor = "one"</code>、<code>dstFactor = "one-minus-src-alpha"</code>）。gfx 的批量路径（<code>drawGroup</code> / <code>drawSealedRun</code>）用 <code>blendFuncSeparate</code> 实现同一组因子；材质路径另有 <code>applyMaterialBlend</code>。WebGPU 后端用同一张 <code>BLEND</code> 因子表，<code>pipeline()</code> 在预乘 alpha 时把 <code>src-alpha</code> 换成 <code>one</code>（只影响 normal / additive），screen 用 <code>one</code> / <code>one-minus-src</code>（WebGPU 没有 GL 的 <code>one-minus-src-color</code> 拼写）。<br><strong>discard：</strong>WGSL 同样支持 <code>discard;</code>，被丢弃的片元不写颜色也不写深度，语义与 GLSL 一致。<br><strong>绑定与 uniform：</strong>WebGL 的 uniform 是全局名字，WebGPU 通过 <code>@group(0) @binding(0)</code> 绑定 uniform 块；本示例不采样纹理，因此不涉及 WebGL 纹理原点在左下角、WebGPU 在左上角的差异（采样图片时通常需要翻转 V 或调整 UV）。<br><strong>WebGL1 回退：</strong>GLSL ES 1.00 版本就是上面实时演示使用的着色器，在 WebGL1 和 WebGL2 上都能运行；WebGL2 版本只是升级到 <code>#version 300 es</code>、<code>in/out</code> 和 <code>fragColor</code>，功能完全等价。',
         }) +
 
         '<div class="demo">' +
@@ -414,7 +414,7 @@
         '<div class="prose">' +
         '<h3>颜色管线：从线性场景颜色到屏幕像素</h3>' +
         '<p>把上面的阶段串起来：场景着色器输出线性颜色，经过曝光/亮度调整，再由 ACES 色调映射压缩高光，最后通过输出传输函数编码成显示器能正确解释的像素值。标准管线使用 sRGB 分段曲线；gfx 默认使用 <code>1/1.15</code> gamma 提升，只有设置 <code>colorSpace: \'srgb\'</code> 时才切换到标准 sRGB 曲线。</p>' +
-        '<p><strong>gfx 的新增后处理管线：</strong>gfx 还提供可选的 <code>post</code> 后处理管线（<code>RenderContextOptions.post</code> / <code>setPost</code>，实现位于 <code>renderer/gl/post.ts</code>）。启用后场景先渲染到离屏 HDR 目标（<code>rgba16f</code>，16 位浮点纹理，能存超过 1 的亮度），由后处理管线负责最终的色调映射与输出传输；此时材质路径会关闭自身的 <code>u_srgbOut</code>（<code>gl/index.ts:1250</code>），避免重复编码。</p>' +
+        '<p><strong>gfx 的新增后处理管线：</strong>gfx 还提供可选的 <code>post</code> 后处理管线（<code>RenderContextOptions.post</code> / <code>setPost</code>，GL 与 WebGPU 各有 <code>renderer/gl/post.ts</code> / <code>renderer/gpu/post.ts</code>）。启用后场景先渲染到离屏 HDR 目标（GL 侧默认 <code>rgba16f</code>，16 位浮点纹理，能存超过 1 的亮度；GPU 侧同样用 <code>rgba16f</code> 场景目标），由后处理管线负责最终的色调映射与输出传输。此时 GL 的批量路径把 <code>u_useTonemap</code> 设为 2（线性 HDR，着色器不做事调映射与输出编码）并关闭 <code>u_srgbOut</code>（<code>gl/index.ts:2262-2279</code>），材质路径同样 <code>useTonemap = 2</code>、<code>srgbOut = 0</code>（<code>gl/index.ts:1377-1379</code>），避免重复做 ACES 与 gamma / sRGB 编码。WebGPU 的材质 / 辅助目标渲染也会传 <code>useTonemap: 2, srgbOut: 0</code>（<code>gpu/index.ts:1806-1807</code>）。</p>' +
         '</div>' +
         COLOR_PIPELINE_DIAGRAM +
 
@@ -438,7 +438,7 @@
         '<h3>为什么用 blendFuncSeparate</h3>' +
         '<p>在标准混合模型里，RGB 和 alpha 通道可以使用不同的因子。<code>gl.blendFunc(src, dst)</code> 对 RGB 和 alpha 使用同一组因子；<code>gl.blendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha)</code> 则允许分别设置。对直通 alpha 的 source-over 合成，RGB 需要乘 <code>SRC_ALPHA</code>（<code>Cs·As</code>），alpha 通道本身应该直接加上 <code>As</code>，而不是再乘一次 <code>As</code>（否则会得到 <code>As²</code>）。</p>' +
         '<p><strong>gfx 的实现是……</strong>gfx 在 <code>drawGroup</code> 里用 <code>blendFuncSeparate</code> 做映射：normal 模式下 RGB 用 <code>SRC_ALPHA / ONE_MINUS_SRC_ALPHA</code>，alpha 用 <code>ONE / ONE_MINUS_SRC_ALPHA</code>；预乘 alpha 时把 <code>srcRGB</code> 从 <code>SRC_ALPHA</code> 换成 <code>ONE</code>，alpha 因子不变。在缺少 <code>blendFuncSeparate</code> 的极简 GL 环境里退化为 <code>blendFunc</code>。</p>' +
-        '<p><strong>材质路径：</strong>gfx 的 <code>MaterialOptions</code> 还提供 <code>transparent</code> 开关：<code>blend: \'normal\'</code> 时只有 <code>transparent: true</code> 才开启混合，非 normal 模式始终开启混合（<code>base.ts:105-111</code>）。</p>' +
+        '<p><strong>材质路径：</strong>gfx 的 <code>MaterialOptions</code> 还提供 <code>transparent</code> 与 <code>premultiplied</code> 开关：<code>blend: \'normal\'</code> 时只有 <code>transparent: true</code> 才开启混合，非 normal 模式始终开启混合；<code>premultiplied: true</code> 时源 RGB 因子从 <code>SRC_ALPHA</code> 换成 <code>ONE</code>（<code>base.ts:105-114</code>）。</p>' +
         '</div>' +
 
         '<div class="prose">' +
@@ -459,59 +459,67 @@
 
         '<div class="prose">' +
         '<h3>源码：颜色解析、混合状态与输出曲线</h3>' +
-        '<p><strong>看懂这段代码：</strong>输入是 CSS 颜色字符串；先查缓存，再按 <code>#hex</code> / <code>rgba()</code> / <code>rgb()</code> 分支把 0..255 的通道除以 255 变成 0..1，最后写入缓存并返回 <code>{ r, g, b, a }</code>。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是 CSS 颜色字符串和可选色彩空间；先按 <code>inputColorSpace + trim 后的输入</code> 查缓存并返回拷贝，再按 <code>#hex</code> / <code>rgba?()</code> 分支解析（内部会把通道 clamp 到 0..1），非法输入回退到不透明白色的拷贝；若输入空间是 <code>srgb</code> 再做 sRGB → 线性解码，最后写入缓存（最多 100 条，存的是拷贝）并返回新的 <code>{ r, g, b, a }</code>。</p>' +
         '</div>' +
         T.code(
-          "export function parseColor(colorStr: string): Color {\n" +
-          "  // 缓存命中直接返回拷贝\n" +
-          "  const cached = colorCache.get(colorStr)\n" +
-          "  if (cached) return { ...cached }\n\n" +
+          "export function parseColor(\n" +
+          "  colorStr: string,\n" +
+          "  spaceOrOptions: InputColorSpace | ParseColorOptions = 'linear',\n" +
+          "): Color {\n" +
+          "  const inputColorSpace: InputColorSpace =\n" +
+          "    typeof spaceOrOptions === 'string'\n" +
+          "      ? spaceOrOptions\n" +
+          "      : spaceOrOptions.linear === true\n" +
+          "        ? 'srgb'\n" +
+          "        : spaceOrOptions.inputColorSpace ?? 'linear'\n" +
+          "  const input = colorStr.trim()\n" +
+          "  const cacheKey = `${inputColorSpace}\\u0000${input}`\n" +
+          "  const cached = colorCache.get(cacheKey)\n" +
+          "  if (cached) return copyColor(cached)\n\n" +
           "  let color: Color\n" +
-          "  if (colorStr.startsWith('#')) {\n" +
-          "    const hex = colorStr.slice(1)\n" +
-          "    const r = parseInt(hex.slice(0, 2), 16) / 255\n" +
-          "    const g = parseInt(hex.slice(2, 4), 16) / 255\n" +
-          "    const b = parseInt(hex.slice(4, 6), 16) / 255\n" +
-          "    const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1\n" +
-          "    color = { r, g, b, a }\n" +
-          "  } else if (colorStr.startsWith('rgba')) {\n" +
-          "    // ... 用正则取出 r/g/b/a，再除以 255\n" +
-          "  } else if (colorStr.startsWith('rgb')) {\n" +
-          "    // ... rgb(r, g, b) 分支\n" +
+          "  if (input.startsWith('#')) {\n" +
+          "    color = parseHexColor(input.slice(1)) ?? copyColor(INVALID_COLOR)\n" +
+          "  } else if (/^rgba?\\(/i.test(input)) {\n" +
+          "    color = parseRgbFunction(input) ?? copyColor(INVALID_COLOR)\n" +
           "  } else {\n" +
-          "    color = { r: 1, g: 1, b: 1, a: 1 }\n" +
+          "    color = copyColor(INVALID_COLOR)\n" +
+          "  }\n\n" +
+          "  if (inputColorSpace === 'srgb') color = linearizeColor(color)\n\n" +
+          "  if (colorCache.size < 100) {\n" +
+          "    colorCache.set(cacheKey, copyColor(color))\n" +
           "  }\n" +
-          "  if (colorCache.size < 100) colorCache.set(colorStr, color)\n" +
           "  return color\n" +
           "}",
-          { file: 'packages/gfx/src/utils.ts', lines: '76-126', title: 'parseColor：CSS 颜色 → 0..1 RGBA' }
+          { file: 'packages/gfx/src/utils.ts', lines: '209-239', title: 'parseColor：CSS 颜色 → 0..1 RGBA' }
         ) +
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是这一批绘制项的 <code>blendMode</code> 和是否预乘 alpha；先决定 RGB 源因子（预乘用 <code>ONE</code>，否则 <code>SRC_ALPHA</code>），再按模式选目标因子，最后调用 <code>blendFuncSeparate</code> 设置到 GL 状态。输出是下一次 draw call 使用的混合状态。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是这一批绘制项的 <code>blendMode</code> 和是否预乘 alpha；先决定 RGB 源因子（预乘用 <code>ONE</code>，否则 <code>SRC_ALPHA</code>），再按模式选目标因子，最后调用 <code>blendFuncSeparate</code> 设置到 GL 状态（极简 GL 环境缺少 <code>blendFuncSeparate</code> 时退化为 <code>blendFunc</code>）。输出是下一次 draw call 使用的混合状态。注意 screen 的源因子是 <code>ONE</code>，multiply / screen 的源因子不随预乘标志变化。</p>' +
         '</div>' +
         T.code(
-          "    const blendMode = items[0]?.blendMode ?? 'normal'\n" +
-          "    const pma = items.some((it) => it.premultiplied === true)\n" +
-          "    const srcRgb = pma ? gl.ONE : gl.SRC_ALPHA\n" +
-          "    // 极简 GL 环境可能没有 blendFuncSeparate，退化为 blendFunc\n" +
-          "    const blend = (srcRgb, dstRgb, srcA, dstA) => {\n" +
-          "      if (gl.blendFuncSeparate) gl.blendFuncSeparate(srcRgb, dstRgb, srcA, dstA)\n" +
-          "      else gl.blendFunc(srcRgb, dstRgb)\n" +
-          "    }\n" +
-          "    switch (blendMode) {\n" +
-          "      case 'additive':\n" +
-          "        blend(srcRgb, gl.ONE, gl.ONE, gl.ONE)\n" +
-          "        break\n" +
-          "      case 'multiply':\n" +
-          "        blend(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)\n" +
-          "        break\n" +
-          "      case 'screen':\n" +
-          "        blend(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_COLOR)\n" +
-          "        break\n" +
-          "      default:\n" +
-          "        blend(srcRgb, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)\n" +
-          "    }",
-          { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '1896-1920', title: 'drawGroup 里的混合模式切换' }
+          "const blendMode = items[0]?.blendMode ?? 'normal'\n" +
+          "const pma = items.some((it) => it.premultiplied === true)\n" +
+          "const srcRgb = pma ? gl.ONE : gl.SRC_ALPHA\n" +
+          "// blendFuncSeparate is core in both WebGL1 and WebGL2, but minimal GL\n" +
+          "// mocks may omit it and degrade to plain blendFunc when absent.\n" +
+          "const blendSep = (gl as { blendFuncSeparate?: (...) => void }).blendFuncSeparate\n" +
+          "const blend = (srcRgb: number, dstRgb: number, srcA: number, dstA: number): void => {\n" +
+          "  if (blendSep) blendSep.call(gl, srcRgb, dstRgb, srcA, dstA)\n" +
+          "  else gl.blendFunc(srcRgb, dstRgb)\n" +
+          "}\n" +
+          "switch (blendMode) {\n" +
+          "  case 'additive':\n" +
+          "    blend(srcRgb, gl.ONE, gl.ONE, gl.ONE)\n" +
+          "    break\n" +
+          "  case 'multiply':\n" +
+          "    blend(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)\n" +
+          "    break\n" +
+          "  case 'screen':\n" +
+          "    blend(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_COLOR)\n" +
+          "    break\n" +
+          "  default:\n" +
+          "    blend(srcRgb, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)\n" +
+          "}",
+          { file: 'packages/gfx/src/renderer/gl/index.ts', lines: '2042-2066', title: 'drawGroup 里的混合模式切换' }
         ) +
         '<div class="prose">' +
         '<p><strong>看懂这段代码：</strong>输入是纹理颜色、顶点颜色和 <code>u_alphaCutoff</code>；先算出最终 alpha，如果 cutoff &gt; 0 且 alpha 低于阈值就 <code>discard</code>，否则继续输出颜色。输出是“保留”或“丢弃”的片元。</p>' +
@@ -523,18 +531,21 @@
           "  vec3 color = base.rgb * v_color.rgb;\n" +
           "  float alpha = base.a * v_color.a;\n" +
           "  if (u_alphaCutoff > 0.0 && alpha < u_alphaCutoff) discard;",
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '240-246', title: 'alpha cutoff：低于阈值直接丢弃' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '253-259', title: 'alpha cutoff：低于阈值直接丢弃' }
         ) +
         '<div class="prose">' +
-        '<p><strong>看懂这段代码：</strong>输入是线性颜色；先 clamp 到 0..1，可选做 ACES 色调映射，再按 <code>u_srgbOut</code> 选择标准 sRGB 分段曲线或 gfx 默认的 1/1.15 gamma，输出屏幕像素颜色。</p>' +
+        '<p><strong>看懂这段代码：</strong>输入是线性颜色；先把负值截到 0（<code>max(color, 0.0)</code>），在未 clamp 的 HDR 值上做 ACES 色调映射，再 clamp 到 0..1，最后按 <code>u_srgbOut</code> 选择标准 sRGB 分段曲线或 gfx 默认的 1/1.15 gamma，输出屏幕像素颜色。<code>u_useTonemap == 2</code> 表示线性 HDR 目标（后处理接管输出传输），此时颜色原样输出；<code>u_skipTonemap</code> 在另一分支只做 clamp。</p>' +
         '</div>' +
         T.code(
-          "  if (!u_skipTonemap) {\n" +
-          "    color = clamp(color, 0.0, 1.0);\n" +
-          "    if (u_useTonemap) {\n" +
+          "  if (u_useTonemap == 2) {\n" +
+          "    // Linear HDR target: post-processing owns the output transfer.\n" +
+          "  } else if (!u_skipTonemap) {\n" +
+          "    color = max(color, 0.0);\n" +
+          "    if (u_useTonemap == 1) {\n" +
           "      // ACES 色调映射\n" +
           "      color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);\n" +
           "    }\n" +
+          "    color = clamp(color, 0.0, 1.0);\n" +
           "    if (u_srgbOut) {\n" +
           "      // 标准 sRGB 分段曲线\n" +
           "      color = mix(\n" +
@@ -546,8 +557,10 @@
           "      // gfx 默认：1/1.15 gamma 提升\n" +
           "      color = pow(color, vec3(1.0 / 1.15));\n" +
           "    }\n" +
+          "  } else {\n" +
+          "    color = clamp(color, 0.0, 1.0);\n" +
           "  }",
-          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '311-326', title: 'ACES 色调映射与输出曲线' }
+          { file: 'packages/gfx/src/renderer/gl/shader.ts', lines: '324-343', title: 'ACES 色调映射与输出曲线' }
         ) +
 
         '<div class="prose">' +
@@ -563,11 +576,11 @@
         '</div>' +
 
         '<div class="summary"><h4>本章要点</h4><ul>' +
-        '<li>颜色在 GPU 里是 0..1 的 RGBA 浮点；CSS 颜色是 8 位 sRGB 编码值，需要除以 255。gfx 用 <code>parseColor()</code> 解析并缓存。</li>' +
-        '<li>标准混合方程是 <code>C_out = C_src · F_src + C_dst · F_dst</code>；normal / additive / multiply / screen 只是因子不同。</li>' +
-        '<li>直通 alpha 的 source-over 用 <code>SRC_ALPHA</code> 作为 RGB 源因子，预乘 alpha 用 <code>ONE</code>；alpha 通道用 <code>blendFuncSeparate</code> 单独设置因子，避免 <code>As²</code>。gfx 的 <code>drawGroup</code> 按这个映射实现。</li>' +
+        '<li>颜色在 GPU 里是 0..1 的 RGBA 浮点；CSS 颜色是 8 位 sRGB 编码值，需要换算到 0..1 并 clamp。gfx 的 <code>parseColor()</code> 支持 <code>#rgb</code> / <code>#rgba</code> / <code>#rrggbb</code> / <code>#rrggbbaa</code>、逗号与空格格式的 <code>rgb()</code> / <code>rgba()</code>（含百分比），按输入色彩空间分别缓存并总是返回新拷贝；<code>colorSpace: \'srgb\'</code> 时可经 <code>srgbToLinear</code> 解码。</li>' +
+        '<li>标准混合方程是 <code>C_out = C_src · F_src + C_dst · F_dst</code>；normal / additive / multiply / screen 只是因子不同（screen 用 <code>ONE / ONE_MINUS_SRC_COLOR</code>，additive 预乘时源因子改为 <code>ONE</code>）。</li>' +
+        '<li>直通 alpha 的 source-over 用 <code>SRC_ALPHA</code> 作为 RGB 源因子，预乘 alpha 用 <code>ONE</code>；alpha 通道用 <code>blendFuncSeparate</code> 单独设置因子，避免 <code>As²</code>。gfx 的 <code>drawGroup</code> / <code>drawSealedRun</code> 与 WebGPU <code>pipeline()</code> 按这个映射实现。</li>' +
         '<li>深度测试决定遮挡关系；半透明物体通常关闭深度写入，而 alpha cutoff 用 <code>discard</code> 让透明区域不写深度。</li>' +
-        '<li>标准 sRGB 输出是分段曲线；gfx 默认做 ACES 色调映射 + <code>1/1.15</code> gamma 提升，设置 <code>colorSpace: \'srgb\'</code> 时才改用标准 sRGB 曲线。</li>' +
+        '<li>标准 sRGB 输出是分段曲线；gfx 默认在未 clamp 的 HDR 值上做 ACES 色调映射，再 clamp 并做 <code>1/1.15</code> gamma 提升；设置 <code>colorSpace: \'srgb\'</code> 时改用标准 sRGB 曲线；启用 <code>post</code> 时着色器输出线性 HDR（<code>u_useTonemap == 2</code>），把输出传输交给后处理。</li>' +
         '</ul></div>'
       );
     },
