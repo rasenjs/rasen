@@ -7,6 +7,7 @@ import type { Component3D } from '../../node'
 import type { MaybeRef, CommonDrawProps, Transform2DProps, Bounds, Point } from '../../types'
 import { unref, parseColor } from '../../utils'
 import type { GfxNode } from '../../node'
+import { composeLocal2D } from '../../transform-stack'
 import { element } from '../element'
 
 export interface PolygonProps extends CommonDrawProps, Transform2DProps {
@@ -84,8 +85,6 @@ function calculatePoints(
 export const polygon: Component3D<PolygonProps> = (props: PolygonProps) => {
   let cachedGeometry: Float32Array | null = null
   let cachedPoints: Array<{ x: number; y: number }> | null = null
-  let cachedCenterX: number = 0
-  let cachedCenterY: number = 0
   
   return element({
     getBounds: (): Bounds => {
@@ -168,8 +167,6 @@ export const polygon: Component3D<PolygonProps> = (props: PolygonProps) => {
         if (needsRegen) {
           cachedGeometry = createPolygonGeometry(points, 0)
           cachedPoints = points.map(p => ({ x: p.x, y: p.y }))
-          cachedCenterX = centerX
-          cachedCenterY = centerY
         }
         
         if (cachedGeometry) {
@@ -180,32 +177,13 @@ export const polygon: Component3D<PolygonProps> = (props: PolygonProps) => {
           const finalOpacity = opacity * transform.opacity
           color.a *= finalOpacity
           
-          const posX = (sides !== undefined ? x : cachedCenterX + x)
-          const posY = (sides !== undefined ? y : cachedCenterY + y)
+          // Use this frame's centroid: translating every custom point leaves
+          // the normalized geometry unchanged, so a cached centroid would go stale.
+          const posX = (sides !== undefined ? x : centerX + x)
+          const posY = (sides !== undefined ? y : centerY + y)
           
-          const cos = Math.cos(transform.rotationZ)
-          const sin = Math.sin(transform.rotationZ)
-          const rotatedX = posX * cos - posY * sin
-          const rotatedY = posX * sin + posY * cos
-          
-          const finalTransform = {
-            tx: transform.tx + rotatedX * transform.scaleX,
-            ty: transform.ty + rotatedY * transform.scaleY,
-            tz: transform.tz + z * transform.scaleZ,
-            rotationX: transform.rotationX,
-            rotationY: transform.rotationY,
-            rotationZ: transform.rotationZ + rotation,
-            scaleX: transform.scaleX * scaleX,
-            scaleY: transform.scaleY * scaleY,
-            scaleZ: transform.scaleZ
-          }
-          
-          node.addShape(
-            `polygon-${points.length}`,
-            cachedGeometry,
-            color,
-            finalTransform
-          )
+          const world = composeLocal2D(transform, posX, posY, z, rotation, scaleX, scaleY)
+          node.addShape(`polygon-${points.length}`, cachedGeometry, color, world)
         }
       }
     },

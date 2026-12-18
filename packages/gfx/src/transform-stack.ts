@@ -107,6 +107,28 @@ export function localMatrix(transform: {
   ])
 }
 
+/**
+ * Compose a 2D component's local transform with the current world matrix.
+ *
+ * 2D primitives submit `M_world = M_parent · T(tx,ty,tz) · Rz(rotation) · S(sx,sy)`.
+ * Multiplying the composed parent matrix is the same path 3D components take.
+ * Rebuilding the transform from the decomposed TRS fields cannot represent the
+ * shear produced by a non-uniform parent scale followed by a child rotation.
+ */
+export function composeLocal2D(
+  transform: TransformState,
+  tx: number,
+  ty: number,
+  tz: number,
+  rotationZ: number,
+  scaleX: number,
+  scaleY: number,
+): Mat4x4f {
+  return transform.matrix.multiply(
+    localMatrix({ tx, ty, tz, rotationZ, scaleX, scaleY }),
+  )
+}
+
 /** Object form accepted by addShape/pushTransform (fields default like the
  *  identity). */
 export interface TransformInput {
@@ -172,9 +194,14 @@ export class TransformStack {
     }
   }
 
-  /** A copy of the current state (callers may mutate their copy). */
+  /** A shallow copy of the current state; `matrix` is shared and must not be mutated. */
   snapshot(): TransformState {
     return { ...this.current }
+  }
+
+  /** The current composed world matrix (no allocation). */
+  currentMatrix(): Mat4x4f {
+    return this.current.matrix
   }
 
   reset(): void {

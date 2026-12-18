@@ -10,6 +10,16 @@ export {
   getRenderContext,
   hasRenderContext,
   type RenderContextOptions,
+  type PostContext,
+  type PostFormat,
+  type PostFrameInfo,
+  type PostOption,
+  type PostPassOptions,
+  type PostPipeline,
+  type PostTarget,
+  type PostTargetOptions,
+  type PostTexture,
+  type PostTextureHandle,
 } from './renderer/gl/index'
 export type { CameraConfig, CameraType } from './camera'
 
@@ -33,15 +43,22 @@ export {
   SCENE_LIGHTING_WGSL,
   SCENE_OUTPUT_GLSL,
   SCENE_OUTPUT_WGSL,
+  SCENE_SHADOW_GLSL,
+  SCENE_SHADOW_WGSL_MEMBERS,
 } from './materials/scene'
 export {
   PBR_ATTRIBUTES,
   PBR_FRAGMENT_SHADER,
+  PBR_FRAGMENT_SHADER_LINEAR,
+  PBR_FRAGMENT_SHADER_OUTPUT,
   PBR_UNIFORMS,
   PBR_VERTEX_SHADER,
   PBR_WGSL,
+  PBR_WGSL_OUTPUT,
+  pbrDirectBrdf,
   DEFAULT_PBR_LIGHTING,
   DEFAULT_PBR_MATERIAL,
+  type PbrBrdfTerms,
   type PbrLighting,
   type PbrMaterial,
 } from './materials/pbr'
@@ -55,7 +72,7 @@ export { ShaderProgram, DEFAULT_VERTEX_SHADER, DEFAULT_FRAGMENT_SHADER } from '.
 export type { BatchItem, SealedMesh, GroupStreams, TextureHandle, BlendMode } from './renderer/base'
 // The material pass: a caller-owned shader program the renderer supplies the
 // camera, the lighting and the fog to.
-export { MATERIAL_BUILTIN_UNIFORMS } from './renderer/base'
+export { MATERIAL_BUILTIN_UNIFORMS, MATERIAL_SHADOW_UNIFORMS } from './renderer/base'
 export type {
   MaterialAttribute,
   MaterialDraw,
@@ -63,6 +80,7 @@ export type {
   MaterialOptions,
   MaterialUniformDeclaration,
   MaterialUniformType,
+  PrePassCallback,
 } from './renderer/base'
 // Shader passes: WGSL pipelines the caller describes completely — bindings,
 // vertex layout and targets. Exported as types because the interface *is* the

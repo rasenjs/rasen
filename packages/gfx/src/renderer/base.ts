@@ -102,9 +102,25 @@ export interface MaterialOptions {
   /** Sampler uniform names, bound from `MaterialDraw.textures` in order. */
   samplers?: readonly string[]
   blend?: BlendMode
+  /**
+   * Alpha-blended material. With `blend: 'normal'` (the default) the material
+   * pass enables `GL_BLEND` (`SRC_ALPHA, ONE_MINUS_SRC_ALPHA`) only when this
+   * flag is set; opaque materials stay unblended. Non-normal blend modes
+   * (`additive` / `multiply` / `screen`) always enable blending.
+   */
+  transparent?: boolean
+  /** Source colours are premultiplied by alpha: the source RGB blend factor
+   *  becomes ONE instead of SRC_ALPHA (matching `ShapeOptions.premultiplied`). */
+  premultiplied?: boolean
   depthTest?: boolean
   depthWrite?: boolean
   cull?: 'none' | 'back'
+  /**
+   * Skip tone mapping and the output transfer in `sceneOutput` (sets
+   * `u_skipTonemap = 1`), mirroring the batch renderer's per-group flag. Use
+   * for skyboxes / backgrounds whose colours are already final. Default false.
+   */
+  skipTonemap?: boolean
 }
 
 /**
@@ -115,6 +131,7 @@ export interface MaterialOptions {
 export const MATERIAL_BUILTIN_UNIFORMS = [
   'u_viewProj',
   'u_view',
+  'u_projection',
   'u_model',
   'u_lightDir',
   'u_ambient',
@@ -126,6 +143,20 @@ export const MATERIAL_BUILTIN_UNIFORMS = [
   'u_fogPost',
   'u_srgbOut',
   'u_cameraPos',
+  'u_useTonemap',
+  'u_skipTonemap',
+] as const
+
+/**
+ * Shadow uniforms the GL material pass fills for every material that declares
+ * them (see `SCENE_SHADOW_GLSL`). Kept out of `MATERIAL_BUILTIN_UNIFORMS` so
+ * the WebGPU material uniform layout is unchanged.
+ */
+export const MATERIAL_SHADOW_UNIFORMS = [
+  'u_shadowMap',
+  'u_shadowMatrix',
+  'u_useShadow',
+  'u_shadowMapSize',
 ] as const
 
 export interface MaterialHandle {
@@ -142,7 +173,42 @@ export interface MaterialDraw {
   textures?: readonly (TextureHandle | null)[]
   /** Draw order inside the pass; lower first. Defaults to submission order. */
   order?: number
+  /**
+   * Submit this draw into the shadow pass as a depth caster. Opt-in (default
+   * false) so existing material scenes are unchanged. The caster uses the
+   * material's `a_position` attribute (or its first 3-component attribute) and
+   * the draw's world transform; vertex-shader displacement is not applied.
+   */
+  castShadow?: boolean
+  /**
+   * The geometry and transform never change, so the shadow pass may keep the
+   * transformed depth buffer resident across frames.
+   */
+  staticContent?: boolean
+  /**
+   * Exclude this draw from the renderer's pre-pass (e.g. the planar reflection
+   * pass). The main pass still draws it.
+   */
+  reflectionHidden?: boolean
+  /**
+   * This draw consumes the pre-pass output (e.g. the wet apron's planar
+   * reflection). The pre-pass only runs when at least one such draw exists.
+   */
+  reflectionSource?: boolean
 }
+
+/**
+ * Callback invoked after scene traversal and the world pass, before the main
+ * material pass. It receives the queued material draws and the main camera's
+ * view/projection matrices, so a host can render an auxiliary view (planar
+ * reflection, mirror, probe) into its own target without re-traversing the
+ * scene.
+ */
+export type PrePassCallback = (
+  draws: readonly MaterialDraw[],
+  view: Mat4x4f,
+  projection: Mat4x4f,
+) => void
 
 // ---------------------------------------------------------------------------
 // Shader passes — an opt-in third pipeline, for WGSL the caller owns entirely
@@ -494,6 +560,10 @@ export interface ShadowCaster {
   vertices: Float32Array
   transform: Mat4x4f
   indices?: Uint16Array | Uint32Array | number[]
+  /** Floats per vertex for interleaved material buffers (default 3). */
+  stride?: number
+  /** Position attribute offset inside one vertex, in floats (default 0). */
+  positionOffset?: number
   staticContent?: boolean
 }
 
@@ -529,6 +599,9 @@ export function mergedGroupKey(it: BatchItem): number {
     // The speckle strength is a shader UNIFORM too — quantized to a byte
     // above the fog bit so two strengths never merge into one draw.
     | (speckleByteOf(it) << 17)
+    // Packed (RGBA8) and float colour items use different attribute formats
+    // and upload paths; a mixed group would upload one stream for both.
+    | (it.packedColor !== undefined ? (1 << 25) : 0)
 }
 
 /** The item's cutoff as a byte, so it can live inside the merge key. */
@@ -607,6 +680,9 @@ export abstract class Renderer {
   private maxBatchSize = 100000
   /** Every shadow caster submitted this frame (see {@link ShadowCaster}). */
   protected shadowCasters: ShadowCaster[] = []
+  /** Recycled shadow-caster records (one per submission per frame). */
+  private shadowCasterPool: ShadowCaster[] = []
+  private shadowCasterPoolIndex = 0
 
   // --- shared CPU staging (the fast lane writes into these directly) --------
   private positionsArray: Float32Array | null = null
@@ -644,6 +720,9 @@ export abstract class Renderer {
 
   /** Active shadow map (opaque handle + light view-projection). */
   private activeShadow: { map: TextureHandle; matrix: Mat4x4f } | null = null
+
+  /** Optional auxiliary-view callback (see {@link PrePassCallback}). */
+  private prePass: PrePassCallback | null = null
 
   /** Recycled BatchItem objects (see addShape / flush). */
   /**
@@ -764,14 +843,25 @@ export abstract class Renderer {
   }
 
   /**
-   * 宿主显式请求重绘 —— **同步执行**（如 dom <canvas> 改了绘图缓冲尺寸后调用：
-   * 尺寸变了就得立刻按新尺寸画一帧，否则会看到一帧拉伸 / 空白）。
+   * Host-requested redraw.
    *
-   * 与 markDirty 的区别：1) 同步（markDirty 只排一次绘制）；
-   * 2) 无视 continuousRender 模式（连续模式下 scheduleDraw 是 no-op，
-   * 但宿主主动触发的重绘仍应执行）。canvas-2d 后端的同名方法语义与此一致。
+   * In on-demand mode this draws synchronously (a resize must repaint before
+   * the browser presents the resized buffer). In continuous mode the rAF loop
+   * already draws every frame, so drawing here as well would render the same
+   * frame twice — `setCamera` runs every frame in games. Defer to the loop.
    */
   requestRedraw() {
+    if (this.cancelScheduled !== null) {
+      this.cancelScheduled()
+      this.cancelScheduled = null
+    }
+    this.needsFullRedraw = true
+    if (this.options.continuousRender) return
+    this.draw()
+  }
+
+  /** Draw immediately, even in continuous mode (used by resize paths). */
+  protected redrawNow() {
     if (this.cancelScheduled !== null) {
       this.cancelScheduled()
       this.cancelScheduled = null
@@ -796,6 +886,7 @@ export abstract class Renderer {
     // Shadow casters are collected during the traversal below (the batch may
     // flush mid-traversal, so the shadow pass cannot read batchItems).
     this.shadowCasters.length = 0
+    this.shadowCasterPoolIndex = 0
     // Pre-order traversal of the scene-tree roots. Group nodes push their
     // transform before recursing children and pop afterwards, so subtree
     // transforms compose naturally.
@@ -805,6 +896,13 @@ export abstract class Renderer {
     // The material pass, if anything queued one this frame. One null check per
     // frame is the entire cost for scenes that never use materials.
     const materialDraws = this.materialDraws
+    if (this.prePass && materialDraws !== null && materialDraws.length > 0) {
+      try {
+        this.prePass(materialDraws, this.viewMatrix, this.projectionMatrix)
+      } catch (error) {
+        console.error('[gfx] pre-pass failed:', error)
+      }
+    }
     if (materialDraws !== null && materialDraws.length > 0) {
       this.drawMaterialPass(materialDraws)
       materialDraws.length = 0
@@ -835,6 +933,23 @@ export abstract class Renderer {
   getCurrentTransform(): TransformState {
     return this.transforms.snapshot()
   }
+
+  /** Current composed world matrix without allocating a snapshot object. */
+  getCurrentMatrix(): Mat4x4f {
+    return this.transforms.currentMatrix()
+  }
+
+  /**
+   * Drawing-buffer size in physical pixels. Hosts that own render targets
+   * (planar reflection, custom passes) size them from this rather than reading
+   * a backend-specific canvas object.
+   */
+  getDrawingBufferSize(): [number, number] {
+    return this.drawingBufferSize?.() ?? [0, 0]
+  }
+
+  /** Backends override this to report their drawing buffer extent. */
+  protected drawingBufferSize?: () => [number, number]
 
   pushTransform(transform: Partial<TransformState> | TransformInput) {
     this.transforms.push(transform)
@@ -1082,6 +1197,24 @@ export abstract class Renderer {
   }
 
   /**
+   * Install (or clear) the auxiliary-view pre-pass. The callback runs after
+   * the world pass and before the main material pass, with the frame's queued
+   * material draws and the main camera matrices.
+   */
+  setPrePass(callback: PrePassCallback | null): void {
+    this.prePass = callback
+  }
+
+  /**
+   * Material draws queued for this frame (null when no material was ever
+   * submitted). Backends read this before `drawMaterialPass` so material
+   * casters can join the shadow pass, which runs earlier in the frame.
+   */
+  protected getMaterialDraws(): readonly MaterialDraw[] | null {
+    return this.materialDraws
+  }
+
+  /**
    * How many distinct textures one merged draw group may carry on this
    * backend. The fragment shader's sampler array is only one half of the
    * contract: WebGL1 has no per-vertex texture index (the `texIndices`
@@ -1228,12 +1361,18 @@ export abstract class Renderer {
     // item mid-traversal (large meshes exceed maxBatchSize on their own), and
     // the pooled BatchItem is recycled after the flush.
     if (castShadow !== false && (layer ?? 0) === 0 && depthWrite !== false) {
-      this.shadowCasters.push({
-        vertices,
-        transform: transformMatrix,
-        indices,
-        staticContent: item.staticContent,
-      })
+      let caster = this.shadowCasterPool[this.shadowCasterPoolIndex]
+      if (!caster) {
+        caster = { vertices, transform: transformMatrix, indices, staticContent: item.staticContent }
+        this.shadowCasterPool.push(caster)
+      } else {
+        caster.vertices = vertices
+        caster.transform = transformMatrix
+        caster.indices = indices
+        caster.staticContent = item.staticContent
+      }
+      this.shadowCasterPoolIndex++
+      this.shadowCasters.push(caster)
     }
     this.batchItems.push(item)
     this._pendingVertexCount += vertices.length / 3
@@ -1648,32 +1787,36 @@ export abstract class Renderer {
       queue = queue.filter((it) => it.bounds === undefined || !this.aabbOutsideFrustum(it.bounds))
     }
     const toDraw = queue
-    if (toDraw.length === 0) return
-
-    // Merged grouping where the backend supports it (sampler array);
-    // otherwise contiguous runs of (texture, blendMode) — one texture per draw.
-    if (this.mergedGrouping) {
-      this.flushMerged(toDraw)
-    } else {
-      let start = 0
-      let curTexture = toDraw[0].texture ?? null
-      let curBlend: BlendMode = toDraw[0].blendMode ?? 'normal'
-      for (let i = 1; i <= toDraw.length; i++) {
-        const item = i < toDraw.length ? toDraw[i] : null
-        const tex = item ? item.texture ?? null : null
-        const blend: BlendMode = item ? item.blendMode ?? 'normal' : curBlend
-        if (i === toDraw.length || tex !== curTexture || blend !== curBlend) {
-          this.drawGroup(toDraw.slice(start, i), [curTexture])
-          start = i
-          curTexture = tex
-          curBlend = blend
+    if (toDraw.length > 0) {
+      // Merged grouping where the backend supports it (sampler array);
+      // otherwise contiguous runs of identical group key + texture — one
+      // texture per draw. The legacy key uses mergedGroupKey so flag changes
+      // (depthWrite / fog / cutoff / speckle / premultiplied / normals /
+      // packedColor) split the run instead of leaking the first item's state.
+      if (this.mergedGrouping) {
+        this.flushMerged(toDraw)
+      } else {
+        let start = 0
+        let curTexture = toDraw[0].texture ?? null
+        let curKey = mergedGroupKey(toDraw[0])
+        for (let i = 1; i <= toDraw.length; i++) {
+          const item = i < toDraw.length ? toDraw[i] : null
+          const tex = item ? item.texture ?? null : curTexture
+          const key = item ? mergedGroupKey(item) : curKey
+          if (i === toDraw.length || tex !== curTexture || key !== curKey) {
+            this.drawGroup(toDraw.slice(start, i), [curTexture])
+            start = i
+            curTexture = tex
+            curKey = key
+          }
         }
       }
     }
 
-    // Return drawn items to the pool, keep other layers queued for later
-    // passes. Full flush releases everything and reuses the items array;
-    // layer-filtered flush releases only the drawn subset.
+    // Return every consumed item to the pool, keep other layers queued for
+    // later passes. Culled items MUST be released too, and an all-culled
+    // flush must still reset the watermarks — an early return here leaked the
+    // rejected batch across frames (unbounded growth + ghost geometry).
     //
     // Watermark reset: fast-lane producers write into staging at submit
     // time (before flush). The watermarks MUST reset here, otherwise the
@@ -1683,19 +1826,25 @@ export abstract class Renderer {
     // ranges are invalidated by the reset — and the kept legacy items
     // re-copy from their own buffers at draw time so they survive intact.
     if (filterLayer === undefined) {
-      this.releaseItems(toDraw, 0, toDraw.length)
+      this.releaseItems(this.batchItems, 0, this.batchItems.length)
       this.batchItems.length = 0
       this._pendingVertexCount = 0
       this.vertexWatermark = 0
       this.indexWatermark = 0
     } else {
-      this.releaseItems(toDraw, 0, toDraw.length)
-      const kept = this.batchItems.filter(
-        (it) => it.layer !== filterLayer && !it.sealed
-      )
-      this.batchItems = kept
+      const items = this.batchItems
+      let write = 0
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i]
+        if (it.layer === filterLayer || it.sealed) {
+          this.releaseItems(items, i, i + 1)
+          continue
+        }
+        items[write++] = it
+      }
+      items.length = write
       this._pendingVertexCount = 0
-      for (const it of kept) this._pendingVertexCount += it.vertices.length / 3
+      for (const it of items) this._pendingVertexCount += it.vertices.length / 3
       this.vertexWatermark = 0
       this.indexWatermark = 0
     }
@@ -1892,6 +2041,11 @@ export abstract class Renderer {
         it.transform.source[12], it.transform.source[13], it.transform.source[14], it.transform.source[15],
         it.translationOnly === true ? 1 : 0,
         mergedGroupKey(it),
+        // Colour is baked into the transformed colour stream, and per-item
+        // texture identity determines the texIndex stream — both are inputs
+        // to the cached output and must be part of the key.
+        it.color.r, it.color.g, it.color.b, it.color.a,
+        it.texture ? this.staticToken(it.texture as object) : 0,
       )
       if (it.uv) sig.push(this.staticToken(it.uv), it.uv.length)
       if (it.vertexColors) sig.push(this.staticToken(it.vertexColors), it.vertexColors.length)
@@ -2081,12 +2235,24 @@ export abstract class Renderer {
             packedColors[packedColorOffset++] = pc[s * 4 + 1]
             packedColors[packedColorOffset++] = pc[s * 4 + 2]
             packedColors[packedColorOffset++] = pc[s * 4 + 3]
+            if (!allPackedColor) {
+              colors[colorOffset++] = pc[s * 4] / 255
+              colors[colorOffset++] = pc[s * 4 + 1] / 255
+              colors[colorOffset++] = pc[s * 4 + 2] / 255
+              colors[colorOffset++] = pc[s * 4 + 3] / 255
+            }
           } else {
             const c = item.packedColor
             packedColors[packedColorOffset++] = (c.r * 255) | 0
             packedColors[packedColorOffset++] = (c.g * 255) | 0
             packedColors[packedColorOffset++] = (c.b * 255) | 0
             packedColors[packedColorOffset++] = (c.a * 255) | 0
+            if (!allPackedColor) {
+              colors[colorOffset++] = c.r
+              colors[colorOffset++] = c.g
+              colors[colorOffset++] = c.b
+              colors[colorOffset++] = c.a
+            }
           }
         } else if (item.vertexColors) {
           colors[colorOffset++] = item.vertexColors[s * 3]

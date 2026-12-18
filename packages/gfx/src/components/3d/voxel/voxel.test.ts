@@ -33,6 +33,33 @@ describe('buildVoxelMesh', () => {
     expect(geo.vertices.length).toBe(60 * 3)
   })
 
+  it('winds every face CCW when seen from outside', () => {
+    const geo = buildVoxelMesh(
+      { x: 0, y: 0, z: 0 },
+      { x: 1, y: 1, z: 1 },
+      (x, y, z) => (x === 0 && y === 0 && z === 0 ? 1 : 0),
+      OPTS,
+    )
+    const v = geo.vertices
+    expect(v.length).toBe(36 * 3)
+    for (let tri = 0; tri < v.length / 9; tri++) {
+      const base = tri * 9
+      const ax = v[base], ay = v[base + 1], az = v[base + 2]
+      const bx = v[base + 3], by = v[base + 4], bz = v[base + 5]
+      const cx = v[base + 6], cy = v[base + 7], cz = v[base + 8]
+      const e1x = bx - ax, e1y = by - ay, e1z = bz - az
+      const e2x = cx - ax, e2y = cy - ay, e2z = cz - az
+      const nx = e1y * e2z - e1z * e2y
+      const ny = e1z * e2x - e1x * e2z
+      const nz = e1x * e2y - e1y * e2x
+      // Block is centered on the origin, so the triangle centroid points outward.
+      const mx = (ax + bx + cx) / 3
+      const my = (ay + by + cy) / 3
+      const mz = (az + bz + cz) / 3
+      expect(nx * mx + ny * my + nz * mz).toBeGreaterThan(0)
+    }
+  })
+
   it('treats outside-of-region lookups via the caller getBlock', () => {
     // A block at the region edge has its outside neighbour resolved by getBlock
     // (world semantics), not assumed empty — a solid neighbour outside hides the face.

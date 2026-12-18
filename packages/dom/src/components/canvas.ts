@@ -107,9 +107,11 @@ export function canvas<T extends keyof HostTypes = '2d'>(
     const height = toValue(props.height)
 
     // 获取 DPR
+    // Cap the device pixel ratio at 2 (matches the original renderer): a 3x
+    // display would otherwise quadruple the fragment work for no visible gain.
     const dpr =
       props.dpr ??
-      (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
+      (typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1)
 
     // 物理像素 = 逻辑像素 × DPR
     canvasEl.width = width * dpr

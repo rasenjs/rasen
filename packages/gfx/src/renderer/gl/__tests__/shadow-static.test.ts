@@ -11,7 +11,7 @@ import { createMockWebGLContext } from '../../../test-utils'
 describe('ShadowRenderer static casters', () => {
   function setup() {
     const base = createMockWebGLContext() as unknown as Record<string, unknown>
-    const gl = {
+    const gl: Record<string, unknown> = {
       ...base,
       createFramebuffer: vi.fn(() => ({})),
       bindFramebuffer: vi.fn(),

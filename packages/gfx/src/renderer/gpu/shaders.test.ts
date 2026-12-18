@@ -162,6 +162,33 @@ describe('WGSL / GLSL parity', () => {
       [4, 'texIndex'],
     ])
   })
+
+  it('uses one sampler per texture slot for per-texture sampling state (TEX-01)', () => {
+    expect(DEFAULT_FRAGMENT_WGSL).toMatch(/@binding\(5\) var u_sampler0: sampler/)
+    expect(DEFAULT_FRAGMENT_WGSL).toMatch(/@binding\(8\) var u_sampler1: sampler/)
+    expect(DEFAULT_FRAGMENT_WGSL).toMatch(/@binding\(9\) var u_sampler2: sampler/)
+    expect(DEFAULT_FRAGMENT_WGSL).toMatch(/@binding\(10\) var u_sampler3: sampler/)
+    expect(DEFAULT_FRAGMENT_WGSL).toMatch(/@binding\(11\) var u_speckleSampler: sampler/)
+    expect(DEFAULT_FRAGMENT_WGSL).toMatch(/textureSampleGrad\(u_tex0, u_sampler0/)
+    expect(DEFAULT_FRAGMENT_WGSL).toMatch(/textureSampleGrad\(u_tex1, u_sampler1/)
+    expect(DEFAULT_FRAGMENT_WGSL).toMatch(/textureSampleGrad\(u_tex2, u_sampler2/)
+    expect(DEFAULT_FRAGMENT_WGSL).toMatch(/textureSampleGrad\(u_tex3, u_sampler3/)
+    expect(DEFAULT_FRAGMENT_WGSL).not.toMatch(/var u_sampler:/)
+  })
+
+  it('applies ACES before clamping HDR highlights (L-02 / ADV-21)', () => {
+    const aces = DEFAULT_FRAGMENT_WGSL.indexOf('(2.51 * color + 0.03)')
+    const unclamped = DEFAULT_FRAGMENT_WGSL.indexOf('max(color, vec3<f32>(0.0))')
+    const clamped = DEFAULT_FRAGMENT_WGSL.indexOf('color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));', aces)
+    expect(unclamped).toBeGreaterThan(-1)
+    expect(aces).toBeGreaterThan(unclamped)
+    expect(clamped).toBeGreaterThan(aces)
+  })
+
+  it('spaces the shadow PCF taps like the GLSL kernel (ADV-14)', () => {
+    expect(DEFAULT_FRAGMENT_WGSL).toContain('let step = (dims * 8) / 2048')
+    expect(DEFAULT_FRAGMENT_WGSL).toMatch(/for \(var y = -1; y <= 1; y = y \+ 1\)/)
+  })
 })
 
 describe('quad pair (equivalence-test shaders)', () => {

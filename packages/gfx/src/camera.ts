@@ -43,8 +43,10 @@
  *
  * ## Z-axis
  *
- * All content lives in world space. Z=0 is the default plane; positive Z goes
- * into the screen (right-hand). Spine renders at Z=0; 3D meshes use their own.
+ * All content lives in world space. Z=0 is the default plane; in the
+ * right-handed convention (+X right, +Y up) positive Z points out of the
+ * screen toward the viewer (a camera looks along -Z). Spine renders at Z=0;
+ * 3D meshes use their own.
  */
 
 import { Mat4x4f, Vec3f, vec3f } from '@rasenjs/math'
@@ -65,7 +67,7 @@ export interface CameraConfig {
   x?: number
   /** Camera world Y. 2D: pan. 3D: eye Y. */
   y?: number
-  /** Camera world Z. 2D: leave 0. 3D: eye Z (into the screen). Default 0. */
+  /** Camera world Z. 2D: leave 0. 3D: eye Z (positive points toward the viewer). Default 0. */
   z?: number
   /** Orthographic zoom. Shared by 2D and 3D-ortho (three.js convention). Default 1. */
   zoom?: number

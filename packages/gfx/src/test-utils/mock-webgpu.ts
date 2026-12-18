@@ -24,6 +24,8 @@ export interface RecordedWrite {
   offset: number
   size: number
   label: string
+  /** Snapshot of the written bytes when recorded through `queue.writeBuffer`. */
+  data?: Uint8Array
 }
 
 export class MockGPUBuffer {
@@ -81,6 +83,7 @@ export class MockGPUDevice {
   renderPipelines: MockGPURenderPipeline[] = []
   computePipelines: MockGPUComputePipeline[] = []
   bindGroups: MockBindGroup[] = []
+  samplers: { desc: unknown }[] = []
   /** Messages `getCompilationInfo` reports — the WGSL error channel. */
   compilationMessages: { type: string; message: string; lineNum: number; linePos: number }[] = []
   readonly queue: MockQueue = new MockQueue(this)
@@ -113,8 +116,10 @@ export class MockGPUDevice {
     this.shaderModules.push(module)
     return module
   }
-  createSampler(): object {
-    return {}
+  createSampler(desc?: unknown): object {
+    const sampler = { desc }
+    this.samplers.push(sampler)
+    return sampler
   }
   createBindGroupLayout(desc: { entries: unknown[]; label?: string }): MockGPUBindGroupLayout {
     const layout = new MockGPUBindGroupLayout(desc.entries, desc.label)
@@ -207,16 +212,21 @@ export class MockQueue {
   writeBuffer(
     buffer: MockGPUBuffer,
     bufferOffset: number,
-    data: ArrayBuffer,
+    data: ArrayBuffer | ArrayBufferView,
     dataOffset = 0,
     size?: number
   ): void {
+    const source = data instanceof ArrayBuffer
+      ? new Uint8Array(data)
+      : new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+    // Per spec, an omitted size writes to the end of the data.
+    const written = size ?? source.byteLength - dataOffset
     this.writes.push({
       buffer,
       offset: bufferOffset,
-      // Per spec, an omitted size writes to the end of the data.
-      size: size ?? data.byteLength - dataOffset,
-      label: data.byteLength ? `bytes=${data.byteLength}` : ''
+      size: written,
+      label: source.byteLength ? `bytes=${source.byteLength}` : '',
+      data: source.slice(dataOffset, dataOffset + written),
     })
   }
   submit(cmds: MockCommandEncoder[]): void {

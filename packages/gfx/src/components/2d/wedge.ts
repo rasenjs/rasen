@@ -5,6 +5,7 @@
 import type { MaybeRef, CommonDrawProps, Transform2DProps, Bounds } from '../../types'
 import { unref, parseColor } from '../../utils'
 import type { GfxNode } from '../../node'
+import { composeLocal2D } from '../../transform-stack'
 import { element } from '../element'
 import type { Component3D } from '../../node'
 
@@ -27,11 +28,10 @@ function createWedgeGeometry(
   z: number,
   radius: number,
   angle: number,
-  rotation: number = 0,
+  startAngle: number = 0,
   segments: number = 32
 ): Float32Array {
-  const startAngle = rotation
-  const endAngle = rotation + angle
+  const endAngle = startAngle + angle
   const angleRange = endAngle - startAngle
   const actualSegments = Math.max(1, Math.round(segments * (angle / (Math.PI * 2))))
   const segmentAngle = angleRange / actualSegments
@@ -62,7 +62,6 @@ export const wedge: Component3D<WedgeProps> = (props: WedgeProps) => {
   let cachedGeometry: Float32Array | null = null
   let cachedRadius: number | null = null
   let cachedAngle: number | null = null
-  let cachedRotation: number | null = null
   let cachedSegments: number | null = null
   let cachedBounds: Bounds | null = null
   let cachedBoundsR: number | null = null
@@ -114,12 +113,12 @@ export const wedge: Component3D<WedgeProps> = (props: WedgeProps) => {
         if (!cachedGeometry || 
             cachedRadius !== radius ||
             cachedAngle !== angle ||
-            cachedRotation !== rotation ||
             cachedSegments !== segments) {
-          cachedGeometry = createWedgeGeometry(0, 0, 0, radius, angle, rotation, segments)
+          // Geometry starts at angle 0; `rotation` is applied once by the local
+          // transform below (before this fix it was baked in twice).
+          cachedGeometry = createWedgeGeometry(0, 0, 0, radius, angle, 0, segments)
           cachedRadius = radius
           cachedAngle = angle
-          cachedRotation = rotation
           cachedSegments = segments
         }
         const color = parseColor(fill)
@@ -129,29 +128,8 @@ export const wedge: Component3D<WedgeProps> = (props: WedgeProps) => {
         const finalOpacity = opacity * transform.opacity
         color.a *= finalOpacity
         
-        const cos = Math.cos(transform.rotationZ)
-        const sin = Math.sin(transform.rotationZ)
-        const rotatedX = x * cos - y * sin
-        const rotatedY = x * sin + y * cos
-        
-        const finalTransform = {
-          tx: transform.tx + rotatedX * transform.scaleX,
-          ty: transform.ty + rotatedY * transform.scaleY,
-          tz: transform.tz + z * transform.scaleZ,
-          rotationX: transform.rotationX,
-          rotationY: transform.rotationY,
-          rotationZ: transform.rotationZ + rotation,
-          scaleX: transform.scaleX * scaleX,
-          scaleY: transform.scaleY * scaleY,
-          scaleZ: transform.scaleZ
-        }
-        
-        node.addShape(
-          `wedge-${segments}`,
-          cachedGeometry,
-          color,
-          finalTransform
-        )
+        const world = composeLocal2D(transform, x, y, z, rotation, scaleX, scaleY)
+        node.addShape(`wedge-${segments}`, cachedGeometry, color, world)
       }
     },
 

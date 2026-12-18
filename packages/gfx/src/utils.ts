@@ -65,66 +65,182 @@ export function srgbToLinear(hex: number): [number, number, number] {
   ]
 }
 
-// Color cache for frequently used colors
+// Color cache for frequently used colors. The cache stores internal records;
+// every call returns a fresh Color copy so a caller mutating the result cannot
+// poison later parses.
 const colorCache = new Map<string, Color>()
 
-/**
- * Parse CSS color to RGBA (0-1 range for GPU)
- * Uses cache to avoid repeated parsing of same colors
- * Returns a copy to avoid mutation of cached object
- */
-export function parseColor(colorStr: string): Color {
-  // Check cache first
-  const cached = colorCache.get(colorStr)
-  if (cached) {
-    // Return a copy to avoid mutating cached color
-    return { r: cached.r, g: cached.g, b: cached.b, a: cached.a }
+const INVALID_COLOR: Readonly<Color> = { r: 1, g: 1, b: 1, a: 1 }
+
+/** Input colour space accepted by {@link parseColor} / {@link linearizeColor}. */
+export type InputColorSpace = 'srgb' | 'linear'
+
+/** Options form for {@link parseColor}. */
+export interface ParseColorOptions {
+  /** Input space of the CSS string; `'srgb'` decodes to linear. */
+  inputColorSpace?: InputColorSpace
+  /** Shorthand for `{ inputColorSpace: 'srgb' }` (linearise the CSS colour). */
+  linear?: boolean
+}
+
+function clamp01(value: number): number {
+  return value <= 0 ? 0 : value >= 1 ? 1 : value
+}
+
+/** Return a fresh copy of a colour record. */
+function copyColor(color: Color): Color {
+  return { r: color.r, g: color.g, b: color.b, a: color.a }
+}
+
+/** sRGB-encode/linearise all three colour channels of a parsed colour. */
+export function linearizeColor(color: Color): Color {
+  return {
+    r: srgbToLinearChannel(clamp01(color.r)),
+    g: srgbToLinearChannel(clamp01(color.g)),
+    b: srgbToLinearChannel(clamp01(color.b)),
+    a: clamp01(color.a),
   }
-  
-  let color: Color
-  
-  // Simple color parsing - extend as needed
-  if (colorStr.startsWith('#')) {
-    const hex = colorStr.slice(1)
-    const r = parseInt(hex.slice(0, 2), 16) / 255
-    const g = parseInt(hex.slice(2, 4), 16) / 255
-    const b = parseInt(hex.slice(4, 6), 16) / 255
-    const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1
-    color = { r, g, b, a }
-  } else if (colorStr.startsWith('rgba')) {
-    // Parse rgba(r, g, b, a) format
-    const match = colorStr.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?\s*\)/)
-    if (match) {
-      const r = parseInt(match[1], 10) / 255
-      const g = parseInt(match[2], 10) / 255
-      const b = parseInt(match[3], 10) / 255
-      const a = match[4] !== undefined ? parseFloat(match[4]) : 1
-      color = { r, g, b, a }
-    } else {
-      color = { r: 1, g: 1, b: 1, a: 1 }
-    }
-  } else if (colorStr.startsWith('rgb')) {
-    // Parse rgb(r, g, b) format
-    const match = colorStr.match(/rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/)
-    if (match) {
-      const r = parseInt(match[1], 10) / 255
-      const g = parseInt(match[2], 10) / 255
-      const b = parseInt(match[3], 10) / 255
-      color = { r, g, b, a: 1 }
-    } else {
-      color = { r: 1, g: 1, b: 1, a: 1 }
-    }
+}
+
+function parseHexColor(hex: string): Color | null {
+  if (hex.length === 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null
+  let r: number
+  let g: number
+  let b: number
+  let a = 255
+  if (hex.length === 3 || hex.length === 4) {
+    r = parseInt(hex[0] + hex[0], 16)
+    g = parseInt(hex[1] + hex[1], 16)
+    b = parseInt(hex[2] + hex[2], 16)
+    if (hex.length === 4) a = parseInt(hex[3] + hex[3], 16)
+  } else if (hex.length === 6 || hex.length === 8) {
+    r = parseInt(hex.slice(0, 2), 16)
+    g = parseInt(hex.slice(2, 4), 16)
+    b = parseInt(hex.slice(4, 6), 16)
+    if (hex.length === 8) a = parseInt(hex.slice(6, 8), 16)
   } else {
-    // Default to white
-    color = { r: 1, g: 1, b: 1, a: 1 }
+    return null
   }
-  
-  // Cache for future use (limit cache size to prevent memory leak)
+  return {
+    r: clamp01(r / 255),
+    g: clamp01(g / 255),
+    b: clamp01(b / 255),
+    a: clamp01(a / 255),
+  }
+}
+
+const COLOR_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/
+
+function parseColorChannel(token: string): number | null {
+  const isPercent = token.endsWith('%')
+  const numberToken = isPercent ? token.slice(0, -1) : token
+  if (!COLOR_NUMBER_RE.test(numberToken)) return null
+  const value = Number(numberToken)
+  if (!Number.isFinite(value)) return null
+  return isPercent ? value / 100 : value / 255
+}
+
+function parseColorAlpha(token: string): number | null {
+  const isPercent = token.endsWith('%')
+  const numberToken = isPercent ? token.slice(0, -1) : token
+  if (!COLOR_NUMBER_RE.test(numberToken)) return null
+  const value = Number(numberToken)
+  if (!Number.isFinite(value)) return null
+  return isPercent ? value / 100 : value
+}
+
+function parseRgbFunction(input: string): Color | null {
+  const match = /^rgba?\((.*)\)$/i.exec(input)
+  if (!match) return null
+  const body = match[1].trim()
+  if (!body) return null
+
+  let channels: string[]
+  let alphaToken: string | undefined
+  if (body.includes(',')) {
+    const parts = body.split(',').map((part) => part.trim())
+    if (parts.length !== 3 && parts.length !== 4) return null
+    if (parts.some((part) => part.length === 0 || /\s/.test(part))) return null
+    channels = parts.slice(0, 3)
+    alphaToken = parts[3]
+  } else {
+    let channelPart = body
+    const slash = body.indexOf('/')
+    if (slash >= 0) {
+      if (body.indexOf('/', slash + 1) >= 0) return null
+      channelPart = body.slice(0, slash).trim()
+      alphaToken = body.slice(slash + 1).trim()
+      if (alphaToken.length === 0) return null
+    }
+    channels = channelPart.split(/\s+/)
+    if (channels.length !== 3) return null
+  }
+
+  const parsed = channels.map(parseColorChannel)
+  if (parsed.some((value) => value === null)) return null
+  const [r, g, b] = parsed as number[]
+  let a = 1
+  if (alphaToken !== undefined) {
+    const parsedAlpha = parseColorAlpha(alphaToken)
+    if (parsedAlpha === null) return null
+    a = parsedAlpha
+  }
+  return {
+    r: clamp01(r),
+    g: clamp01(g),
+    b: clamp01(b),
+    a: clamp01(a),
+  }
+}
+
+/**
+ * Parse a CSS colour to RGBA in 0..1 for the GPU.
+ *
+ * Supports `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, and `rgb()` / `rgba()`
+ * (legacy comma syntax and modern whitespace + `/` alpha syntax, including
+ * percentages). Channels are clamped to 0..1. Invalid inputs fall back to
+ * opaque white.
+ *
+ * @param inputColorSpace `'linear'` (default) returns the CSS sRGB values
+ *   unchanged for the legacy pipeline. `'srgb'` decodes the colour channels
+ *   from sRGB to linear light, for a renderer configured with
+ *   `colorSpace: 'srgb'`.
+ */
+export function parseColor(
+  colorStr: string,
+  spaceOrOptions: InputColorSpace | ParseColorOptions = 'linear',
+): Color {
+  const inputColorSpace: InputColorSpace =
+    typeof spaceOrOptions === 'string'
+      ? spaceOrOptions
+      : spaceOrOptions.linear === true
+        ? 'srgb'
+        : spaceOrOptions.inputColorSpace ?? 'linear'
+  const input = colorStr.trim()
+  const cacheKey = `${inputColorSpace}\u0000${input}`
+  const cached = colorCache.get(cacheKey)
+  if (cached) return copyColor(cached)
+
+  let color: Color
+  if (input.startsWith('#')) {
+    color = parseHexColor(input.slice(1)) ?? copyColor(INVALID_COLOR)
+  } else if (/^rgba?\(/i.test(input)) {
+    color = parseRgbFunction(input) ?? copyColor(INVALID_COLOR)
+  } else {
+    color = copyColor(INVALID_COLOR)
+  }
+
+  if (inputColorSpace === 'srgb') color = linearizeColor(color)
+
   if (colorCache.size < 100) {
-    colorCache.set(colorStr, color)
+    colorCache.set(cacheKey, copyColor(color))
   }
-  
   return color
+}
+
+/** Parse a CSS colour and decode it from sRGB to linear light. */
+export function parseColorLinear(colorStr: string): Color {
+  return parseColor(colorStr, 'srgb')
 }
 
 /**
@@ -220,6 +336,110 @@ const textureCache = new WeakMap<
   GlContext,
   Map<BitmapSource, Map<string, WebGLTexture>>
 >()
+
+/** Reverse index so a deleted WebGLTexture can be evicted from the cache. */
+const textureOwners = new WeakMap<
+  object,
+  { gl: GlContext; source: BitmapSource; optionKey: string }
+>()
+
+function evictCachedTexture(gl: GlContext, texture: WebGLTexture): void {
+  const perContext = textureCache.get(gl)
+  if (!perContext) return
+  const owner = textureOwners.get(texture)
+  if (owner && owner.gl === gl) {
+    const byOptions = perContext.get(owner.source)
+    if (byOptions) {
+      if (byOptions.get(owner.optionKey) === texture) byOptions.delete(owner.optionKey)
+      if (byOptions.size === 0) perContext.delete(owner.source)
+    }
+  } else {
+    // Defensive fallback: drop any entry that points at this texture.
+    for (const [source, byOptions] of perContext) {
+      for (const [key, cached] of byOptions) {
+        if (cached === texture) byOptions.delete(key)
+      }
+      if (byOptions.size === 0) perContext.delete(source)
+    }
+  }
+  if (perContext.size === 0) textureCache.delete(gl)
+  textureOwners.delete(texture)
+}
+
+/**
+ * Evict a (or every) texture from `createTexture`'s per-context cache.
+ *
+ * The renderer should call this from `deleteTexture` before/when deleting the
+ * GL texture; `createTexture` also validates cached handles with
+ * `gl.isTexture` when the context exposes it, so a stale entry can never be
+ * returned as a use-after-delete handle.
+ */
+export function invalidateTextureCache(gl: GlContext, texture?: WebGLTexture): void {
+  if (texture) {
+    evictCachedTexture(gl, texture)
+    return
+  }
+  const perContext = textureCache.get(gl)
+  if (perContext) {
+    for (const byOptions of perContext.values()) {
+      for (const cached of byOptions.values()) textureOwners.delete(cached)
+    }
+    textureCache.delete(gl)
+  }
+}
+
+/** Invalidate the cache entry and delete the GL texture in one step. */
+export function deleteCachedTexture(gl: GlContext, texture: WebGLTexture): void {
+  evictCachedTexture(gl, texture)
+  gl.deleteTexture(texture)
+}
+
+const hookedDeleteContexts = new WeakSet<object>()
+
+/**
+ * Hook `gl.deleteTexture` when the context lacks `isTexture` (minimal hosts /
+ * mocks), so `renderer.deleteTexture(gl.deleteTexture(...))` evicts the cache
+ * entry even though the renderer cannot import the invalidation helper.
+ */
+function ensureDeleteHook(gl: GlContext): void {
+  const candidate = gl as unknown as {
+    isTexture?: (texture: WebGLTexture) => boolean
+    deleteTexture?: (texture: WebGLTexture) => void
+  }
+  if (typeof candidate.isTexture === 'function') return
+  if (hookedDeleteContexts.has(gl as object)) return
+  const original = candidate.deleteTexture
+  if (typeof original !== 'function') return
+  hookedDeleteContexts.add(gl as object)
+  const mockable = original as unknown as {
+    mock?: unknown
+    mockImplementation?: (fn: (...args: unknown[]) => unknown) => unknown
+    getMockImplementation?: () => ((...args: unknown[]) => unknown) | undefined
+  }
+  const wrapped = function (this: unknown, texture: WebGLTexture): void {
+    evictCachedTexture(gl, texture)
+  }
+  if (mockable.mock && typeof mockable.mockImplementation === 'function') {
+    const previous = mockable.getMockImplementation?.()
+    mockable.mockImplementation(function (this: unknown, ...args: unknown[]) {
+      const texture = args[0] as WebGLTexture
+      evictCachedTexture(gl, texture)
+      if (previous) return previous.apply(this, args)
+      return undefined
+    })
+    void wrapped
+    return
+  }
+  try {
+    ;(gl as unknown as { deleteTexture: (texture: WebGLTexture) => void }).deleteTexture =
+      function (this: unknown, texture: WebGLTexture) {
+        evictCachedTexture(gl, texture)
+        return original.call(this, texture)
+      }
+  } catch {
+    // Non-extensible context: `isTexture` remains the validity check when present.
+  }
+}
 
 /**
  * 位图纹理源 —— 本包自有的最小造型（不复用 DOM 的 TexImageSource）。
@@ -318,9 +538,62 @@ export interface TextureOptions {
   srgb?: boolean
 }
 
+// WebGL pixel-store enum values; spelled out so structural/mock contexts that
+// omit the constants still get the correct state calls.
+const UNPACK_FLIP_Y = 0x9240
+const UNPACK_PREMULTIPLY_ALPHA = 0x9241
+const UNPACK_COLORSPACE_CONVERSION = 0x9243
+const PIXEL_STORE_NONE = 0
+const FILTER_NEAREST = 0x2600
+const FILTER_LINEAR = 0x2601
+const MIPMAP_FILTERS = new Set([0x2700, 0x2701, 0x2702, 0x2703])
+
+/** Dimensions of a TexImageSource-like object, or null when unavailable. */
+function textureSourceSize(source: BitmapSource): { width: number; height: number } | null {
+  if (isRawPixelSource(source) || isCompressedTextureSource(source)) {
+    return { width: source.width, height: source.height }
+  }
+  const s = source as Record<string, unknown>
+  const positive = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+  const videoWidth = positive(s.videoWidth)
+  const videoHeight = positive(s.videoHeight)
+  if (videoWidth > 0 && videoHeight > 0) return { width: videoWidth, height: videoHeight }
+  const width = positive(s.width)
+  const height = positive(s.height)
+  if (width > 0 && height > 0) return { width, height }
+  const naturalWidth = positive(s.naturalWidth)
+  const naturalHeight = positive(s.naturalHeight)
+  if (naturalWidth > 0 && naturalHeight > 0) {
+    return { width: naturalWidth, height: naturalHeight }
+  }
+  return null
+}
+
+function isPowerOfTwo(value: number): boolean {
+  const integer = Math.floor(value)
+  return integer > 0 && (integer & (integer - 1)) === 0
+}
+
+/** WebGL2 has vertex array objects / 3D textures; WebGL1 does not. */
+function isWebGL2Context(gl: GlContext): boolean {
+  const candidate = gl as unknown as Partial<WebGL2RenderingContext>
+  return (
+    typeof candidate.createVertexArray === 'function' ||
+    typeof candidate.texStorage2D === 'function'
+  )
+}
+
 /**
  * Upload a bitmap source as a WebGLTexture (cached per gl context, pixelated
  * filtering for crisp sprite look, clamp-to-edge wrapping).
+ *
+ * The upload explicitly normalises the context-global pixel-store state:
+ * `UNPACK_FLIP_Y_WEBGL = false`, `UNPACK_PREMULTIPLY_ALPHA_WEBGL = false` and
+ * `UNPACK_COLORSPACE_CONVERSION_WEBGL = NONE` (the previous values are
+ * restored afterwards), so external GL calls cannot flip or colour-convert
+ * the texture. Pass `options.srgb` to upload colour textures as hardware
+ * sRGB (`SRGB8_ALPHA8`) on WebGL2.
  *
  * Pass options for a smooth/repeat texture (e.g. skybox panoramas should use
  * LINEAR filtering + REPEAT wrapping so the equirectangular seam is seamless).
@@ -346,60 +619,107 @@ export function createTexture(
     perContext.set(source, byOptions)
   }
   const cached = byOptions.get(optionKey)
-  if (cached) return cached
+  if (cached) {
+    const isTexture = (gl as unknown as { isTexture?: (texture: WebGLTexture) => boolean }).isTexture
+    if (typeof isTexture !== 'function' || isTexture.call(gl, cached)) return cached
+    // The handle was deleted without going through deleteCachedTexture.
+    byOptions.delete(optionKey)
+    textureOwners.delete(cached)
+    if (byOptions.size === 0) perContext.delete(source)
+  }
 
   const texture = gl.createTexture()
   if (!texture) throw new Error('Failed to create WebGL texture')
 
   gl.bindTexture(gl.TEXTURE_2D, texture)
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
-  // WebGL2 can decode sRGB in hardware; WebGL1 (frozen) keeps the linear upload.
-  const srgbFormat = (gl as Partial<WebGL2RenderingContext>).SRGB8_ALPHA8
-  const internalFormat = options?.srgb && srgbFormat ? srgbFormat : gl.RGBA
-  if (isRawPixelSource(source)) {
-    // Straight RGBA8 pixels, no premultiply round-trip (see RawPixelSource).
-    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, source.width, source.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, source.bytes)
-  } else if (isCompressedTextureSource(source)) {
-    // Compressed blocks go straight to the GPU — no CPU decode, VRAM is the
-    // compressed size. Each mip level uploads at its own (halved) extent.
-    const gl2 = gl as { compressedTexImage2D?: (...a: unknown[]) => void }
-    if (!gl2.compressedTexImage2D) throw new Error('compressedTexImage2D unavailable in this GL context')
-    for (let level = 0; level < source.levels.length; level++) {
-      const lw = Math.max(1, source.width >> level)
-      const lh = Math.max(1, source.height >> level)
-      gl2.compressedTexImage2D(gl.TEXTURE_2D, level, source.glFormat, lw, lh, 0, source.levels[level].data)
+
+  // Pixel-store state is context-global; normalise it around the upload and
+  // restore whatever the host had set so other GL code is not affected.
+  const getParam = (pname: number): number | null => {
+    try {
+      const value = gl.getParameter(pname)
+      return typeof value === 'number' ? value : null
+    } catch {
+      return null
     }
-  } else {
-    // The single DOM-lib touchpoint: BitmapSource is structurally a
-    // texImage2D-acceptable bitmap; the GL call validates at runtime.
-    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, gl.RGBA, gl.UNSIGNED_BYTE, source as TexImageSource)
   }
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, options?.wrapS ?? gl.CLAMP_TO_EDGE)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, options?.wrapT ?? gl.CLAMP_TO_EDGE)
-  const minFilter = options?.minFilter ?? gl.NEAREST
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, options?.magFilter ?? gl.NEAREST)
-  // A mipmap min filter requires a complete mip chain — without generateMipmap
-  // the texture is INCOMPLETE and WebGL samples it as opaque black.
-  const wantsMips =
-    minFilter === gl.LINEAR_MIPMAP_LINEAR ||
-    minFilter === gl.LINEAR_MIPMAP_NEAREST ||
-    minFilter === gl.NEAREST_MIPMAP_LINEAR ||
-    minFilter === gl.NEAREST_MIPMAP_NEAREST
-  if (wantsMips && (source instanceof HTMLImageElement || source instanceof ImageBitmap || source instanceof HTMLCanvasElement)) {
-    // POT guarantee check happens implicitly: generateMipmap throws/errs on NPOT.
-    gl.generateMipmap(gl.TEXTURE_2D)
-    // Anisotropic filtering keeps minified textures sharp (fixes both the
-    // aliasing of plain LINEAR and the mushy look of trilinear-only mips).
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic')
-    if (aniso) {
-      const max = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number
-      gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(16, max))
+  const previousFlipY = getParam(UNPACK_FLIP_Y)
+  const previousPremultiply = getParam(UNPACK_PREMULTIPLY_ALPHA)
+  const previousColorSpace = getParam(UNPACK_COLORSPACE_CONVERSION)
+  gl.pixelStorei(UNPACK_FLIP_Y, false)
+  gl.pixelStorei(UNPACK_PREMULTIPLY_ALPHA, false)
+  gl.pixelStorei(UNPACK_COLORSPACE_CONVERSION, PIXEL_STORE_NONE)
+
+  try {
+    // WebGL2 can decode sRGB in hardware; WebGL1 (frozen) keeps the linear upload.
+    const srgbFormat = (gl as Partial<WebGL2RenderingContext>).SRGB8_ALPHA8
+    const internalFormat = options?.srgb && srgbFormat ? srgbFormat : gl.RGBA
+    const compressed = isCompressedTextureSource(source)
+    if (isRawPixelSource(source)) {
+      // Straight RGBA8 pixels, no premultiply round-trip (see RawPixelSource).
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, source.width, source.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, source.bytes)
+    } else if (compressed) {
+      // Compressed blocks go straight to the GPU — no CPU decode, VRAM is the
+      // compressed size. Each mip level uploads at its own (halved) extent.
+      const gl2 = gl as { compressedTexImage2D?: (...a: unknown[]) => void }
+      if (!gl2.compressedTexImage2D) throw new Error('compressedTexImage2D unavailable in this GL context')
+      for (let level = 0; level < source.levels.length; level++) {
+        const lw = Math.max(1, source.width >> level)
+        const lh = Math.max(1, source.height >> level)
+        gl2.compressedTexImage2D(gl.TEXTURE_2D, level, source.glFormat, lw, lh, 0, source.levels[level].data)
+      }
+    } else {
+      // The single DOM-lib touchpoint: BitmapSource is structurally a
+      // texImage2D-acceptable bitmap; the GL call validates at runtime.
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, gl.RGBA, gl.UNSIGNED_BYTE, source as TexImageSource)
     }
+
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, options?.wrapS ?? gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, options?.wrapT ?? gl.CLAMP_TO_EDGE)
+    const requestedMinFilter = options?.minFilter ?? gl.NEAREST
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, options?.magFilter ?? gl.NEAREST)
+
+    // A mipmap min filter requires a complete mip chain — without generateMipmap
+    // (or uploaded compressed levels) the texture is INCOMPLETE and WebGL
+    // samples it as opaque black.
+    const wantsMips = MIPMAP_FILTERS.has(requestedMinFilter)
+    const size = compressed ? null : textureSourceSize(source)
+    const compressedHasMips = compressed && (source as CompressedTextureSource).levels.length > 1
+    const webgl2 = isWebGL2Context(gl)
+    const canGenerateMips =
+      !compressed &&
+      size !== null &&
+      (webgl2 || (isPowerOfTwo(size.width) && isPowerOfTwo(size.height)))
+    const canSatisfyMips = compressedHasMips || canGenerateMips
+    let minFilter = requestedMinFilter
+    if (wantsMips && !canSatisfyMips) {
+      // WebGL1 forbids NPOT mipmaps (generateMipmap sets a GL error and leaves
+      // the texture incomplete) and compressed data with a single level has
+      // no chain to sample: fall back to the equivalent non-mip filter.
+      const linear = requestedMinFilter === 0x2703 || requestedMinFilter === 0x2701
+      minFilter = linear ? FILTER_LINEAR : FILTER_NEAREST
+    }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter)
+
+    if (canGenerateMips && wantsMips) {
+      gl.generateMipmap(gl.TEXTURE_2D)
+      // Anisotropic filtering keeps minified textures sharp (fixes both the
+      // aliasing of plain LINEAR and the mushy look of trilinear-only mips).
+      const aniso = gl.getExtension('EXT_texture_filter_anisotropic')
+      if (aniso) {
+        const max = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number
+        gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(16, max))
+      }
+    }
+  } finally {
+    gl.pixelStorei(UNPACK_FLIP_Y, previousFlipY ?? 0)
+    gl.pixelStorei(UNPACK_PREMULTIPLY_ALPHA, previousPremultiply ?? 0)
+    gl.pixelStorei(UNPACK_COLORSPACE_CONVERSION, previousColorSpace ?? 0)
   }
   gl.bindTexture(gl.TEXTURE_2D, null)
 
   byOptions.set(optionKey, texture)
+  textureOwners.set(texture, { gl, source, optionKey })
+  ensureDeleteHook(gl)
   return texture
 }
-

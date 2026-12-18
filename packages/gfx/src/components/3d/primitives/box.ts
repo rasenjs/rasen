@@ -42,14 +42,22 @@ interface Face {
   normal: [number, number, number]
   /** 4 corners (CCW seen from outside) as [x, y, z] triples. */
   corners: Array<[number, number, number]>
+  /** Per-face UVs when the corner order differs from `QUAD_UV`. */
+  uv?: Float32Array
 }
+
+// UVs for a full-texture quad: (0,0)(1,0)(1,1)(0,1), expanded to 2 triangles
+const QUAD_UV = new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1])
+// Same mapping for a reversed corner order, keeping the texture upright on the
+// ±Y faces after their winding fix.
+const REVERSED_QUAD_UV = new Float32Array([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0])
 
 // Six faces of a unit cube, centered on origin, in [-0.5, 0.5]³
 const FACES: Face[] = [
   { normal: [1, 0, 0], corners: [[0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5], [0.5, -0.5, 0.5]] },
   { normal: [-1, 0, 0], corners: [[-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5], [-0.5, -0.5, -0.5]] },
-  { normal: [0, 1, 0], corners: [[-0.5, 0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] },
-  { normal: [0, -1, 0], corners: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [-0.5, -0.5, -0.5]] },
+  { normal: [0, 1, 0], corners: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]], uv: REVERSED_QUAD_UV },
+  { normal: [0, -1, 0], corners: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]], uv: REVERSED_QUAD_UV },
   { normal: [0, 0, 1], corners: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] },
   { normal: [0, 0, -1], corners: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] },
 ]
@@ -65,9 +73,6 @@ function faceBrightness(n: [number, number, number]): number {
   const diffuse = Math.max(0, dot)
   return AMBIENT + (1 - AMBIENT) * diffuse
 }
-
-// UVs for a full-texture quad: (0,0)(1,0)(1,1)(0,1), expanded to 2 triangles
-const QUAD_UV = new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1])
 
 /** Expand a quad (4 corners) into two triangles (6 vertices), scaled to size. */
 function quadToTriangles(
@@ -94,7 +99,7 @@ function quadToTriangles(
  * ```
  */
 export const box: Component3D<BoxProps> = (props: BoxProps) => {
-  let cachedFaces: Array<{ vertices: Float32Array; brightness: number }> | null = null
+  let cachedFaces: Array<{ vertices: Float32Array; brightness: number; uv: Float32Array }> | null = null
   let cachedW: number | null = null
   let cachedH: number | null = null
   let cachedD: number | null = null
@@ -131,6 +136,7 @@ export const box: Component3D<BoxProps> = (props: BoxProps) => {
         cachedFaces = FACES.map((face) => ({
           vertices: quadToTriangles(face.corners, width, height, depth),
           brightness: faceBrightness(face.normal),
+          uv: face.uv ?? QUAD_UV,
         }))
         cachedW = width
         cachedH = height
@@ -158,7 +164,7 @@ export const box: Component3D<BoxProps> = (props: BoxProps) => {
           faceColor.g *= face.brightness
           faceColor.b *= face.brightness
         }
-        node.addShapeWith!(face.vertices, faceColor, world, { uv: QUAD_UV, texture })
+        node.addShapeWith!(face.vertices, faceColor, world, { uv: face.uv, texture })
       }
     },
 

@@ -21,10 +21,17 @@ export class ShaderProgram {
     if (!vertexShader) return false
 
     const fragmentShader = this.compileShader(gl.FRAGMENT_SHADER, fragmentSource)
-    if (!fragmentShader) return false
+    if (!fragmentShader) {
+      gl.deleteShader(vertexShader)
+      return false
+    }
 
     const program = gl.createProgram()
-    if (!program) return false
+    if (!program) {
+      gl.deleteShader(vertexShader)
+      gl.deleteShader(fragmentShader)
+      return false
+    }
 
     gl.attachShader(program, vertexShader)
     gl.attachShader(program, fragmentShader)
@@ -32,10 +39,16 @@ export class ShaderProgram {
 
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       console.error('Shader program link error:', gl.getProgramInfoLog(program))
+      gl.deleteProgram(program)
+      gl.deleteShader(vertexShader)
+      gl.deleteShader(fragmentShader)
       return false
     }
 
+    if (this.program) gl.deleteProgram(this.program)
     this.program = program
+    this.uniformLocations.clear()
+    this.attribLocations.clear()
 
     gl.deleteShader(vertexShader)
     gl.deleteShader(fragmentShader)
@@ -218,11 +231,11 @@ uniform float u_speckleStrength;
 uniform bool u_useShadow;
 uniform bool u_skipTonemap;
 /**
- * Apply the ACES filmic curve before the output transfer. Set by the
- * toneMapping: 'none' render option to match a three.js scene that leaves
- * tone mapping off (the sRGB output curve still applies).
+ * Output transfer mode: 0 = no tone mapping, 1 = ACES filmic curve before the
+ * output transfer, 2 = linear HDR (post-processing owns tone mapping and the
+ * output transfer, so the colour is written untouched).
  */
-uniform bool u_useTonemap;
+uniform int u_useTonemap;
 /**
  * Write the standard sRGB transfer curve instead of the historical 1/1.15
  * gamma lift. Set by the colorSpace: 'srgb' render option; the host is then
@@ -262,7 +275,7 @@ void main() {
     vec4 sp = u_shadowMatrix * vec4(v_worldPos, 1.0);
     vec3 ndc = sp.xyz / sp.w;
     vec3 uvz = ndc * 0.5 + 0.5;
-    if (uvz.x >= 0.0 && uvz.x <= 1.0 && uvz.y >= 0.0 && uvz.y <= 1.0 && uvz.z <= 1.0) {
+    if (uvz.x >= 0.0 && uvz.x <= 1.0 && uvz.y >= 0.0 && uvz.y <= 1.0 && uvz.z >= 0.0 && uvz.z <= 1.0) {
       float cur = uvz.z;
       // Small bias — the ortho depth range is ~200 world units, so a bias of
       // 0.001 in [0,1] depth = ~0.2 units (enough for acne, not hiding shadows).
@@ -304,15 +317,18 @@ void main() {
     if (!u_fogPost) color = mix(color, u_fogColor, fogFactor);
   }
 
-  // Godot tonemap_mode = 2 (ACES). Applied to HDR-ish values (up to ~1.4) it
-  // keeps colours saturated and soft — unlike applying it to pure LDR (grey).
-  // Skybox skips tonemapping so the panorama keeps its original vivid colours.
+  // Godot tonemap_mode = 2 (ACES). Apply the curve to the unclamped HDR value
+  // so highlights roll off smoothly, then clamp and encode. Skybox skips
+  // tonemapping so the panorama keeps its original vivid colours.
   // Slight gamma lift after ACES to match the original's bright ground.
-  if (!u_skipTonemap) {
-    color = clamp(color, 0.0, 1.0);
-    if (u_useTonemap) {
+  if (u_useTonemap == 2) {
+    // Linear HDR target: post-processing owns the output transfer.
+  } else if (!u_skipTonemap) {
+    color = max(color, 0.0);
+    if (u_useTonemap == 1) {
       color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
     }
+    color = clamp(color, 0.0, 1.0);
     if (u_srgbOut) {
       color = mix(
         color * 12.92,
@@ -414,11 +430,11 @@ uniform float u_speckleStrength;
 uniform bool u_useShadow;
 uniform bool u_skipTonemap;
 /**
- * Apply the ACES filmic curve before the output transfer. Set by the
- * toneMapping: 'none' render option to match a three.js scene that leaves
- * tone mapping off (the sRGB output curve still applies).
+ * Output transfer mode: 0 = no tone mapping, 1 = ACES filmic curve before the
+ * output transfer, 2 = linear HDR (post-processing owns tone mapping and the
+ * output transfer, so the colour is written untouched).
  */
-uniform bool u_useTonemap;
+uniform int u_useTonemap;
 /**
  * Write the standard sRGB transfer curve instead of the historical 1/1.15
  * gamma lift. Set by the colorSpace: 'srgb' render option; the host is then
@@ -470,7 +486,7 @@ void main() {
     vec4 sp = u_shadowMatrix * vec4(v_worldPos, 1.0);
     vec3 ndc = sp.xyz / sp.w;
     vec3 uvz = ndc * 0.5 + 0.5;
-    if (uvz.x >= 0.0 && uvz.x <= 1.0 && uvz.y >= 0.0 && uvz.y <= 1.0 && uvz.z <= 1.0) {
+    if (uvz.x >= 0.0 && uvz.x <= 1.0 && uvz.y >= 0.0 && uvz.y <= 1.0 && uvz.z >= 0.0 && uvz.z <= 1.0) {
       float cur = uvz.z;
       // Small bias — the ortho depth range is ~200 world units, so a bias of
       // 0.001 in [0,1] depth = ~0.2 units (enough for acne, not hiding shadows).
@@ -512,15 +528,18 @@ void main() {
     if (!u_fogPost) color = mix(color, u_fogColor, fogFactor);
   }
 
-  // Godot tonemap_mode = 2 (ACES). Applied to HDR-ish values (up to ~1.4) it
-  // keeps colours saturated and soft — unlike applying it to pure LDR (grey).
-  // Skybox skips tonemapping so the panorama keeps its original vivid colours.
+  // Godot tonemap_mode = 2 (ACES). Apply the curve to the unclamped HDR value
+  // so highlights roll off smoothly, then clamp and encode. Skybox skips
+  // tonemapping so the panorama keeps its original vivid colours.
   // Slight gamma lift after ACES to match the original's bright ground.
-  if (!u_skipTonemap) {
-    color = clamp(color, 0.0, 1.0);
-    if (u_useTonemap) {
+  if (u_useTonemap == 2) {
+    // Linear HDR target: post-processing owns the output transfer.
+  } else if (!u_skipTonemap) {
+    color = max(color, 0.0);
+    if (u_useTonemap == 1) {
       color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
     }
+    color = clamp(color, 0.0, 1.0);
     if (u_srgbOut) {
       color = mix(
         color * 12.92,

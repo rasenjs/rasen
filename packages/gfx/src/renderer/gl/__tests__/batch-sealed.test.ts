@@ -177,33 +177,36 @@ describe('BatchRenderer sealed runs (fast lane)', () => {
     expect(elementDraws(gl)[1]).toEqual([TRIANGLES, 6, UNSIGNED_INT, 24])
   })
 
-  it('re-zeroes the texIndex attribute with ZEROS after a multi-texture legacy group', () => {
+  it('uses the dedicated zero texIndex buffer after a multi-texture legacy group', () => {
     const gl = makeMockGl2()
     const r = new MergedTextureRenderer(gl as unknown as GlContext, { projectionMatrix: IDENTITY })
     const texA = {} as WebGLTexture
     const texB = {} as WebGLTexture
-    // Two adjacent legacy items with different textures merge into one
-    // multi-texture drawGroup → texIndexStale = true (the buffer holds
-    // non-zero slot indices).
+    // Multi-texture legacy group → uploads non-zero slot indices.
     const verts = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])
     r.addShape(verts, COLOR, IDENTITY, undefined, texA)
     r.addShape(verts, COLOR, IDENTITY, undefined, texB)
-    // Sealed mesh staged AFTER the legacy group.
+    // Sealed run followed by a single-texture legacy group: both sample
+    // u_tex[0] only and must never inherit the multi-texture slot indices.
     sealMesh(r, texA)
+    r.addShape(verts, COLOR, IDENTITY, undefined, texA)
     r.flush()
-    // The sealed run's texIndex re-zero upload: bufferSubData(ARRAY_BUFFER,
-    // vBase*4, Float32Array(vCount)). It must carry ZEROS — the staging
-    // range was never written by the fast-lane producer and holds the
-    // legacy group's stale slot indices.
-    const texIndexUpload = gl.bufferSubData.mock.calls.find(
+
+    const texIndexUploads = gl.bufferSubData.mock.calls.filter(
       (c: unknown[]) =>
         c[0] === ARRAY_BUFFER &&
-        c[1] === 0 && // vBase 0 → byte offset 0 (color upload is Uint8Array, uv is at offset 0 too but length 8)
         c[2] instanceof Float32Array &&
-        (c[2] as Float32Array).length === 4
+        (c[2] as Float32Array).length === 6 &&
+        Array.from(c[2] as Float32Array).some((v) => v !== 0)
     )
-    expect(texIndexUpload).toBeTruthy()
-    expect(Array.from(texIndexUpload![2] as Float32Array)).toEqual([0, 0, 0, 0])
+    // Only the one multi-texture upload writes non-zero texIndex data; the
+    // sealed and single-texture draws read the dedicated all-zero buffer.
+    expect(texIndexUploads.length).toBe(1)
+    expect(Array.from(texIndexUploads[0][2] as Float32Array)).toEqual([0, 0, 0, 1, 1, 1])
+    // Single/sealed groups bind a different VAO (wired to the zero buffer)
+    // than the multi-texture group.
+    const createdVaoCount = (gl.createVertexArray as ReturnType<typeof vi.fn>).mock.calls.length
+    expect(createdVaoCount).toBeGreaterThanOrEqual(3)
   })
 })
 
@@ -228,13 +231,10 @@ describe('BatchRenderer sealed clean-stream upload skip', () => {
     sealMesh(r, tex)
     r.flush()
     const frame1 = arrayUploads(gl).length
-    // positions(1) + color(1) + uv(1) + the one-time texIndex zero-fill = 4
-    // vertex-stream uploads, none skipped (the index stream is an ELEMENT
-    // upload, counted separately below). The zero-fill is the "stripes of the
-    // wrong textures' rows" fix: buffer storage starts as undefined content,
-    // and a_texIndex is always enabled, so the stream must be written before
-    // anything samples it.
-    expect(frame1).toBe(4)
+    // positions(1) + color(1) + uv(1) = 3 vertex-stream uploads, none skipped
+    // (the index stream is an ELEMENT upload, counted separately below).
+    // texIndex needs no upload: sealed draws bind the dedicated zero buffer.
+    expect(frame1).toBe(3)
     expect(elementUploads(gl).length).toBe(1)
 
     // Frame 2: same producer, same range, streams untouched (the span's
@@ -329,15 +329,12 @@ describe('BatchRenderer sealed clean-stream upload skip', () => {
     r.endMesh(m, 10, 18, tex, 'normal', false, false)
     r.flush()
     // Even with unchanged* declared, the growth wiped the buffers — every
-    // stream must upload. positions + color + uv + texIndex = 4 (the 10-vert
-    // mesh), PLUS the earlier 4-vert run at its old range if it re-stages…
-    // it doesn't: only one sealed mesh this frame. The key assertion: the
-    // clean declarations did NOT produce skips (no "1 upload" frame). The
-    // texIndex upload is part of "everything": orphaned storage is undefined
-    // content, and a group that skips its zero-fill would sample stale
-    // texture slots (the multi-texture "stripes" bug).
+    // stream must upload. positions + color + uv = 3 (the 10-vert mesh), PLUS
+    // the earlier 4-vert run at its old range if it re-stages… it doesn't:
+    // only one sealed mesh this frame. The key assertion: the clean
+    // declarations did NOT produce skips (no "1 upload" frame).
     const uploads = arrayUploads(gl)
-    expect(uploads.length).toBe(4) // pos + color + uv + texIndex (index is ELEMENT)
+    expect(uploads.length).toBe(3) // pos + color + uv (index is ELEMENT)
     expect(elementUploads(gl).length).toBe(1)
   })
 })

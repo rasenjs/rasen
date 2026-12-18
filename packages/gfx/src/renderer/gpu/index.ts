@@ -24,17 +24,32 @@
  *     blurs nearest-filtered atlases.
  *  6. The canvas is `bgra8unorm` on most platforms; readback swizzles to RGBA.
  *
- * Scope matches what the spine path uses: `addShape` (per-vertex, with
- * optional indices/vertex colours/packed colour/normals), `beginMesh`/
- * `endMesh` (the sealed fast lane), `flush(layer)`, and the frame matrices.
- * Instancing and the shadow/overlay post passes are not here yet (see
- * docs/GPU-BACKEND-DESIGN.md).
+ * Scope: the batch path (`addShape`, the `beginMesh`/`endMesh` fast lane,
+ * `flush`), materials (textures/samplers, blend/cull/depth, shadows, indices),
+ * the shadow pass, the auxiliary pre-pass, post-processing and mipmaps. See
+ * `docs/GPU-BACKEND-DESIGN.md` for the backend architecture.
  */
 
-import { Mat4x4f, mat4x4f, multiplyMat4x4 } from '@rasenjs/math'
+import { Mat4x4f, multiplyMat4x4 } from '@rasenjs/math'
 import { computeCameraMatrix, type CameraConfig } from '../../camera'
 import { GpuShadowMap } from './shadow'
-import { isCompressedTextureSource, type CompressedTextureSource } from '../../utils'
+import { MipmapGenerator } from './mipmap'
+import { GpuPostRuntime, GpuPostTarget, resolveGpuPostTarget } from './post'
+import {
+  createSamplerFromMeta,
+  isMipmapFilter,
+  metaFromOptions,
+  metaForFormat,
+  mipLevelCount,
+  registerGpuHandle,
+  resolveGpuHandle,
+  unregisterGpuHandle,
+  samplerKey,
+  type GpuTextureMeta,
+  type GpuTextureSource,
+} from './resources'
+import { isCompressedTextureSource, parseColor as parseColorValue, srgbToLinearChannel, type CompressedTextureSource, type BitmapSource, type TextureOptions } from '../../utils'
+import type { PostFrameInfo, PostOption, PostPipeline, PostTarget, PostTargetOptions, PostTextureHandle } from '../post-types'
 import {
   MATERIAL_BUILTIN_UNIFORMS,
   Renderer,
@@ -45,6 +60,7 @@ import {
   type MaterialDraw,
   type MaterialHandle,
   type MaterialOptions,
+  type ShadowCaster,
   type ShaderBindGroupHandle,
   type ShaderBindGroupOptions,
   type ShaderBindingDeclaration,
@@ -62,6 +78,7 @@ import {
   DEFAULT_FRAGMENT_WGSL,
   DEFAULT_VERTEX_WGSL,
   ENGINE_BINDINGS,
+  ENGINE_SAMPLER_BINDINGS,
   ENGINE_TEXTURE_BINDINGS,
   FRAME_LAYOUT,
 } from './shaders'
@@ -97,21 +114,6 @@ const BLEND: Record<BlendMode, { src: GPUBlendFactor; dst: GPUBlendFactor; srcA:
   screen: { src: 'one', dst: 'one-minus-src', srcA: 'one', dstA: 'one-minus-src' },
 }
 
-function parseColor(s: string): [number, number, number, number] {
-  const rgba = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?\s*\)/)
-  if (rgba) return [Number(rgba[1]) / 255, Number(rgba[2]) / 255, Number(rgba[3]) / 255, rgba[4] ? Number(rgba[4]) : 1]
-  if (s.startsWith('#')) {
-    const h = s.slice(1)
-    return [
-      parseInt(h.slice(0, 2), 16) / 255,
-      parseInt(h.slice(2, 4), 16) / 255,
-      parseInt(h.slice(4, 6), 16) / 255,
-      h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1,
-    ]
-  }
-  return [0, 0, 0, 0]
-}
-
 /** Result of an upload: where the draw reads its indices and how they map
  * onto the vertex stream. */
 interface DrawRange {
@@ -127,6 +129,21 @@ const rendererByContext = new WeakMap<GpuCanvasContext, WebGPURenderer>()
 
 /** Depth attachment format for the main pass. */
 const DEPTH_FORMAT: GPUTextureFormat = 'depth32float'
+
+/**
+ * MSAA limitation (review 08 F-04 / 07 ADV-20): the main pass, post scene
+ * target and every pipeline that draws into them are single-sampled.
+ *
+ * A multisampled main pass needs `sampleCount` variants for the batch
+ * pipelines, material pipelines, and caller-provided shader-pass pipelines, a
+ * matching multisampled depth texture, a `resolveTarget` in `beginPass`, and
+ * multisampled colour/depth targets with a resolve in `GpuPostTarget` — plus
+ * the pre-pass's own render passes. That touches the post/pre-pass pipeline
+ * and adds bandwidth on the Saltline path, so it is deliberately not enabled
+ * here; hosts that want MSAA on the swapchain rely on the canvas context's
+ * own antialiasing where the platform provides it.
+ */
+
 
 /**
  * A bitmap supplied as raw RGBA8 pixels rather than a platform bitmap object.
@@ -168,18 +185,47 @@ export function getWebGPURenderer(context: GpuCanvasContext): WebGPURenderer | n
   return rendererByContext.get(context) ?? null
 }
 
-/** A compiled material: pipeline, uniform binding and its vertex buffer. */
+/** One declared uniform: name and how many float slots it occupies. */
+interface GpuMaterialUniformSlot {
+  name: string
+  floats: number
+}
+
+/** A compiled material: shader module, pipeline variants and bind groups. */
 interface GpuMaterialRecord {
-  pipeline: GPURenderPipeline
-  bindGroup: GPUBindGroup
-  uniformBuffer: GPUBuffer
-  uniformData: Float32Array
-  /** Declared uniform names, in buffer order. */
-  declared: string[]
-  vertexBuffer: GPUBuffer | null
-  vertexBufferBytes: number
+  module: GPUShaderModule
+  vertexEntry: string
+  fragmentEntry: string
+  vertexLayout: GPUVertexBufferLayout
+  /** Declared uniforms, in buffer order. */
+  declared: GpuMaterialUniformSlot[]
+  /** Samplers declared by the material (textures bound in order). */
+  samplerCount: number
+  /** Total uniform buffer size in floats (declared + builtins + shadow). */
+  uniformFloats: number
+  uniformBytes: number
+  blend: BlendMode
+  transparent: boolean
+  depthTest: boolean
+  depthWrite: boolean
+  cull: 'none' | 'back'
+  /** Skip tone mapping and output transfer (`u_skipTonemap`). */
+  skipTonemap: boolean
+  hasPosition: boolean
+  positionOffsetFloats: number
   /** Floats per interleaved vertex, so a draw knows its vertex count. */
   strideFloats: number
+  /** Steady-state vertex cache: GL skips re-uploading an unchanged vertex
+   *  array reference; keep the buffer resident here too. */
+  cachedVertices: Float32Array | null
+  cachedVertexBuffer: GPUBuffer | null
+  cachedVertexBytes: number
+  /** Bind group layout + pipeline layout per texture sample-type pattern. */
+  layouts: Map<string, { layout: GPUBindGroupLayout; pipelineLayout: GPUPipelineLayout }>
+  /** Render pipelines keyed by target format + state + layout pattern. */
+  pipelines: Map<string, GPURenderPipeline>
+  /** Bind groups keyed by layout + texture set + arena epoch. */
+  bindGroups: Map<string, GPUBindGroup>
 }
 
 /** A shader pipeline the caller described: pipeline, its group layouts, and the
@@ -204,6 +250,27 @@ interface GpuShaderPipelineRecord {
 interface GpuShaderBindGroupRecord {
   bindGroup: GPUBindGroup
   ownedBuffers: GPUBuffer[]
+}
+
+/**
+ * A frame-uniform variant keyed by the per-draw flag set.
+ *
+ * GL sets useLighting / useFog / useShadow / useTexture / alphaCutoff /
+ * skipTonemap / speckleStrength per draw. WebGPU's uniform buffer is bound
+ * per bind group, so each distinct combination gets its own copy of the frame
+ * block, refreshed lazily when first bound in a frame.
+ */
+interface FrameUniformVariant {
+  buffer: GPUBuffer
+  data: Float32Array
+  epoch: number
+  useTexture: boolean
+  useLighting: boolean
+  useFog: boolean
+  useShadow: boolean
+  skipTonemap: boolean
+  alphaCutoff: number
+  speckleStrength: number
 }
 
 /** Shader stage names as a WebGPU visibility mask, for `ShaderBindingDeclaration.visibility`. */
@@ -304,6 +371,58 @@ function blendState(mode: BlendMode): GPUBlendState {
   }
 }
 
+/**
+ * Material blend state, matching the GL material pass's `blendFunc` exactly.
+ * Opaque `normal` materials are unblended (`undefined`); every other mode and
+ * every `transparent` normal material blends with the same factors on colour
+ * and alpha (GL's single `blendFunc` sets both).
+ */
+function materialBlendState(mode: BlendMode, transparent: boolean): GPUBlendState | undefined {
+  if (mode === 'normal' && !transparent) return undefined
+  let src: GPUBlendFactor = 'src-alpha'
+  let dst: GPUBlendFactor = 'one-minus-src-alpha'
+  switch (mode) {
+    case 'additive':
+      src = 'src-alpha'
+      dst = 'one'
+      break
+    case 'multiply':
+      src = 'dst'
+      dst = 'one-minus-src-alpha'
+      break
+    case 'screen':
+      src = 'src-alpha'
+      dst = 'one-minus-src'
+      break
+    default:
+      break
+  }
+  return {
+    color: { operation: 'add', srcFactor: src, dstFactor: dst },
+    alpha: { operation: 'add', srcFactor: src, dstFactor: dst },
+  }
+}
+
+const MATERIAL_SHADOW_FLOATS = 24
+
+/**
+ * Adapt an OpenGL-convention projection matrix (NDC z in [-1, 1]) to the
+ * WebGPU clip volume (NDC z in [0, 1]). Hosts build every camera and auxiliary
+ * projection with the shared math helpers, which are OpenGL-style, while
+ * WebGPU clips any vertex with z < 0. Without this remap an auxiliary
+ * projection whose near plane was placed by an oblique clip (planar reflection)
+ * loses all geometry in the near half of its depth range.
+ */
+function toWebGpuClipProjection(projection: Mat4x4f): Mat4x4f {
+  const src = projection.source
+  const out = new Float32Array(src)
+  for (let col = 0; col < 4; col++) {
+    const base = col * 4
+    out[base + 2] = 0.5 * src[base + 2] + 0.5 * src[base + 3]
+  }
+  return new Mat4x4f(out)
+}
+
 export class WebGPURenderer extends Renderer {
   get ctx(): unknown {
     // The backend context handle a child component may need — same value the
@@ -322,13 +441,9 @@ export class WebGPURenderer extends Renderer {
 
   private uniforms: GPUBuffer
   private uniformData: Float32Array
-  /** Second copy of the frame uniforms with skipTonemap=1. GL sets
-   * u_skipTonemap per draw; WebGPU uniforms are frame-level, so per-item
-   * tonemap selection binds a different uniform buffer instead. Without
-   * this, spine atlases got the ACES+gamma pass GL skips — washed-out
-   * colours and visible seams between parts. */
-  private uniformsSkipTonemap: GPUBuffer
-  private uniformDataSkip: Float32Array
+  /** Per-draw flag variants of the frame uniform block (see FrameUniformVariant). */
+  private uniformVariants = new Map<string, FrameUniformVariant>()
+  private uniformEpoch = 0
 
   /**
    * Compiled materials. Empty unless one is created, so the material pass costs
@@ -336,6 +451,30 @@ export class WebGPURenderer extends Renderer {
    */
   private gpuMaterials = new Map<number, GpuMaterialRecord>()
   private nextMaterialId = 1
+  /** Per-frame arenas for material geometry/uniforms (queue writes are
+   *  deferred to submit, so each draw needs its own region). */
+  private materialVertexArena: GPUBuffer | null = null
+  private materialVertexArenaBytes = 0
+  private materialVertexCursor = 0
+  private materialIndexArena: GPUBuffer | null = null
+  private materialIndexArenaBytes = 0
+  private materialIndexCursor = 0
+  private materialUniformArena: GPUBuffer | null = null
+  private materialUniformArenaBytes = 0
+  private materialUniformCursor = 0
+  private materialUniformArenaEpoch = 0
+  private materialUniformScratch: Float32Array | null = null
+  private materialIndexScratch: Uint32Array | null = null
+  private materialSortScratch: MaterialDraw[] = []
+  private materialOrderedScratch: MaterialDraw[] = []
+  private materialShadowCasters: ShadowCaster[] = []
+  private materialShadowCasterPool: ShadowCaster[] = []
+  private readonly identityMatrix = Mat4x4f.identity()
+  /** Installed post pipeline runtime. */
+  private post: GpuPostRuntime | null = null
+  private pendingPostDispose: GpuPostRuntime | null = null
+  private readonly mipmaps: MipmapGenerator
+  private metaSamplers = new Map<string, GPUSampler>()
 
   /**
    * Shader passes. Empty until a caller creates one, like `gpuMaterials` — and
@@ -354,7 +493,6 @@ export class WebGPURenderer extends Renderer {
 
   private pipelines = new Map<string, GPURenderPipeline>()
   private bindGroups = new Map<string, GPUBindGroup>()
-  private samplers = new Map<string, GPUSampler>()
   /** The ONE layout every pipeline and bind group here uses. Created lazily. */
   private layout: GPUBindGroupLayout | null = null
   private white: GPUTexture | null = null
@@ -399,6 +537,12 @@ export class WebGPURenderer extends Renderer {
   /** Created on the first `enableShadows` call, released in `destroy`. */
   private shadowMap: GpuShadowMap | null = null
   private shadowMatrix: Mat4x4f | null = null
+  private shadowSize = 2048
+  private shadowEveryFrame = false
+  private shadowFrame = 0
+  private shadowMapValid = false
+  private shadowActiveThisFrame = false
+  private linearOutputOverride = false
   /** Reused interleave + index-rebase scratch.
    *
    * Both were allocated per draw — `new Float32Array(vCount * 13)` for a spine
@@ -474,9 +618,6 @@ export class WebGPURenderer extends Renderer {
   private useTonemap = true
   /** World-space surface-grain texture (see WebGPURendererOptions.speckle). */
   private speckleTexture: GPUTexture | null = null
-  /** Per-strength frame-uniform variants (the strength is a per-draw uniform). */
-  private speckleBuffers = new Map<number, GPUBuffer>()
-  private speckleScratch: Float32Array | null = null
   private lightDir: [number, number, number] = [-0.906308, 0.323744, -0.271654]
   private ambient: [number, number, number] = [0.66, 0.7, 0.76]
   private ground: [number, number, number] = [0.66, 0.7, 0.76]
@@ -493,6 +634,8 @@ export class WebGPURenderer extends Renderer {
     super(options)
     this.device = device
     this.context = context
+    this.drawingBufferSize = () => [this.context.canvas.width, this.context.canvas.height]
+    this.mipmaps = new MipmapGenerator(device)
     rendererByContext.set(context, this)
 
     // Camera math works in LOGICAL pixels; the surface is PHYSICAL — the
@@ -521,22 +664,17 @@ export class WebGPURenderer extends Renderer {
       size: FRAME_LAYOUT.byteLength,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
-    this.uniformDataSkip = new Float32Array(FRAME_LAYOUT.byteLength / 4)
-    this.uniformsSkipTonemap = device.createBuffer({
-      size: FRAME_LAYOUT.byteLength,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    })
 
-    if (options.clearColor) this.clear = parseColor(options.clearColor)
+    this.srgbOut = options.colorSpace === 'srgb'
+    this.useTonemap = options.toneMapping !== 'none'
+    if (options.clearColor) this.clear = this.parseColorInput(options.clearColor)
     if (options.fog) {
-      const [fr, fg, fb] = parseColor(options.fog.color)
+      const [fr, fg, fb] = this.parseColorInput(options.fog.color)
       this.fogColor = [fr, fg, fb]
       this.fogDensity = options.fog.density
       this.fogEnabled = true
       this.fogPost = options.fog.afterTonemap === true
     }
-    this.srgbOut = options.colorSpace === 'srgb'
-    this.useTonemap = options.toneMapping !== 'none'
     if (options.speckle) {
       this.speckleTexture = this.createTexture(options.speckle, {
         wrapS: 0x2901, // REPEAT
@@ -547,6 +685,13 @@ export class WebGPURenderer extends Renderer {
     }
     if (options.lighting?.direction) this.lightDir = options.lighting.direction
     if (options.lighting?.ambient) this.ambient = options.lighting.ambient
+    else if (this.srgbOut) {
+      this.ambient = [
+        srgbToLinearChannel(0.66),
+        srgbToLinearChannel(0.7),
+        srgbToLinearChannel(0.76),
+      ]
+    }
     this.ground = options.lighting?.ground ?? this.ambient
     this.sun = options.lighting?.sun ?? 0.8
     this.camera = options.camera
@@ -555,6 +700,7 @@ export class WebGPURenderer extends Renderer {
     // beginFrame must not overwrite a projection set externally via
     // setProjectionMatrix.
     this.applyCameraProjection()
+    if (options.post) this.setPost(options.post)
   }
 
   /** Reactive camera updates (the dom bridge's camera watch calls this).
@@ -572,7 +718,17 @@ export class WebGPURenderer extends Renderer {
    * between frames instead of rebuilding the renderer.
    */
   setClearColor(color: string): void {
-    this.clear = parseColor(color)
+    this.clear = this.parseColorInput(color)
+  }
+
+  /**
+   * Parse a CSS colour in the renderer's input colour space: `'srgb'` decodes
+   * sRGB to linear light, `'linear'` (default) leaves the parsed channels
+   * untouched.
+   */
+  private parseColorInput(s: string): [number, number, number, number] {
+    const c = parseColorValue(s, this.srgbOut ? 'srgb' : 'linear')
+    return [c.r, c.g, c.b, c.a]
   }
 
   /** Same camera math as the WebGL renderer (computeCameraMatrix), so both
@@ -593,16 +749,24 @@ export class WebGPURenderer extends Renderer {
    * Upload an atlas page.
    *
    * Mirrors the GL helper's semantics (nearest filtering by default, cached by
-   * the caller). The `__filter` marker is read by `samplerFor` — WebGPU keeps
-   * filtering in the sampler, GL in texParameteri, and the difference is a real
-   * rendering difference, not a naming one.
+   * the caller). The full sampling state (wrap/filter/mipmap) is registered
+   * as texture metadata and read when the bind group builds its sampler —
+   * WebGPU keeps filtering in the sampler, GL in texParameteri.
    */
-  createTexture(source: HTMLImageElement | HTMLCanvasElement | ImageBitmap | RawPixelSource | CompressedTextureSource, options?: { minFilter?: number; magFilter?: number; wrapS?: number; wrapT?: number }): GPUTexture {
+  createTexture(
+    source: HTMLImageElement | HTMLCanvasElement | ImageBitmap | RawPixelSource | CompressedTextureSource,
+    options?: TextureOptions,
+  ): GPUTexture {
+    // A handle this renderer already owns (a post target / reflection target
+    // handed straight to a material's `textures` array): reuse it instead of
+    // trying to upload it as a bitmap.
+    const known = resolveGpuHandle(source)
+    if (known) return known.getTexture()
     // Cache key = source (by reference) + sampling options, exactly like the
     // GL helper: one shared atlas must upload ONCE regardless of how many
     // components (or instances) ask for it.
     const optionKey = options
-      ? `${options.wrapS ?? 'c'}|${options.wrapT ?? 'c'}|${options.minFilter ?? 'n'}|${options.magFilter ?? 'n'}`
+      ? `${options.wrapS ?? 'c'}|${options.wrapT ?? 'c'}|${options.minFilter ?? 'n'}|${options.magFilter ?? 'n'}|${options.srgb ? 's' : 'l'}`
       : 'default'
     let byOptions = this.textureCache.get(source as object)
     if (!byOptions) {
@@ -632,7 +796,12 @@ export class WebGPURenderer extends Renderer {
           { width: lw, height: lh },
         )
       }
-      ;(texture as unknown as { __filter: 'nearest' | 'linear' }).__filter = 'linear'
+      const meta = metaFromOptions(source.gpuFormat as GPUTextureFormat, options)
+      meta.filterable = true
+      meta.width = source.width
+      meta.height = source.height
+      meta.view = texture.createView()
+      this.registerTexture(texture, meta)
       byOptions.set(optionKey, texture)
       return texture
     }
@@ -643,9 +812,13 @@ export class WebGPURenderer extends Renderer {
     const height = raw ? raw.height
       : ((source as HTMLImageElement).naturalHeight ?? (source as HTMLCanvasElement).height)
     if (!width || !height) throw new Error('WebGPU createTexture: source has no size')
+    const format: GPUTextureFormat = options?.srgb ? 'rgba8unorm-srgb' : 'rgba8unorm'
+    const wantsMips = isMipmapFilter(options?.minFilter)
+    const levels = wantsMips ? mipLevelCount(width, height) : 1
     const texture = this.device.createTexture({
       size: { width, height },
-      format: 'rgba8unorm',
+      format,
+      mipLevelCount: levels,
       // COPY_SRC: readbacks and debug probes copy texture contents out; a
       // texture without it makes the copy a validation error that poisons
       // the whole command buffer.
@@ -670,12 +843,24 @@ export class WebGPURenderer extends Renderer {
       const bitmap = source as GPUCopyExternalImageSource
       this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, { width, height })
     }
-    // GL's default mag/min filter is NEAREST in this engine's helper (0x2600),
-    // so mirror that rather than WebGPU's linear default.
-    const nearest = options?.magFilter === undefined || options.magFilter === 0x2600
-    ;(texture as unknown as { __filter: 'nearest' | 'linear' }).__filter = nearest ? 'nearest' : 'linear'
+    if (levels > 1) this.mipmaps.generateNow(texture, format, levels)
+    const meta = metaFromOptions(format, options)
+    meta.width = width
+    meta.height = height
+    meta.view = texture.createView()
+    this.registerTexture(texture, meta)
     byOptions.set(optionKey, texture)
     return texture
+  }
+
+  private registerTexture(texture: GPUTexture, meta: GpuTextureMeta): void {
+    const source: GpuTextureSource = {
+      getTexture: () => texture,
+      getView: () => meta.view ?? (meta.view = texture.createView()),
+      getMeta: () => meta,
+    }
+    if (meta.view === null) meta.view = texture.createView()
+    registerGpuHandle(texture, source)
   }
 
   deleteTexture(texture: GPUTexture): void {
@@ -687,7 +872,14 @@ export class WebGPURenderer extends Renderer {
       }
       if (byOptions.size === 0) this.textureCache.delete(source)
     }
+    unregisterGpuHandle(texture)
+    this.invalidateTextureBindGroups()
     texture.destroy()
+  }
+
+  private invalidateTextureBindGroups(): void {
+    this.bindGroups.clear()
+    for (const record of this.gpuMaterials.values()) record.bindGroups.clear()
   }
 
   // -- backend contract ------------------------------------------------------
@@ -811,7 +1003,19 @@ export class WebGPURenderer extends Renderer {
     )
     // Sealed (fast-lane) ranges are opaque meshes; they always write depth.
     this.pass().setPipeline(this.pipeline(b, first.premultiplied, false, true, true))
-    this.pass().setBindGroup(0, this.bindGroup(textures, first.skipTonemap, items[start].speckleStrength ?? 0))
+    this.pass().setBindGroup(
+      0,
+      this.bindGroup(
+        textures,
+        first.textures[0] != null,
+        false,
+        this.fogEnabled,
+        this.shadowActiveThisFrame && !first.skipTonemap,
+        first.skipTonemap,
+        0,
+        items[start].speckleStrength ?? 0,
+      ),
+    )
     this.bindVertexStreams(true, false)
     this.pass().setIndexBuffer(this.indexBuffer!, 'uint32')
     this.pass().drawIndexed(iCount, 1, firstIndex, baseVertex)
@@ -836,7 +1040,19 @@ export class WebGPURenderer extends Renderer {
     this.pass().setPipeline(
       this.pipeline(b, premultiplied, s.hasNormals, s.allPackedColor, items[0]?.depthWrite !== false),
     )
-    this.pass().setBindGroup(0, this.bindGroup(textures as (GPUTexture | null)[], skipTonemap, items[0]?.speckleStrength ?? 0))
+    this.pass().setBindGroup(
+      0,
+      this.bindGroup(
+        textures as (GPUTexture | null)[],
+        s.hasTexture,
+        s.hasNormals,
+        this.fogEnabled && items.every((it) => it.fog !== false),
+        this.shadowActiveThisFrame && !items.some((it) => it.depthWrite === false),
+        skipTonemap,
+        items[0]?.alphaCutoff ?? 0,
+        items[0]?.speckleStrength ?? 0,
+      ),
+    )
     this.bindVertexStreams(s.allPackedColor, true)
     this.pass().setIndexBuffer(this.indexBuffer!, 'uint32')
     // Indexed groups draw their joined index list; the fallback (index-
@@ -856,17 +1072,33 @@ export class WebGPURenderer extends Renderer {
     return this.context.getCurrentTexture()
   }
 
+  /** The canvas swap-chain view, resolved at most once per frame. */
+  private canvasFrameView(): GPUTextureView {
+    if (!this.frameView) this.frameView = this.currentTextureView()
+    return this.frameView
+  }
+
   /** The view draws render into. */
   private currentTextureView(): GPUTextureView {
     return this.currentTexture().createView()
   }
 
   protected beginFrame(): void {
+    if (this.pendingPostDispose) {
+      this.pendingPostDispose.dispose()
+      this.pendingPostDispose = null
+    }
+    const canvasWidth = Math.max(1, this.context.canvas.width)
+    const canvasHeight = Math.max(1, this.context.canvas.height)
+    if (this.post) this.post.ensureSize(canvasWidth, canvasHeight)
     this.writeFrameUniforms()
     // All data written last frame has been consumed (submit happened in
     // endFrame); restart the per-frame buffer cursors.
     this.writeCursor = 0
     this.indexWriteCursor = 0
+    this.materialVertexCursor = 0
+    this.materialIndexCursor = 0
+    this.materialUniformCursor = 0
     this.frameEncoder = this.device.createCommandEncoder({})
     // The main pass is NOT opened here: the shadow pass needs its own pass on
     // the same encoder and has to be recorded BEFORE the main pass begins, and
@@ -874,6 +1106,7 @@ export class WebGPURenderer extends Renderer {
     this.framePass = null
     this.frameCleared = false
     this.frameView = null
+    this.shadowActiveThisFrame = false
   }
 
   /**
@@ -913,22 +1146,26 @@ export class WebGPURenderer extends Renderer {
   private beginPass(encoder: GPUCommandEncoder): GPURenderPassEncoder {
     const first = !this.frameCleared
     this.frameCleared = true
-    if (!this.frameView) this.frameView = this.currentTextureView()
+    const post = this.post
+    const colorView = post ? post.sceneColor.renderView : this.canvasFrameView()
+    const depthAttachmentView = post ? post.sceneColor.depthAttachmentView : this.depthView()
     return encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: this.frameView,
+          view: colorView,
           loadOp: first ? 'clear' : 'load',
           storeOp: 'store',
           clearValue: { r: this.clear[0], g: this.clear[1], b: this.clear[2], a: this.clear[3] },
         },
       ],
-      depthStencilAttachment: {
-        view: this.depthView(),
-        depthClearValue: 1,
-        depthLoadOp: first ? 'clear' : 'load',
-        depthStoreOp: 'store',
-      },
+      depthStencilAttachment: depthAttachmentView
+        ? {
+            view: depthAttachmentView,
+            depthClearValue: 1,
+            depthLoadOp: first ? 'clear' : 'load',
+            depthStoreOp: 'store',
+          }
+        : undefined,
     })
   }
 
@@ -941,21 +1178,73 @@ export class WebGPURenderer extends Renderer {
   }
 
   protected drawWorld(): void {
+    this.shadowActiveThisFrame = false
     // Shadow pass first: it draws into its own colour+depth targets, so it must
     // be a separate render pass, and once the main pass is open the encoder
     // cannot interleave another one.
     if (this.shadowMap && this.shadowMatrix) {
       const encoder = this.frameEncoder
       if (encoder) {
-        this.shadowMap.render(encoder, this.shadowCasters, this.shadowMatrix.source)
+        const materialCasters = this.collectMaterialShadowCasters()
+        const items: ShadowCaster[] = []
+        for (let i = 0; i < this.shadowCasters.length; i++) items.push(this.shadowCasters[i])
+        for (let i = 0; i < materialCasters.length; i++) items.push(materialCasters[i])
+        if (items.length > 0) {
+          const shouldRender =
+            this.shadowEveryFrame || (this.shadowFrame & 1) === 0 || !this.shadowMapValid
+          if (shouldRender) {
+            this.shadowMap.render(encoder, items, this.shadowMatrix.source)
+            this.shadowMapValid = true
+          }
+          this.shadowActiveThisFrame = this.shadowMapValid
+        } else {
+          this.shadowMapValid = false
+        }
+        this.shadowFrame++
         this.setShadowMap(this.shadowMap.texture, this.shadowMatrix)
       }
     } else if (this.shadowTexture) {
+      this.shadowMapValid = false
       this.setShadowMap(null, null)
     }
 
     this.ensureMainPass()
     if (this.getBatchItems().length > 0) this.flush()
+  }
+
+  /** Material-pass draws that opted into shadow casting. */
+  private collectMaterialShadowCasters(): ShadowCaster[] {
+    const out = this.materialShadowCasters
+    out.length = 0
+    const draws = this.getMaterialDraws()
+    if (!draws || draws.length === 0) return out
+    let poolIndex = 0
+    for (const draw of draws) {
+      if (draw.castShadow !== true) continue
+      const record = this.gpuMaterials.get(draw.material.id)
+      if (!record || !record.hasPosition || !record.depthWrite) continue
+      const transform =
+        draw.transform instanceof Mat4x4f
+          ? draw.transform
+          : draw.transform
+            ? Mat4x4f.fromArray(draw.transform)
+            : this.identityMatrix
+      let item = this.materialShadowCasterPool[poolIndex]
+      if (!item) {
+        item = { vertices: draw.vertices, transform }
+        this.materialShadowCasterPool.push(item)
+      } else {
+        item.vertices = draw.vertices
+        item.transform = transform
+      }
+      item.indices = draw.indices
+      item.stride = record.strideFloats
+      item.positionOffset = record.positionOffsetFloats
+      item.staticContent = draw.staticContent === true
+      poolIndex++
+      out.push(item)
+    }
+    return out
   }
 
   protected drawOverlay(): void {
@@ -968,30 +1257,32 @@ export class WebGPURenderer extends Renderer {
    * Compile a material into a pipeline plus its uniform binding.
    *
    * Uniform layout: one 16-byte slot per declared uniform in order (`mat4` takes
-   * four), then `u_viewProj` and `u_model` appended as two mat4s. The WGSL struct
-   * must declare exactly that shape — the shader author's side of the contract
-   * documented on `MaterialOptions.uniforms`.
+   * four), then every `MATERIAL_BUILTIN_UNIFORMS` entry in order (four mat4s
+   * including `u_projection`, then twelve vec4 slots), then the shadow block
+   * (`u_shadowMatrix` mat4, `u_useShadow` vec4, `u_shadowMapSize` vec4).
    */
   protected createMaterialProgram(options: MaterialOptions): MaterialHandle | null {
     // No WGSL source means this is a GLSL material, which this backend cannot
     // compile. Refusing is better than producing a pipeline that draws nothing.
     if (!options.wgsl) return null
 
-    const device = this.device
-    const module = device.createShaderModule({ code: options.wgsl.module })
+    const module = this.shaderModule(options.wgsl.module)
+    const declared: GpuMaterialUniformSlot[] = (options.uniforms ?? []).map((uniform) => ({
+      name: uniform.name,
+      floats: uniform.type === 'mat4' ? 16 : 4,
+    }))
+    let declaredFloats = 0
+    for (const slot of declared) declaredFloats += slot.floats
+    let builtinFloats = 0
+    for (const name of MATERIAL_BUILTIN_UNIFORMS) {
+      builtinFloats +=
+        name === 'u_viewProj' || name === 'u_view' || name === 'u_projection' || name === 'u_model' ? 16 : 4
+    }
+    const uniformFloats = declaredFloats + builtinFloats + MATERIAL_SHADOW_FLOATS
 
-    const declared = options.uniforms ?? []
-    let uniformFloats = 0
-    for (const uniform of declared) uniformFloats += uniform.type === 'mat4' ? 16 : 4
-    // The scene built-ins, in MATERIAL_BUILTIN_UNIFORMS order. Each occupies
-    // whole 16-byte slots (a mat4 takes 16 of them), so a WGSL struct declares
-    // `vec4<f32>` members in the same order and never has to reason about
-    // std140 packing.
-    for (const name of MATERIAL_BUILTIN_UNIFORMS) uniformFloats += name === 'u_viewProj' || name === 'u_view' || name === 'u_model' ? 16 : 4
-
-    const stride = options.attributes.reduce((sum, a) => sum + a.components * 4, 0)
+    let strideFloats = 0
     const attributes: GPUVertexAttribute[] = []
-    let offset = 0
+    let byteOffset = 0
     options.attributes.forEach((attribute, index) => {
       const format =
         attribute.components === 1
@@ -1001,54 +1292,49 @@ export class WebGPURenderer extends Renderer {
             : attribute.components === 3
               ? 'float32x3'
               : 'float32x4'
-      attributes.push({ shaderLocation: index, offset, format })
-      offset += attribute.components * 4
+      attributes.push({ shaderLocation: index, offset: byteOffset, format })
+      byteOffset += attribute.components * 4
+      strideFloats += attribute.components
     })
 
-    const pipeline = device.createRenderPipeline({
-      layout: 'auto',
-      vertex: {
-        module,
-        entryPoint: options.wgsl.vertexEntry ?? 'vertexMain',
-        buffers: [{ arrayStride: stride, attributes }],
-      },
-      fragment: {
-        module,
-        entryPoint: options.wgsl.fragmentEntry ?? 'fragmentMain',
-        targets: [{ format: this.format, blend: blendState(options.blend ?? 'normal') }],
-      },
-      primitive: { topology: 'triangle-list', cullMode: options.cull === 'back' ? 'back' : 'none' },
-      // The main pass carries a depth attachment, so a material MUST declare
-      // matching depth state or the pipeline is incompatible with the pass.
-      depthStencil: {
-        format: DEPTH_FORMAT,
-        depthWriteEnabled: options.depthWrite ?? true,
-        // LEQUAL, matching the GL backend: a 2D skeleton's attachments all sit
-        // at the same depth, so `less` rejects every attachment drawn after the
-        // first one at a pixel (missing face, hair, apron on a spine rig).
-        depthCompare: options.depthTest === false ? 'always' : 'less-equal',
-      },
-    })
-
-    const uniformBuffer = device.createBuffer({
-      size: Math.max(16, uniformFloats * 4),
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    })
-    const bindGroup = device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: uniformBuffer } }],
-    })
+    // Shadow casting reads the position attribute out of the interleaved
+    // buffer: prefer `a_position`, else the first 3-component attribute.
+    let positionOffsetFloats = -1
+    let floatOffset = 0
+    for (const attribute of options.attributes) {
+      if (attribute.name === 'a_position' && attribute.components === 3) {
+        positionOffsetFloats = floatOffset
+        break
+      }
+      if (positionOffsetFloats < 0 && attribute.components === 3) positionOffsetFloats = floatOffset
+      floatOffset += attribute.components
+    }
 
     const id = this.nextMaterialId++
     this.gpuMaterials.set(id, {
-      pipeline,
-      bindGroup,
-      uniformBuffer,
-      uniformData: new Float32Array(uniformFloats),
-      declared: declared.map((u) => u.name),
-      vertexBuffer: null,
-      vertexBufferBytes: 0,
-      strideFloats: stride / 4,
+      module,
+      vertexEntry: options.wgsl.vertexEntry ?? 'vertexMain',
+      fragmentEntry: options.wgsl.fragmentEntry ?? 'fragmentMain',
+      vertexLayout: { arrayStride: strideFloats * 4, attributes },
+      declared,
+      samplerCount: options.samplers?.length ?? 0,
+      uniformFloats,
+      uniformBytes: Math.max(16, uniformFloats * 4),
+      blend: options.blend ?? 'normal',
+      transparent: options.transparent === true,
+      depthTest: options.depthTest ?? true,
+      depthWrite: options.depthWrite ?? true,
+      cull: options.cull ?? 'none',
+      skipTonemap: options.skipTonemap === true,
+      hasPosition: positionOffsetFloats >= 0,
+      positionOffsetFloats: Math.max(0, positionOffsetFloats),
+      strideFloats,
+      cachedVertices: null,
+      cachedVertexBuffer: null,
+      cachedVertexBytes: 0,
+      layouts: new Map(),
+      pipelines: new Map(),
+      bindGroups: new Map(),
     })
     return { id }
   }
@@ -1056,65 +1342,400 @@ export class WebGPURenderer extends Renderer {
   releaseMaterial(handle: MaterialHandle): void {
     const record = this.gpuMaterials.get(handle.id)
     if (!record) return
-    record.uniformBuffer.destroy()
-    // Pipeline and bind group are GC'd with the record; GPU buffers are not.
+    record.cachedVertexBuffer?.destroy()
     this.gpuMaterials.delete(handle.id)
   }
 
-  protected drawMaterialPass(draws: readonly MaterialDraw[]): void {
-    if (this.gpuMaterials.size === 0) return
-    const pass = this.ensureMainPass()
+  private samplerForMeta(meta: GpuTextureMeta): GPUSampler {
+    const key = samplerKey(meta)
+    let sampler = this.metaSamplers.get(key)
+    if (!sampler) {
+      sampler = createSamplerFromMeta(this.device, meta)
+      this.metaSamplers.set(key, sampler)
+    }
+    return sampler
+  }
 
-    const viewProj = multiplyMat4x4(this.projectionMatrix, this.viewMatrix)
-    const frame = mat4x4f()
-    const ordered = draws.some((draw) => draw.order !== undefined)
-      ? [...draws].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-      : draws
+  private materialSlot(handle: TextureHandle | null | undefined): {
+    source: GpuTextureSource
+    meta: GpuTextureMeta
+    key: string
+  } {
+    if (handle) {
+      const resolved = resolveGpuHandle(handle)
+      if (resolved) {
+        const meta = resolved.getMeta()
+        const texture = resolved.getTexture()
+        return {
+          source: resolved,
+          meta,
+          key: `${this.textureId(texture)}:${samplerKey(meta)}:${meta.filterable ? 'f' : 'u'}`,
+        }
+      }
+    }
+    const white = this.whiteTexture()
+    const source = resolveGpuHandle(white)!
+    const meta = source.getMeta()
+    return {
+      source,
+      meta,
+      key: `${this.textureId(white)}:${samplerKey(meta)}:${meta.filterable ? 'f' : 'u'}`,
+    }
+  }
 
+  private materialLayout(
+    record: GpuMaterialRecord,
+    slots: { meta: GpuTextureMeta }[],
+  ): { pattern: string; layout: GPUBindGroupLayout; pipelineLayout: GPUPipelineLayout } {
+    const pattern = slots.map((slot) => (slot.meta.filterable ? 'f' : 'u')).join('')
+    let entry = record.layouts.get(pattern)
+    if (!entry) {
+      const entries: GPUBindGroupLayoutEntry[] = [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+          buffer: { type: 'uniform', hasDynamicOffset: true },
+        },
+      ]
+      for (let i = 0; i < record.samplerCount; i++) {
+        const filterable = slots[i]?.meta.filterable ?? true
+        entries.push({
+          binding: 1 + 2 * i,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+          texture: {
+            sampleType: filterable ? 'float' : 'unfilterable-float',
+            viewDimension: '2d',
+          },
+        })
+        entries.push({
+          binding: 2 + 2 * i,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+          sampler: { type: filterable ? 'filtering' : 'non-filtering' },
+        })
+      }
+      const shadowBase = 1 + 2 * record.samplerCount
+      entries.push({
+        binding: shadowBase,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        texture: { sampleType: 'unfilterable-float', viewDimension: '2d' },
+      })
+      entries.push({
+        binding: shadowBase + 1,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        sampler: { type: 'non-filtering' },
+      })
+      const layout = this.device.createBindGroupLayout({ entries })
+      const pipelineLayout = this.device.createPipelineLayout({ bindGroupLayouts: [layout] })
+      entry = { layout, pipelineLayout }
+      record.layouts.set(pattern, entry)
+    }
+    return { pattern, ...entry }
+  }
+
+  private materialPipeline(
+    record: GpuMaterialRecord,
+    targetFormat: GPUTextureFormat,
+    pattern: string,
+    pipelineLayout: GPUPipelineLayout,
+    hasDepth: boolean,
+  ): GPURenderPipeline {
+    const key = `${targetFormat}|${pattern}|${hasDepth ? 'd' : '-'}|${record.blend}|${record.transparent ? 1 : 0}|${record.cull}|${record.depthTest ? 1 : 0}|${record.depthWrite ? 1 : 0}`
+    let pipeline = record.pipelines.get(key)
+    if (!pipeline) {
+      pipeline = this.device.createRenderPipeline({
+        layout: pipelineLayout,
+        vertex: {
+          module: record.module,
+          entryPoint: record.vertexEntry,
+          buffers: [record.vertexLayout],
+        },
+        fragment: {
+          module: record.module,
+          entryPoint: record.fragmentEntry,
+          targets: [
+            {
+              format: targetFormat,
+              blend: materialBlendState(record.blend, record.transparent),
+            },
+          ],
+        },
+        primitive: {
+          topology: 'triangle-list',
+          cullMode: record.cull === 'back' ? 'back' : 'none',
+          frontFace: 'ccw',
+        },
+        depthStencil: hasDepth
+          ? {
+              format: DEPTH_FORMAT,
+              depthWriteEnabled: record.depthTest && record.depthWrite,
+              depthCompare: record.depthTest ? 'less-equal' : 'always',
+            }
+          : undefined,
+      })
+      record.pipelines.set(key, pipeline)
+    }
+    return pipeline
+  }
+
+  private materialBindGroup(
+    record: GpuMaterialRecord,
+    layout: GPUBindGroupLayout,
+    pattern: string,
+    slots: { source: GpuTextureSource; meta: GpuTextureMeta; key: string }[],
+  ): GPUBindGroup {
+    const shadowTexture = this.shadowTexture ?? this.shadowFallbackTexture()
+    const shadowResolved = resolveGpuHandle(shadowTexture)
+    const shadowView = shadowResolved?.getView() ?? shadowTexture.createView()
+    const shadowSampler = this.samplerForMeta(
+      metaForFormat('r32float', { filterable: false, width: 1, height: 1 }),
+    )
+    const key = `${this.materialUniformArenaEpoch}|${pattern}|${slots.map((slot) => slot.key).join(',')}|${this.textureId(shadowTexture)}`
+    let group = record.bindGroups.get(key)
+    if (!group) {
+      const entries: GPUBindGroupEntry[] = [
+        {
+          binding: 0,
+          resource: {
+            buffer: this.materialUniformArena!,
+            offset: 0,
+            size: record.uniformBytes,
+          },
+        },
+      ]
+      for (let i = 0; i < record.samplerCount; i++) {
+        const slot = slots[i] ?? this.materialSlot(null)
+        entries.push({ binding: 1 + 2 * i, resource: slot.source.getView() })
+        entries.push({ binding: 2 + 2 * i, resource: this.samplerForMeta(slot.meta) })
+      }
+      const shadowBase = 1 + 2 * record.samplerCount
+      entries.push({ binding: shadowBase, resource: shadowView })
+      entries.push({ binding: shadowBase + 1, resource: shadowSampler })
+      group = this.device.createBindGroup({ layout, entries })
+      record.bindGroups.set(key, group)
+    }
+    return group
+  }
+
+  private orderMaterialDraws(draws: readonly MaterialDraw[]): readonly MaterialDraw[] {
+    let hasOrder = false
+    for (let i = 0; i < draws.length; i++) {
+      if (draws[i].order !== undefined) {
+        hasOrder = true
+        break
+      }
+    }
+    let source: readonly MaterialDraw[] = draws
+    if (hasOrder) {
+      const sorted = this.materialSortScratch
+      sorted.length = draws.length
+      for (let i = 0; i < draws.length; i++) sorted[i] = draws[i]
+      sorted.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      source = sorted
+    }
+    const ordered = this.materialOrderedScratch
+    ordered.length = 0
+    for (let i = 0; i < source.length; i++) {
+      const draw = source[i]
+      const record = this.gpuMaterials.get(draw.material.id)
+      if (!record) continue
+      if (record.blend === 'normal' && !record.transparent) ordered.push(draw)
+    }
+    for (let i = 0; i < source.length; i++) {
+      const draw = source[i]
+      const record = this.gpuMaterials.get(draw.material.id)
+      if (!record) continue
+      if (record.blend !== 'normal' || record.transparent) ordered.push(draw)
+    }
+    return ordered
+  }
+
+  private ensureMaterialVertexArena(bytes: number): void {
+    if (this.materialVertexArena && this.materialVertexArenaBytes >= bytes) return
+    if (this.materialVertexArena) this.pendingDestroy.push(this.materialVertexArena)
+    const capacity = Math.max(1024 * 1024, Math.ceil(bytes * 1.5))
+    this.materialVertexArena = this.device.createBuffer({
+      size: capacity,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    })
+    this.materialVertexArenaBytes = capacity
+  }
+
+  private ensureMaterialIndexArena(bytes: number): void {
+    if (this.materialIndexArena && this.materialIndexArenaBytes >= bytes) return
+    if (this.materialIndexArena) this.pendingDestroy.push(this.materialIndexArena)
+    const capacity = Math.max(256 * 1024, Math.ceil(bytes * 1.5))
+    this.materialIndexArena = this.device.createBuffer({
+      size: capacity,
+      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+    })
+    this.materialIndexArenaBytes = capacity
+  }
+
+  private ensureMaterialUniformArena(bytes: number): void {
+    if (this.materialUniformArena && this.materialUniformArenaBytes >= bytes) return
+    if (this.materialUniformArena) this.pendingDestroy.push(this.materialUniformArena)
+    const capacity = Math.max(1024 * 1024, Math.ceil(bytes * 1.5))
+    this.materialUniformArena = this.device.createBuffer({
+      size: capacity,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    })
+    this.materialUniformArenaBytes = capacity
+    this.materialUniformArenaEpoch++
+    for (const record of this.gpuMaterials.values()) record.bindGroups.clear()
+  }
+
+  private drawMaterialList(
+    draws: readonly MaterialDraw[],
+    pass: GPURenderPassEncoder,
+    context: {
+      view: Mat4x4f
+      projection: Mat4x4f
+      viewProj: Mat4x4f
+      cameraPos: [number, number, number]
+      srgbOut: number
+      useTonemap: number
+      targetFormat: GPUTextureFormat
+      hasDepth: boolean
+    },
+  ): void {
+    const ordered = this.orderMaterialDraws(draws)
+    const shadowSize = this.shadowMap?.getSize() ?? this.shadowSize
     for (const draw of ordered) {
       const record = this.gpuMaterials.get(draw.material.id)
       if (!record) continue
 
-      // Vertices: one buffer per material, resized only when it must grow. A
-      // per-draw allocation would churn the allocator every frame.
-      const bytes = draw.vertices.byteLength
-      if (!record.vertexBuffer || record.vertexBufferBytes < bytes) {
-        record.vertexBuffer?.destroy()
-        record.vertexBuffer = this.device.createBuffer({
-          size: bytes,
-          usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-        })
-        record.vertexBufferBytes = bytes
+      const slots: { source: GpuTextureSource; meta: GpuTextureMeta; key: string }[] = []
+      for (let i = 0; i < record.samplerCount; i++) {
+        slots.push(this.materialSlot(draw.textures?.[i] ?? null))
       }
-      this.device.queue.writeBuffer(
-        record.vertexBuffer,
-        0,
-        draw.vertices as unknown as GPUAllowSharedBufferSource,
+      const layoutEntry = this.materialLayout(record, slots)
+      const pipeline = this.materialPipeline(
+        record,
+        context.targetFormat,
+        layoutEntry.pattern,
+        layoutEntry.pipelineLayout,
+        context.hasDepth,
       )
 
-      // Uniforms, in the documented order.
-      const data = record.uniformData
-      data.fill(0)
+      // Vertices: reuse the resident buffer when the same array is drawn
+      // again (the GL backend's `lastVertices` rule); otherwise stage into
+      // this frame's arena so recorded draws never share a write target.
+      const vertexBytes = draw.vertices.byteLength
+      let vertexBuffer: GPUBuffer
+      let vertexOffset: number
+      if (record.cachedVertices === draw.vertices && record.cachedVertexBuffer) {
+        if (record.cachedVertexBytes < vertexBytes) {
+          record.cachedVertexBuffer.destroy()
+          const size = Math.max(vertexBytes, Math.ceil(record.cachedVertexBytes * 1.5))
+          record.cachedVertexBuffer = this.device.createBuffer({
+            size,
+            usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+          })
+          record.cachedVertexBytes = size
+          this.device.queue.writeBuffer(
+            record.cachedVertexBuffer,
+            0,
+            draw.vertices as unknown as GPUAllowSharedBufferSource,
+          )
+        }
+        vertexBuffer = record.cachedVertexBuffer
+        vertexOffset = 0
+      } else if (!record.cachedVertices) {
+        const size = Math.max(256, vertexBytes)
+        record.cachedVertices = draw.vertices
+        record.cachedVertexBuffer = this.device.createBuffer({
+          size,
+          usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+        })
+        record.cachedVertexBytes = size
+        this.device.queue.writeBuffer(
+          record.cachedVertexBuffer,
+          0,
+          draw.vertices as unknown as GPUAllowSharedBufferSource,
+        )
+        vertexBuffer = record.cachedVertexBuffer
+        vertexOffset = 0
+      } else {
+        vertexOffset = this.materialVertexCursor
+        this.ensureMaterialVertexArena(vertexOffset + vertexBytes)
+        this.materialVertexCursor = vertexOffset + vertexBytes
+        this.device.queue.writeBuffer(
+          this.materialVertexArena!,
+          vertexOffset,
+          draw.vertices as unknown as GPUAllowSharedBufferSource,
+        )
+        vertexBuffer = this.materialVertexArena!
+      }
+      pass.setVertexBuffer(0, vertexBuffer, vertexOffset, vertexBytes)
+
+      // Indices (optional).
+      let indexed = false
+      let indexOffset = 0
+      let indexCount = 0
+      if (draw.indices && draw.indices.length > 0) {
+        indexCount = draw.indices.length
+        let indexData: Uint32Array
+        if (draw.indices instanceof Uint32Array) {
+          indexData = draw.indices
+        } else {
+          if (!this.materialIndexScratch || this.materialIndexScratch.length !== indexCount) {
+            this.materialIndexScratch = new Uint32Array(indexCount)
+          }
+          indexData = this.materialIndexScratch
+          for (let i = 0; i < indexCount; i++) indexData[i] = draw.indices[i]
+        }
+        indexOffset = this.materialIndexCursor
+        const indexBytes = indexCount * 4
+        this.ensureMaterialIndexArena(indexOffset + indexBytes)
+        this.materialIndexCursor = indexOffset + indexBytes
+        this.device.queue.writeBuffer(
+          this.materialIndexArena!,
+          indexOffset,
+          indexData as unknown as GPUAllowSharedBufferSource,
+        )
+        pass.setIndexBuffer(this.materialIndexArena!, 'uint32', indexOffset, indexBytes)
+        indexed = true
+      }
+
+      // Uniforms: declared, scene built-ins, shadow block.
+      let scratch = this.materialUniformScratch
+      if (!scratch || scratch.length < record.uniformFloats) {
+        scratch = new Float32Array(record.uniformFloats)
+        this.materialUniformScratch = scratch
+      }
+      const data = scratch
+      data.fill(0, 0, record.uniformFloats)
       let at = 0
-      const write = (value: number | ArrayLike<number> | undefined, slots: number): void => {
+      const write = (value: number | readonly number[] | Float32Array | ArrayLike<number> | undefined, width: number): void => {
         if (value === undefined) {
-          at += slots
+          at += width
           return
         }
-        if (typeof value === 'number') data[at] = value
-        else for (let i = 0; i < value.length && i < slots; i++) data[at + i] = value[i]
-        at += slots
+        if (typeof value === 'number') {
+          data[at] = value
+        } else {
+          const list = value as ArrayLike<number>
+          const limit = Math.min(list.length, width)
+          for (let i = 0; i < limit; i++) data[at + i] = list[i]
+        }
+        at += width
       }
-      for (const name of record.declared) {
-        const value = draw.uniforms?.[name]
+      const uniforms = draw.uniforms
+      for (const slot of record.declared) {
+        const value = uniforms?.[slot.name]
         if (value instanceof Mat4x4f) write(value.source, 16)
-        else write(value as number | ArrayLike<number> | undefined, 4)
+        else write(value as number | readonly number[] | Float32Array | ArrayLike<number> | undefined, slot.floats)
       }
-      // Built-ins, in MATERIAL_BUILTIN_UNIFORMS order.
-      const model = draw.transform
-      write(viewProj.source, 16)
-      write(this.viewMatrix.source, 16)
-      write(model instanceof Mat4x4f ? model.source : model ? new Float32Array(model) : frame.source, 16)
+      const model =
+        draw.transform instanceof Mat4x4f
+          ? draw.transform.source
+          : draw.transform
+            ? (draw.transform as ArrayLike<number>)
+            : this.identityMatrix.source
+      write(context.viewProj.source, 16)
+      write(context.view.source, 16)
+      write(context.projection.source, 16)
+      write(model, 16)
       write(this.lightDir, 4)
       write(this.ambient, 4)
       write(this.ground, 4)
@@ -1123,29 +1744,172 @@ export class WebGPURenderer extends Renderer {
       write(this.fogDensity, 4)
       write(this.fogEnabled ? 1 : 0, 4)
       write(this.fogPost ? 1 : 0, 4)
-      write(this.srgbOut ? 1 : 0, 4)
-      // Camera eye, from the view matrix's rotation and translation.
-      const vm = this.viewMatrix.source
-      write(
-        [
-          -(vm[0] * vm[12] + vm[1] * vm[13] + vm[2] * vm[14]),
-          -(vm[4] * vm[12] + vm[5] * vm[13] + vm[6] * vm[14]),
-          -(vm[8] * vm[12] + vm[9] * vm[13] + vm[10] * vm[14]),
-        ],
-        4,
-      )
+      write(context.srgbOut, 4)
+      write(context.cameraPos, 4)
+      write(context.useTonemap, 4)
+      write(record.skipTonemap ? 1 : 0, 4)
+      if (this.shadowTexture && this.shadowMatrix) {
+        write(this.shadowMatrix.source, 16)
+      } else {
+        write(undefined, 16)
+      }
+      // `shadowActiveThisFrame` is required: without casters the shadow target is
+      // never cleared (WebGPU zero-initialises it), so sampling it would read 0
+      // (fully shadowed) instead of GL's 1.0.
+      const shadowActive =
+        this.shadowTexture !== null &&
+        this.shadowMatrix !== null &&
+        this.shadowActiveThisFrame &&
+        record.depthWrite
+      write(shadowActive ? 1 : 0, 4)
+      write([shadowSize, shadowSize], 4)
+
+      const uniformOffset = Math.ceil(this.materialUniformCursor / 256) * 256
+      const uniformBytes = record.uniformBytes
+      this.ensureMaterialUniformArena(uniformOffset + uniformBytes)
+      this.materialUniformCursor = uniformOffset + uniformBytes
       this.device.queue.writeBuffer(
-        record.uniformBuffer,
+        this.materialUniformArena!,
+        uniformOffset,
+        data.buffer as ArrayBuffer,
         0,
-        data as unknown as GPUAllowSharedBufferSource,
+        uniformBytes,
       )
 
-      pass.setPipeline(record.pipeline)
-      pass.setBindGroup(0, record.bindGroup)
-      if (record.vertexBuffer) {
-        pass.setVertexBuffer(0, record.vertexBuffer)
+      const bindGroup = this.materialBindGroup(record, layoutEntry.layout, layoutEntry.pattern, slots)
+      pass.setPipeline(pipeline)
+      pass.setBindGroup(0, bindGroup, [uniformOffset])
+      if (indexed) {
+        pass.drawIndexed(indexCount, 1, 0, 0)
+      } else if (record.strideFloats > 0) {
         pass.draw(draw.vertices.length / record.strideFloats)
       }
+    }
+  }
+
+  protected drawMaterialPass(draws: readonly MaterialDraw[]): void {
+    if (this.gpuMaterials.size === 0) return
+    const pass = this.ensureMainPass()
+    const view = this.viewMatrix
+    const projection = this.projectionMatrix
+    const vm = view.source
+    const targetFormat: GPUTextureFormat = this.post ? this.post.sceneColor.gpuFormat : this.format
+    this.drawMaterialList(draws, pass, {
+      view,
+      projection,
+      viewProj: multiplyMat4x4(projection, view),
+      cameraPos: [
+        -(vm[0] * vm[12] + vm[1] * vm[13] + vm[2] * vm[14]),
+        -(vm[4] * vm[12] + vm[5] * vm[13] + vm[6] * vm[14]),
+        -(vm[8] * vm[12] + vm[9] * vm[13] + vm[10] * vm[14]),
+      ],
+      srgbOut: this.srgbOut && !this.post && !this.linearOutputOverride ? 1 : 0,
+      useTonemap: this.post !== null || this.linearOutputOverride ? 2 : this.useTonemap ? 1 : 0,
+      targetFormat,
+      hasDepth: true,
+    })
+  }
+
+  /**
+   * Render material draws into a host-owned target with an explicit
+   * view/projection (the planar-reflection pre-pass).
+   */
+  renderMaterialDrawsTo(
+    draws: readonly MaterialDraw[],
+    view: Mat4x4f,
+    projection: Mat4x4f,
+    target: PostTarget | PostTextureHandle | null,
+    width: number,
+    height: number,
+  ): void {
+    // The main scene pass for this frame is still open on the frame encoder;
+    // end and submit it first so the shadow map (and any world output) is on
+    // the queue before the auxiliary pass samples it.
+    this.flushBeforeAuxiliary()
+
+    const gpuTarget = target ? resolveGpuPostTarget(target) : null
+    if (target && !gpuTarget) throw new Error('[gfx] renderMaterialDrawsTo requires a WebGPU PostTarget')
+    const format = gpuTarget
+      ? gpuTarget.gpuFormat
+      : this.post
+        ? this.post.sceneColor.gpuFormat
+        : this.format
+    const colorView = gpuTarget ? gpuTarget.renderView : this.canvasFrameView()
+    const depthView = gpuTarget ? gpuTarget.depthAttachmentView : this.depthView()
+    const encoder = this.device.createCommandEncoder({})
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: colorView,
+          loadOp: 'clear',
+          storeOp: 'store',
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+        },
+      ],
+      depthStencilAttachment: depthView
+        ? {
+            view: depthView,
+            depthClearValue: 1,
+            depthLoadOp: 'clear',
+            depthStoreOp: 'store',
+          }
+        : undefined,
+    })
+
+    const clipProjection = toWebGpuClipProjection(projection)
+    const prevView = this.viewMatrix
+    const prevProjection = this.projectionMatrix
+    const prevLinear = this.linearOutputOverride
+    this.viewMatrix = view
+    this.projectionMatrix = clipProjection
+    this.linearOutputOverride = true
+    const vm = view.source
+    try {
+      if (this.gpuMaterials.size > 0) {
+        const filtered = draws.filter((draw) => draw.reflectionHidden !== true)
+        if (filtered.length > 0) {
+          this.drawMaterialList(filtered, pass, {
+            view,
+            projection: clipProjection,
+            viewProj: multiplyMat4x4(clipProjection, view),
+            cameraPos: [
+              -(vm[0] * vm[12] + vm[1] * vm[13] + vm[2] * vm[14]),
+              -(vm[4] * vm[12] + vm[5] * vm[13] + vm[6] * vm[14]),
+              -(vm[8] * vm[12] + vm[9] * vm[13] + vm[10] * vm[14]),
+            ],
+            srgbOut: 0,
+            useTonemap: 2,
+            targetFormat: format,
+            hasDepth: depthView !== null,
+          })
+        }
+      }
+    } finally {
+      pass.end()
+      this.viewMatrix = prevView
+      this.projectionMatrix = prevProjection
+      this.linearOutputOverride = prevLinear
+    }
+
+    if (gpuTarget && gpuTarget.mipLevels > 1) {
+      this.mipmaps.generate(encoder, gpuTarget.gpuTexture, gpuTarget.gpuFormat, gpuTarget.mipLevels)
+    }
+    this.device.queue.submit([encoder.finish()])
+    void width
+    void height
+  }
+
+  /** End the open scene pass and submit its encoder before an auxiliary pass
+   *  that must observe the shadow map / world output. */
+  private flushBeforeAuxiliary(): void {
+    this.submitLoosePasses()
+    if (this.framePass) {
+      this.framePass.end()
+      this.framePass = null
+    }
+    if (this.frameEncoder) {
+      this.device.queue.submit([this.frameEncoder.finish()])
+      this.frameEncoder = null
     }
   }
 
@@ -1512,6 +2276,31 @@ export class WebGPURenderer extends Renderer {
     if (recorded) this.device.queue.submit([encoder.finish()])
   }
 
+  /** Build the post-frame info from the current camera/scene state. */
+  private makePostFrame(post: GpuPostRuntime, dt: number): PostFrameInfo {
+    const vm = this.viewMatrix.source
+    const cam = this.camera as { near?: number; far?: number } | undefined
+    const width = Math.max(1, this.context.canvas.width)
+    const height = Math.max(1, this.context.canvas.height)
+    return {
+      width,
+      height,
+      viewMatrix: this.viewMatrix,
+      projectionMatrix: this.projectionMatrix,
+      cameraPosition: [
+        -(vm[0] * vm[12] + vm[1] * vm[13] + vm[2] * vm[14]),
+        -(vm[4] * vm[12] + vm[5] * vm[13] + vm[6] * vm[14]),
+        -(vm[8] * vm[12] + vm[9] * vm[13] + vm[10] * vm[14]),
+      ],
+      near: cam?.near ?? 0.1,
+      far: cam?.far ?? 1000,
+      time: (performance.now() - post.startTime) / 1000,
+      dt,
+      shadowMap: this.shadowActiveThisFrame && this.shadowMap ? this.shadowMap.texture : null,
+      shadowMatrix: this.shadowActiveThisFrame ? this.shadowMatrix : null,
+    }
+  }
+
   protected endFrame(): void {
     if (this.framePass) {
       this.framePass.end()
@@ -1521,10 +2310,37 @@ export class WebGPURenderer extends Renderer {
     // to reach the queue first; submitting them afterwards would paint them
     // over the world.
     this.submitLoosePasses()
+    let submittedPost: GpuPostRuntime | null = this.post
+    if (submittedPost) {
+      if (!this.frameEncoder) this.frameEncoder = this.device.createCommandEncoder({})
+      const now = performance.now()
+      if (submittedPost.startTime === 0) submittedPost.startTime = now
+      const dt =
+        submittedPost.lastTime === 0 ? 0 : Math.min((now - submittedPost.lastTime) / 1000, 0.1)
+      submittedPost.lastTime = now
+      const frame = this.makePostFrame(submittedPost, dt)
+      try {
+        submittedPost.render(this.frameEncoder, frame)
+      } catch (error) {
+        console.error('[gfx] post pipeline failed; falling back to direct rendering:', error)
+        this.post = null
+        try {
+          submittedPost.context.copySceneToCanvas()
+        } catch {
+          // The fallback copy is best-effort; the next frame renders directly.
+        }
+        // The copy pass still references the scene target this command buffer
+        // was recorded into; dispose after this frame's submit (next frame).
+        this.pendingPostDispose?.dispose()
+        this.pendingPostDispose = submittedPost
+        submittedPost = null
+      }
+    }
     if (this.frameEncoder) {
       this.device.queue.submit([this.frameEncoder.finish()])
       this.frameEncoder = null
     }
+    submittedPost?.afterSubmit()
     this.frameView = null
     this.flushPendingDestroys()
     // Presentation is deliberately NOT done here. A browser canvas context
@@ -1532,6 +2348,61 @@ export class WebGPURenderer extends Renderer {
     // the queue is submitted (see GpuCanvasContext). Keeping it out lets the
     // host choose, and keeps a host that reads the frame back from presenting
     // a torn image.
+  }
+
+  /**
+   * Install (or clear) the post-processing pipeline. Mirrors the WebGL
+   * renderer's API; without a pipeline the renderer draws straight to canvas.
+   */
+  setPost(option: PostOption | null): void {
+    if (this.post) {
+      this.post.dispose()
+      this.post = null
+    }
+    if (!option) {
+      this.requestRedraw()
+      return
+    }
+    try {
+      const host = {
+        canvasFormat: () => this.format,
+        canvasWidth: () => Math.max(1, this.context.canvas.width),
+        canvasHeight: () => Math.max(1, this.context.canvas.height),
+        canvasView: () => this.canvasFrameView(),
+        createPostTexture: (source: BitmapSource, options?: TextureOptions) =>
+          this.createTexture(source as HTMLCanvasElement, options),
+        samplerFor: (meta: GpuTextureMeta) => this.samplerForMeta(meta),
+      }
+      this.post = new GpuPostRuntime(this.device, host, option, this.mipmaps)
+      this.requestRedraw()
+    } catch (error) {
+      console.error('[gfx] failed to create post pipeline:', error)
+      this.post = null
+    }
+  }
+
+  /** The installed post pipeline, if any. */
+  getPost(): PostPipeline | null {
+    return this.post?.pipeline ?? null
+  }
+
+  /** Create a PostTarget (optionally mipmapped/depth) for host-owned passes
+   *  such as planar reflection. */
+  createPostTarget(options: PostTargetOptions = {}): PostTarget {
+    return new GpuPostTarget(
+      this.device,
+      options,
+      this.mipmaps,
+      Math.max(1, this.context.canvas.width),
+      Math.max(1, this.context.canvas.height),
+    )
+  }
+
+  /** Generate the mip chain of a target created by `createPostTarget` or the
+   *  post context. */
+  generateMipmap(target: PostTarget): void {
+    if (target instanceof GpuPostTarget) target.generateMipmap()
+    else target.generateMipmap?.()
   }
 
   /** Logical-size update from the dom bridge (which has already resized the
@@ -1546,6 +2417,9 @@ export class WebGPURenderer extends Renderer {
     // would make every readback after a resize copy the wrong rectangle.
     this.widthPx = this.context.canvas.width
     this.heightPx = this.context.canvas.height
+    if (this.post) {
+      this.post.ensureSize(Math.max(1, this.widthPx), Math.max(1, this.heightPx))
+    }
     this.applyCameraProjection()
     this.markDirty()
   }
@@ -1587,6 +2461,30 @@ export class WebGPURenderer extends Renderer {
     }
     pass.end()
 
+    let submittedPost: GpuPostRuntime | null = this.post
+    if (submittedPost) {
+      const now = performance.now()
+      if (submittedPost.startTime === 0) submittedPost.startTime = now
+      const dt =
+        submittedPost.lastTime === 0 ? 0 : Math.min((now - submittedPost.lastTime) / 1000, 0.1)
+      submittedPost.lastTime = now
+      const frame = this.makePostFrame(submittedPost, dt)
+      try {
+        submittedPost.render(encoder, frame)
+      } catch (error) {
+        console.error('[gfx] post pipeline failed; falling back to direct rendering:', error)
+        this.post = null
+        try {
+          submittedPost.context.copySceneToCanvas()
+        } catch {
+          // best effort fallback
+        }
+        this.pendingPostDispose?.dispose()
+        this.pendingPostDispose = submittedPost
+        submittedPost = null
+      }
+    }
+
     const width = this.widthPx
     const height = this.heightPx
     const bytesPerRow = Math.ceil((width * 4) / 256) * 256
@@ -1601,6 +2499,7 @@ export class WebGPURenderer extends Renderer {
     )
     this.device.pushErrorScope('validation')
     this.device.queue.submit([encoder.finish()])
+    submittedPost?.afterSubmit()
     const validationError = this.device.popErrorScope()
     validationError.then((err) => {
       if (err) console.error('[webgpu validation]', err.message)
@@ -1647,7 +2546,10 @@ export class WebGPURenderer extends Renderer {
    */
   enableShadows(lightMatrix: Mat4x4f | null): void {
     if (lightMatrix) {
-      if (!this.shadowMap) this.shadowMap = new GpuShadowMap(this.device)
+      if (!this.shadowMap) {
+        this.shadowMap = new GpuShadowMap(this.device, this.shadowSize)
+        this.registerShadowTexture()
+      }
       this.shadowMatrix = lightMatrix
     } else {
       this.shadowMatrix = null
@@ -1655,13 +2557,57 @@ export class WebGPURenderer extends Renderer {
     this.markDirty()
   }
 
+  private registerShadowTexture(): void {
+    if (!this.shadowMap) return
+    const size = this.shadowMap.getSize()
+    this.registerTexture(
+      this.shadowMap.texture,
+      metaForFormat('r32float', {
+        filterable: false,
+        width: size,
+        height: size,
+      }),
+    )
+  }
+
+  /** Resize the directional shadow map (clamped to 256..4096). */
+  setShadowMapSize(size: number): void {
+    this.shadowSize = Math.max(256, Math.min(4096, size | 0))
+    if (this.shadowMap) {
+      this.shadowMap.setSize(this.shadowSize)
+      this.registerShadowTexture()
+      this.invalidateTextureBindGroups()
+      if (this.shadowTexture) this.shadowTexture = this.shadowMap.texture
+    }
+    this.markDirty()
+  }
+
+  /** Force the shadow map to update every frame instead of every other frame. */
+  setShadowUpdateEveryFrame(enabled: boolean): void {
+    this.shadowEveryFrame = enabled
+  }
+
   setShadowMap(texture: GPUTexture | null, matrix: Mat4x4f | null): void {
     super.setShadowMap(texture, matrix)
     this.shadowTexture = texture
     if (matrix) this.uniformData.set(matrix.source, FRAME_LAYOUT.shadowMatrix / 4)
+    // The batch shader samples the shadow map through the frame uniform block;
+    // push the changed matrix/flag before this frame's draws are submitted.
+    this.writeFrameUniforms()
   }
 
   destroy() {
+    this.post?.dispose()
+    this.post = null
+    this.pendingPostDispose?.dispose()
+    this.pendingPostDispose = null
+    this.flushPendingDestroys()
+    this.materialVertexArena?.destroy()
+    this.materialIndexArena?.destroy()
+    this.materialUniformArena?.destroy()
+    for (const record of this.gpuMaterials.values()) record.cachedVertexBuffer?.destroy()
+    this.gpuMaterials.clear()
+    this.metaSamplers.clear()
     this.pointerHandlers.clear()
     if (this.cancelScheduled !== null) {
       this.cancelScheduled()
@@ -1682,7 +2628,8 @@ export class WebGPURenderer extends Renderer {
     this.zeroTexIndexBuffer?.destroy()
     this.indexBuffer?.destroy()
     this.uniforms.destroy()
-    this.uniformsSkipTonemap.destroy()
+    for (const variant of this.uniformVariants.values()) variant.buffer.destroy()
+    this.uniformVariants.clear()
     this.pipelines.clear()
     this.bindGroups.clear()
     this.white?.destroy()
@@ -1734,7 +2681,6 @@ export class WebGPURenderer extends Renderer {
       this.device.queue.submit([encoder.finish()])
     }
     this.loosePasses.length = 0
-    this.flushPendingDestroys()
   }
 
   private writeFrameUniforms() {
@@ -1752,10 +2698,19 @@ export class WebGPURenderer extends Renderer {
     p[FRAME_LAYOUT.ground / 4 + 1] = this.ground[1]
     p[FRAME_LAYOUT.ground / 4 + 2] = this.ground[2]
     p[FRAME_LAYOUT.sun / 4] = this.sun
+    // Per-draw flags live in uniform variants (see uniformVariant); these base
+    // values are only what every variant starts from.
     p[FRAME_LAYOUT.useTexture / 4] = 1
     p[FRAME_LAYOUT.useLighting / 4] = 0
-    p[FRAME_LAYOUT.useShadow / 4] = this.shadowTexture ? 1 : 0
+    p[FRAME_LAYOUT.useShadow / 4] = this.shadowActiveThisFrame ? 1 : 0
+    if (this.shadowMatrix) {
+      p.set(this.shadowMatrix.source, FRAME_LAYOUT.shadowMatrix / 4)
+    } else {
+      p.fill(0, FRAME_LAYOUT.shadowMatrix / 4, FRAME_LAYOUT.shadowMatrix / 4 + 16)
+    }
     p[FRAME_LAYOUT.skipTonemap / 4] = 0
+    p[FRAME_LAYOUT.alphaCutoff / 4] = 0
+    p[FRAME_LAYOUT.speckleStrength / 4] = 0
     p[FRAME_LAYOUT.fogColor / 4] = this.fogColor[0]
     p[FRAME_LAYOUT.fogColor / 4 + 1] = this.fogColor[1]
     p[FRAME_LAYOUT.fogColor / 4 + 2] = this.fogColor[2]
@@ -1764,23 +2719,26 @@ export class WebGPURenderer extends Renderer {
     p[FRAME_LAYOUT.fogPost / 4] = this.fogPost ? 1 : 0
     p[FRAME_LAYOUT.srgbOut / 4] = this.srgbOut ? 1 : 0
     p[FRAME_LAYOUT.useTonemap / 4] = this.useTonemap ? 1 : 0
+    // Variants are refreshed every frame too: a cached bind group still points
+    // at its variant buffer, which must carry the current view/projection,
+    // shadow matrix and fog constants.
+    this.uniformEpoch++
     this.device.queue.writeBuffer(this.uniforms, 0, p.buffer)
-    // The skip-variant shares every field except skipTonemap=1 (GL sets
-    // u_skipTonemap per draw; here the bind group picks the buffer).
-    const q = this.uniformDataSkip
-    q.set(p)
-    q[FRAME_LAYOUT.skipTonemap / 4] = 1
-    this.device.queue.writeBuffer(this.uniformsSkipTonemap, 0, q.buffer)
-    // Per-strength variants: same frame data with the speckle strength set.
-    if (this.speckleBuffers.size > 0) {
-      if (!this.speckleScratch) this.speckleScratch = new Float32Array(FRAME_LAYOUT.byteLength / 4)
-      const r = this.speckleScratch
-      for (const [key, buf] of this.speckleBuffers) {
-        r.set(p)
-        r[FRAME_LAYOUT.speckleStrength / 4] = key / 100
-        this.device.queue.writeBuffer(buf, 0, r.buffer)
-      }
-    }
+    for (const variant of this.uniformVariants.values()) this.writeUniformVariant(variant)
+  }
+
+  private writeUniformVariant(v: FrameUniformVariant): void {
+    const d = v.data
+    d.set(this.uniformData)
+    d[FRAME_LAYOUT.useTexture / 4] = v.useTexture ? 1 : 0
+    d[FRAME_LAYOUT.useLighting / 4] = v.useLighting ? 1 : 0
+    d[FRAME_LAYOUT.useFog / 4] = v.useFog ? 1 : 0
+    d[FRAME_LAYOUT.useShadow / 4] = v.useShadow ? 1 : 0
+    d[FRAME_LAYOUT.skipTonemap / 4] = v.skipTonemap ? 1 : 0
+    d[FRAME_LAYOUT.alphaCutoff / 4] = v.alphaCutoff
+    d[FRAME_LAYOUT.speckleStrength / 4] = v.speckleStrength
+    this.device.queue.writeBuffer(v.buffer, 0, d.buffer)
+    v.epoch = this.uniformEpoch
   }
 
   /** Seal-path upload: the staging already holds world-space data (packed
@@ -1947,7 +2905,11 @@ export class WebGPURenderer extends Renderer {
             visibility: GPUShaderStage.FRAGMENT,
             texture: { sampleType: 'float' as const },
           })),
-          { binding: ENGINE_BINDINGS.sampler, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+          ...ENGINE_SAMPLER_BINDINGS.map((binding) => ({
+            binding,
+            visibility: GPUShaderStage.FRAGMENT,
+            sampler: { type: 'filtering' as const },
+          })),
           {
             binding: ENGINE_BINDINGS.shadowMap,
             visibility: GPUShaderStage.FRAGMENT,
@@ -1959,6 +2921,11 @@ export class WebGPURenderer extends Renderer {
             binding: ENGINE_BINDINGS.speckle,
             visibility: GPUShaderStage.FRAGMENT,
             texture: { sampleType: 'float' as const },
+          },
+          {
+            binding: ENGINE_BINDINGS.speckleSampler,
+            visibility: GPUShaderStage.FRAGMENT,
+            sampler: { type: 'filtering' as const },
           },
         ],
       })
@@ -1983,7 +2950,8 @@ export class WebGPURenderer extends Renderer {
     // (normals, texture, packedColor) VAO variants.
     // `depthWrite` is pipeline state in WebGPU (GL sets gl.depthMask per draw),
     // so a translucent/background group needs its own pipeline variant.
-    const key = `${src}|${b.dst}|${b.srcA}|${b.dstA}|${hasNormals}|${packedColor}|${depthWrite ? 1 : 0}`
+    const targetFormat: GPUTextureFormat = this.post ? this.post.sceneColor.gpuFormat : this.format
+    const key = `${targetFormat}|${src}|${b.dst}|${b.srcA}|${b.dstA}|${hasNormals}|${packedColor}|${depthWrite ? 1 : 0}`
     let p = this.pipelines.get(key)
     if (!p) {
       p = this.device.createRenderPipeline({
@@ -2033,7 +3001,7 @@ export class WebGPURenderer extends Renderer {
           entryPoint: 'fs_main',
           targets: [
             {
-              format: this.format,
+              format: targetFormat,
               blend: {
                 color: { srcFactor: src, dstFactor: b.dst, operation: 'add' },
                 alpha: { srcFactor: b.srcA, dstFactor: b.dstA, operation: 'add' },
@@ -2058,19 +3026,19 @@ export class WebGPURenderer extends Renderer {
     return p
   }
 
-  private samplerFor(textures: (GPUTexture | null)[]): GPUSampler {
-    // Filtering follows the first bound texture: WebGL takes it from
-    // texParameteri at bind time, and a device that silently always samples
-    // linearly blurs nearest-filtered atlases (that cost 31% of pixels on the
-    // equivalence scene while corners matched exactly).
-    const filter = (textures[0] as unknown as { __filter?: 'nearest' | 'linear' })?.__filter ?? 'nearest'
-    let s = this.samplers.get(filter)
-    if (!s) {
-      const mode: GPUFilterMode = filter === 'nearest' ? 'nearest' : 'linear'
-      s = this.device.createSampler({ magFilter: mode, minFilter: mode })
-      this.samplers.set(filter, s)
-    }
-    return s
+  /**
+   * Sampler for one texture slot, built from the texture's registered
+   * sampling metadata (wrap S/T, min/mag/mipmap filter) — the WebGPU twin of
+   * GL's per-texture texParameteri. Falls back to nearest/clamp for an
+   * unregistered raw texture handle.
+   */
+  private samplerForTexture(texture: GPUTexture | null): GPUSampler {
+    const resolved = texture
+      ? resolveGpuHandle(texture)
+      : resolveGpuHandle(this.whiteTexture())
+    if (resolved) return this.samplerForMeta(resolved.getMeta())
+    const fallback = metaForFormat('rgba8unorm', { filterable: true })
+    return this.samplerForMeta(fallback)
   }
 
   private textureId(t: GPUTexture | null): number {
@@ -2083,17 +3051,35 @@ export class WebGPURenderer extends Renderer {
     return id
   }
 
-  private bindGroup(textures: (GPUTexture | null)[], skipTonemap: boolean, speckleStrength = 0): GPUBindGroup {
-    const speckleKey = speckleStrength > 0 ? Math.round(speckleStrength * 100) : 0
-    const key = textures.map((t) => this.textureId(t)).join(',') + (skipTonemap ? '|s' : '') + (speckleKey ? '|k' + speckleKey : '')
+  private bindGroup(
+    textures: (GPUTexture | null)[],
+    useTexture: boolean,
+    useLighting: boolean,
+    useFog: boolean,
+    useShadow: boolean,
+    skipTonemap: boolean,
+    alphaCutoff: number,
+    speckleStrength: number,
+  ): GPUBindGroup {
+    const cutoff = alphaCutoff > 0 ? alphaCutoff : 0
+    const speckleKey = speckleStrength > 0 ? Math.min(255, Math.round(speckleStrength * 100)) : 0
+    const flags =
+      (useTexture ? 1 : 0) |
+      (useLighting ? 2 : 0) |
+      (useFog ? 4 : 0) |
+      (useShadow ? 8 : 0) |
+      (skipTonemap ? 16 : 0)
+    const key =
+      textures.map((t) => this.textureId(t)).join(',') +
+      '|' + flags + '|' + cutoff + '|' + speckleKey
     let g = this.bindGroups.get(key)
     if (!g) {
       const list: GPUTexture[] = []
       for (let i = 0; i < MAX_TEXTURES_PER_DRAW; i++) list.push(textures[i] ?? this.whiteTexture())
       const layout = this.getLayout()
-      const uniformBuffer = speckleKey
-        ? this.speckleBuffer(speckleKey)
-        : skipTonemap ? this.uniformsSkipTonemap : this.uniforms
+      const uniformBuffer = this.uniformVariant(
+        flags, cutoff, speckleKey, useTexture, useLighting, useFog, useShadow, skipTonemap,
+      )
       g = this.device.createBindGroup({
         layout,
         entries: [
@@ -2102,9 +3088,13 @@ export class WebGPURenderer extends Renderer {
             binding,
             resource: list[i].createView(),
           })),
-          { binding: ENGINE_BINDINGS.sampler, resource: this.samplerFor(textures) },
+          ...ENGINE_SAMPLER_BINDINGS.map((binding, i) => ({
+            binding,
+            resource: this.samplerForTexture(textures[i] ?? null),
+          })),
           { binding: ENGINE_BINDINGS.shadowMap, resource: (this.shadowTexture ?? this.shadowFallbackTexture()).createView() },
           { binding: ENGINE_BINDINGS.speckle, resource: (this.speckleTexture ?? this.whiteTexture()).createView() },
+          { binding: ENGINE_BINDINGS.speckleSampler, resource: this.samplerForTexture(this.speckleTexture) },
         ],
       })
       this.bindGroups.set(key, g)
@@ -2112,17 +3102,39 @@ export class WebGPURenderer extends Renderer {
     return g
   }
 
-  /** Frame-uniform variant carrying a non-zero speckle strength. */
-  private speckleBuffer(speckleKey: number): GPUBuffer {
-    let buf = this.speckleBuffers.get(speckleKey)
-    if (!buf) {
-      buf = this.device.createBuffer({
-        size: FRAME_LAYOUT.byteLength,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      })
-      this.speckleBuffers.set(speckleKey, buf)
+  /** Frame-uniform variant carrying one per-draw flag combination. */
+  private uniformVariant(
+    flags: number,
+    alphaCutoff: number,
+    speckleKey: number,
+    useTexture: boolean,
+    useLighting: boolean,
+    useFog: boolean,
+    useShadow: boolean,
+    skipTonemap: boolean,
+  ): GPUBuffer {
+    const key = `${flags}|${alphaCutoff}|${speckleKey}`
+    let v = this.uniformVariants.get(key)
+    if (!v) {
+      v = {
+        buffer: this.device.createBuffer({
+          size: FRAME_LAYOUT.byteLength,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        }),
+        data: new Float32Array(FRAME_LAYOUT.byteLength / 4),
+        epoch: -1,
+        useTexture,
+        useLighting,
+        useFog,
+        useShadow,
+        skipTonemap,
+        alphaCutoff,
+        speckleStrength: speckleKey / 100,
+      }
+      this.uniformVariants.set(key, v)
     }
-    return buf
+    if (v.epoch !== this.uniformEpoch) this.writeUniformVariant(v)
+    return v.buffer
   }
 
   /**
@@ -2144,6 +3156,10 @@ export class WebGPURenderer extends Renderer {
         new Float32Array([1]),
         { bytesPerRow: 4 },
         { width: 1, height: 1 },
+      )
+      this.registerTexture(
+        this.shadowFallback,
+        metaForFormat('r32float', { filterable: false, width: 1, height: 1 }),
       )
     }
     return this.shadowFallback
@@ -2169,6 +3185,10 @@ export class WebGPURenderer extends Renderer {
       enc.copyBufferToTexture({ buffer: staging }, { texture: this.white }, { width: 1, height: 1 })
       this.device.queue.submit([enc.finish()])
       staging.destroy()
+      this.registerTexture(
+        this.white,
+        metaForFormat('rgba8unorm', { filterable: true, width: 1, height: 1 }),
+      )
     }
     return this.white
   }
@@ -2187,6 +3207,8 @@ export interface WebGPURendererOptions {
   clearColor?: string
   continuousRender?: boolean
   camera?: CameraConfig
+  /** Optional post-processing chain (see `setPost`). */
+  post?: PostOption
   /** Logical (CSS) size — the camera math uses it, while the canvas drawing
    *  buffer may be larger by the device pixel ratio (the dom bridge sets
    *  canvas.width = logical * dpr). Defaults to the canvas buffer size. */
@@ -2211,11 +3233,14 @@ export interface WebGPURendererOptions {
     direction?: [number, number, number]
   }
   /**
-   * Output transfer function. `'linear'` (default) keeps the historical
-   * ACES + 1/1.15 gamma lift and expects sRGB-ish input colours. `'srgb'`
-   * writes the standard sRGB curve, which is what a three.js / Godot
-   * pipeline produces — the host must then pass LINEAR colours
-   * (`srgbToLinear`).
+   * Output transfer / input colour-space contract.
+   *
+   * `'linear'` (default): colours are already linear — CSS inputs (clear
+   * colour, fog colour) and the default lighting constants are uploaded
+   * untouched, preserving the legacy bit-identical pipeline.
+   * `'srgb'`: CSS colour inputs are sRGB and are decoded to linear for
+   * lighting (including the default ambient/ground), then encoded back with
+   * the standard sRGB curve on output.
    */
   colorSpace?: 'linear' | 'srgb'
   /**

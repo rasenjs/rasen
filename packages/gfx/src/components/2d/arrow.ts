@@ -6,6 +6,7 @@ import type { Component3D } from '../../node'
 import type { MaybeRef, CommonDrawProps, Transform2DProps, Bounds } from '../../types'
 import { unref, parseColor } from '../../utils'
 import type { GfxNode } from '../../node'
+import { composeLocal2D } from '../../transform-stack'
 import { element } from '../element'
 
 export interface ArrowProps extends CommonDrawProps, Transform2DProps {
@@ -131,29 +132,10 @@ export const arrow: Component3D<ArrowProps> = (props: ArrowProps) => {
       const finalOpacity = opacity * groupTransform.opacity
       color.a *= finalOpacity
       
-      const cos = Math.cos(groupTransform.rotationZ)
-      const sin = Math.sin(groupTransform.rotationZ)
-      const rotatedX = x1 * cos - y1 * sin
-      const rotatedY = x1 * sin + y1 * cos
-      
-      const finalTransform = {
-        tx: groupTransform.tx + rotatedX * groupTransform.scaleX,
-        ty: groupTransform.ty + rotatedY * groupTransform.scaleY,
-        tz: groupTransform.tz + z * groupTransform.scaleZ,
-        rotationX: groupTransform.rotationX,
-        rotationY: groupTransform.rotationY,
-        rotationZ: groupTransform.rotationZ,
-        scaleX: groupTransform.scaleX,
-        scaleY: groupTransform.scaleY,
-        scaleZ: groupTransform.scaleZ
-      }
-      
-      node.addShape(
-        `arrow-${lineWidth}-${arrowSize}`,
-        cachedGeometry,
-        color,
-        finalTransform
-      )
+      // Arrow keeps its existing behaviour of applying only its position
+      // (not its own rotation/scale props) — but composes the parent matrix.
+      const world = composeLocal2D(groupTransform, x1, y1, z, 0, 1, 1)
+      node.addShape(`arrow-${lineWidth}-${arrowSize}`, cachedGeometry, color, world)
     },
 
     deps: () => [

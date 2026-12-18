@@ -87,9 +87,13 @@ export const ENGINE_BINDINGS = {
   tex1: 2,
   tex2: 3,
   tex3: 4,
-  sampler: 5,
+  sampler0: 5,
   shadowMap: 6,
   speckle: 7,
+  sampler1: 8,
+  sampler2: 9,
+  sampler3: 10,
+  speckleSampler: 11,
 } as const
 
 export const ENGINE_TEXTURE_BINDINGS = [
@@ -97,6 +101,15 @@ export const ENGINE_TEXTURE_BINDINGS = [
   ENGINE_BINDINGS.tex1,
   ENGINE_BINDINGS.tex2,
   ENGINE_BINDINGS.tex3,
+] as const
+
+/** One sampler per texture slot (each texture carries its own wrap/filter
+ *  state, matching the GL backend's per-texture texParameteri). */
+export const ENGINE_SAMPLER_BINDINGS = [
+  ENGINE_BINDINGS.sampler0,
+  ENGINE_BINDINGS.sampler1,
+  ENGINE_BINDINGS.sampler2,
+  ENGINE_BINDINGS.sampler3,
 ] as const
 
 export const ENGINE_SAMPLER_NAMES = ['u_tex0', 'u_tex1', 'u_tex2', 'u_tex3'] as const
@@ -138,9 +151,8 @@ struct Uniforms {
   useShadow: f32,
   skipTonemap: f32,
   // Alpha below this is discarded instead of blended; 0 disables the test.
-  // NOTE: the WebGL backend sets this per draw. The WebGPU backend's uniforms
-  // are frame-level, so it writes 0 and does not support a per-draw cutoff yet
-  // — a caller asking for one there gets blending, not cutout.
+  // The bind group selects a frame-uniform variant per draw, like the GL
+  // backend's per-draw uniform.
   alphaCutoff: f32,
   shadowMatrix: mat4x4<f32>,
   fogColor: vec3<f32>,
@@ -159,9 +171,13 @@ struct Uniforms {
 @group(0) @binding(2) var u_tex1: texture_2d<f32>;
 @group(0) @binding(3) var u_tex2: texture_2d<f32>;
 @group(0) @binding(4) var u_tex3: texture_2d<f32>;
-@group(0) @binding(5) var u_sampler: sampler;
+@group(0) @binding(5) var u_sampler0: sampler;
 @group(0) @binding(6) var u_shadowMap: texture_2d<f32>;
 @group(0) @binding(7) var u_speckle: texture_2d<f32>;
+@group(0) @binding(8) var u_sampler1: sampler;
+@group(0) @binding(9) var u_sampler2: sampler;
+@group(0) @binding(10) var u_sampler3: sampler;
+@group(0) @binding(11) var u_speckleSampler: sampler;
 `
 
 export const DEFAULT_VERTEX_WGSL = /* wgsl */ `
@@ -218,21 +234,22 @@ struct FsIn {
 @fragment
 fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
   var base: vec4<f32>;
-  // textureSampleLevel throughout, NOT textureSample: WGSL only allows
-  // textureSample from uniform control flow, and texIdx (though flat-interpolated)
-  // selects between these branches, which the uniformity analysis rejects. GLSL
-  // ES has no such rule, so the GLSL version keeps texture(). Level 0 is the
-  // only mip this pipeline binds.
+  // Explicit gradients: WGSL requires textureSample to be in uniform control
+  // flow, and texIdx (though flat-interpolated) selects between these branches,
+  // which the uniformity analysis rejects. The derivatives are taken once in
+  // uniform control flow so the per-slot samplers still select the right mip.
+  let dx = dpdx(input.texCoord);
+  let dy = dpdy(input.texCoord);
   if (u.useTexture < 0.5) {
     base = vec4<f32>(1.0, 1.0, 1.0, 1.0);
   } else if (input.texIdx == 0) {
-    base = textureSampleLevel(u_tex0, u_sampler, input.texCoord, 0.0);
+    base = textureSampleGrad(u_tex0, u_sampler0, input.texCoord, dx, dy);
   } else if (input.texIdx == 1) {
-    base = textureSampleLevel(u_tex1, u_sampler, input.texCoord, 0.0);
+    base = textureSampleGrad(u_tex1, u_sampler1, input.texCoord, dx, dy);
   } else if (input.texIdx == 2) {
-    base = textureSampleLevel(u_tex2, u_sampler, input.texCoord, 0.0);
+    base = textureSampleGrad(u_tex2, u_sampler2, input.texCoord, dx, dy);
   } else {
-    base = textureSampleLevel(u_tex3, u_sampler, input.texCoord, 0.0);
+    base = textureSampleGrad(u_tex3, u_sampler3, input.texCoord, dx, dy);
   }
 
   var color = base.rgb * input.color.rgb;
@@ -242,8 +259,8 @@ fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
   // different scales modulate the albedo (the original's Wa material hook).
   if (u.speckleStrength > 0.0) {
     let uvStrata = input.worldPos.xz + input.worldPos.y * vec2<f32>(0.424, 0.876);
-    let grain = textureSample(u_speckle, u_sampler, uvStrata * 0.34).rgb - 0.5;
-    let worn = textureSample(u_speckle, u_sampler, uvStrata * 0.052).r - 0.5;
+    let grain = textureSample(u_speckle, u_speckleSampler, uvStrata * 0.34).rgb - 0.5;
+    let worn = textureSample(u_speckle, u_speckleSampler, uvStrata * 0.052).r - 0.5;
     color = color * (1.0 + u.speckleStrength * (0.194 * grain.r + 0.24 * grain.g + 0.58 * grain.b + 0.17 * worn));
   }
   // Same cutout as the GLSL path, in the same place: before anything consumes
@@ -271,9 +288,12 @@ fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
       let dims = vec2<i32>(textureDimensions(u_shadowMap));
       let base = vec2<i32>(uvz.xy * vec2<f32>(dims));
       let maxCoord = dims - vec2<i32>(1, 1);
-      for (var y = -2; y <= 2; y = y + 2) {
-        for (var x = -2; x <= 2; x = x + 2) {
-          let coord = clamp(base + vec2<i32>(x, y), vec2<i32>(0, 0), maxCoord);
+      // Match the GLSL PCF kernel: a 3x3 tap grid spaced 8/2048 in UV space
+      // (8 texels at 2048, proportionally less at smaller map sizes).
+      let step = (dims * 8) / 2048;
+      for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+          let coord = clamp(base + vec2<i32>(x, y) * step, vec2<i32>(0, 0), maxCoord);
           let sd = textureLoad(u_shadowMap, coord, 0).r;
           shadow = shadow + select(0.0, 1.0, sd >= cur - bias);
         }
@@ -301,11 +321,13 @@ fn fs_main(input: FsIn) -> @location(0) vec4<f32> {
   if (u.skipTonemap > 0.5) {
     color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
   } else {
-    color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
-    // ACES approximation, then the output transfer — identical to GLSL.
+    // ACES compresses linear HDR highlights, so it runs on the unclamped
+    // non-negative colour and only the mapped result is clamped to [0, 1].
+    color = max(color, vec3<f32>(0.0));
     if (u.useTonemap > 0.5) {
       color = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
     }
+    color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
     if (u.srgbOut > 0.5) {
       let lo = color * 12.92;
       let hi = 1.055 * pow(color, vec3<f32>(1.0 / 2.4)) - 0.055;

@@ -16,16 +16,20 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { Mat4x4f } from '@rasenjs/math'
 import { WebGPURenderer } from './index'
+import { ENGINE_BINDINGS, FRAME_LAYOUT } from './shaders'
 import {
   createMockGPUContext,
   installMockNavigatorGPU,
   MockGPUDevice,
   MockCommandEncoder,
-  type MockGPUBuffer
+  type MockGPUBuffer,
+  type MockGPUTexture
 } from '../../test-utils'
 import type { BatchItem, GroupStreams } from '../base'
 import type { GpuCanvasContext } from '../../node'
+import { srgbToLinearChannel } from '../../utils'
 
 // The renderer touches WebGPU spec constants at construction; node has none.
 const g = globalThis as unknown as Record<string, unknown>
@@ -45,14 +49,15 @@ g.GPUTextureUsage ??= {
 }
 g.GPUShaderStage ??= { VERTEX: 0x1, FRAGMENT: 0x2 }
 
-function makeRenderer(): { renderer: WebGPURenderer; device: MockGPUDevice } {
+function makeRenderer(extra: Record<string, unknown> = {}): { renderer: WebGPURenderer; device: MockGPUDevice } {
   const ctx = createMockGPUContext()
   const device = (ctx as unknown as { __mockDevice: MockGPUDevice }).__mockDevice
   // Host-shaped: the format is stated, so `navigator.gpu` is never consulted.
   // That is the construction path a non-DOM host takes, and it keeps these
   // command-recording tests independent of a browser global.
   const renderer = new WebGPURenderer(ctx, device as unknown as GPUDevice, {
-    format: 'bgra8unorm'
+    format: 'bgra8unorm',
+    ...extra,
   })
   return { renderer, device }
 }
@@ -379,8 +384,208 @@ describe('WebGPURenderer deferred-queue semantics', () => {
   })
 })
 
+describe('WebGPURenderer per-draw frame uniforms', () => {
+  let renderer: WebGPURenderer
+  let device: MockGPUDevice
+  let hooks: Hooks
+
+  beforeEach(() => {
+    ({ renderer, device } = makeRenderer({ fog: { color: '#000000', density: 0.1 } }))
+    hooks = hooksOf(renderer)
+  })
+
+  it('enables lighting per group from hasNormals (L-01)', () => {
+    hooks.beginFrame()
+    hooks.drawWorld()
+    const tex = device.createTexture({ size: { width: 1, height: 1 }, format: 'rgba8unorm', usage: 0 })
+    hooks.drawGroup([legacyQuadItem({ normals: new Float32Array(12) })], [tex])
+    expect(lastBoundUniform(device)[FRAME_LAYOUT.useLighting / 4]).toBe(1)
+    hooks.drawGroup([legacyQuadItem()], [tex])
+    expect(lastBoundUniform(device)[FRAME_LAYOUT.useLighting / 4]).toBe(0)
+    hooks.endFrame()
+  })
+
+  it('sets useTexture/useFog/useShadow/alphaCutoff/skipTonemap/speckle per group (SH-02/F-03)', () => {
+    hooks.beginFrame()
+    hooks.drawWorld()
+    ;(renderer as unknown as { shadowActiveThisFrame: boolean }).shadowActiveThisFrame = true
+    const tex = device.createTexture({ size: { width: 1, height: 1 }, format: 'rgba8unorm', usage: 0 })
+
+    hooks.drawGroup(
+      [legacyQuadItem({
+        fog: false,
+        depthWrite: false,
+        alphaCutoff: 0.5,
+        skipTonemap: true,
+        speckleStrength: 0.4,
+      })],
+      [null],
+    )
+    const a = lastBoundUniform(device)
+    expect(a[FRAME_LAYOUT.useTexture / 4]).toBe(0)
+    expect(a[FRAME_LAYOUT.useLighting / 4]).toBe(0)
+    expect(a[FRAME_LAYOUT.useFog / 4]).toBe(0)
+    expect(a[FRAME_LAYOUT.useShadow / 4]).toBe(0)
+    expect(a[FRAME_LAYOUT.alphaCutoff / 4]).toBeCloseTo(0.5)
+    expect(a[FRAME_LAYOUT.skipTonemap / 4]).toBe(1)
+    expect(a[FRAME_LAYOUT.speckleStrength / 4]).toBeCloseTo(0.4)
+
+    hooks.drawGroup([legacyQuadItem({ normals: new Float32Array(12) })], [tex])
+    const b = lastBoundUniform(device)
+    expect(b[FRAME_LAYOUT.useTexture / 4]).toBe(1)
+    expect(b[FRAME_LAYOUT.useLighting / 4]).toBe(1)
+    expect(b[FRAME_LAYOUT.useFog / 4]).toBe(1)
+    expect(b[FRAME_LAYOUT.useShadow / 4]).toBe(1)
+    expect(b[FRAME_LAYOUT.alphaCutoff / 4]).toBe(0)
+    expect(b[FRAME_LAYOUT.skipTonemap / 4]).toBe(0)
+    hooks.endFrame()
+  })
+
+  it('sets sealed-run flags from the run state (SH-02)', () => {
+    hooks.beginFrame()
+    hooks.drawWorld()
+    ;(renderer as unknown as { shadowActiveThisFrame: boolean }).shadowActiveThisFrame = true
+    const tex = device.createTexture({ size: { width: 1, height: 1 }, format: 'rgba8unorm', usage: 0 })
+
+    stageSealedMesh(renderer, null, 0)
+    const untextured = lastSealedItem(renderer)
+    untextured.sealed!.skipTonemap = false
+    hooks.drawSealedRun([untextured], 0, 1)
+    const a = lastBoundUniform(device)
+    expect(a[FRAME_LAYOUT.useTexture / 4]).toBe(0)
+    expect(a[FRAME_LAYOUT.useLighting / 4]).toBe(0)
+    expect(a[FRAME_LAYOUT.useFog / 4]).toBe(1)
+    expect(a[FRAME_LAYOUT.useShadow / 4]).toBe(1)
+    expect(a[FRAME_LAYOUT.skipTonemap / 4]).toBe(0)
+
+    stageSealedMesh(renderer, tex, 1)
+    hooks.drawSealedRun([lastSealedItem(renderer)], 0, 1)
+    const b = lastBoundUniform(device)
+    expect(b[FRAME_LAYOUT.useTexture / 4]).toBe(1)
+    // skipTonemap runs (skyboxes/backdrops) never sample the shadow map.
+    expect(b[FRAME_LAYOUT.useShadow / 4]).toBe(0)
+    expect(b[FRAME_LAYOUT.skipTonemap / 4]).toBe(1)
+    hooks.endFrame()
+  })
+
+  it('refreshes cached variant uniform buffers on later frames', () => {
+    hooks.beginFrame()
+    hooks.drawWorld()
+    const tex = device.createTexture({ size: { width: 1, height: 1 }, format: 'rgba8unorm', usage: 0 })
+    hooks.drawGroup([legacyQuadItem({ normals: new Float32Array(12) })], [tex])
+    hooks.endFrame()
+
+    const projection = new Mat4x4f([
+      3, 0, 0, 0,
+      0, 1, 0, 0,
+      0, 0, 1, 0,
+      0, 0, 0, 1,
+    ])
+    renderer.setProjectionMatrix(projection)
+    hooks.beginFrame()
+    hooks.drawWorld()
+    hooks.drawGroup([legacyQuadItem({ normals: new Float32Array(12) })], [tex])
+    const f = lastBoundUniform(device)
+    expect(f[FRAME_LAYOUT.projection / 4]).toBeCloseTo(3)
+    expect(f[FRAME_LAYOUT.useLighting / 4]).toBe(1)
+    hooks.endFrame()
+  })
+})
+
+describe('WebGPURenderer batch sampler state (TEX-01)', () => {
+  it('binds a sampler per texture slot built from wrap/filter/mipmap metadata', () => {
+    const { renderer, device } = makeRenderer()
+    const hooks = hooksOf(renderer)
+    const texA = renderer.createTexture(
+      { width: 8, height: 8, bytes: new Uint8Array(8 * 8 * 4) },
+      { wrapS: 0x2901, wrapT: 0x8370, minFilter: 0x2703, magFilter: 0x2601 },
+    ) as unknown as MockGPUTexture
+    const texB = renderer.createTexture(
+      { width: 4, height: 4, bytes: new Uint8Array(4 * 4 * 4) },
+      { wrapS: 0x812f, wrapT: 0x812f, minFilter: 0x2600, magFilter: 0x2600 },
+    ) as unknown as MockGPUTexture
+
+    hooks.beginFrame()
+    hooks.drawWorld()
+    hooks.drawGroup([legacyQuadItem()], [texA, texB])
+    const group = lastBindGroup(device)
+    const descOf = (binding: number): Record<string, unknown> =>
+      (group.entries.find((e) => e.binding === binding)!.resource as { desc: Record<string, unknown> }).desc
+    expect(descOf(ENGINE_BINDINGS.sampler0)).toMatchObject({
+      addressModeU: 'repeat',
+      addressModeV: 'mirror-repeat',
+      minFilter: 'linear',
+      magFilter: 'linear',
+      mipmapFilter: 'linear',
+    })
+    expect(descOf(ENGINE_BINDINGS.sampler1)).toMatchObject({
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge',
+      minFilter: 'nearest',
+      magFilter: 'nearest',
+      mipmapFilter: 'nearest',
+    })
+    hooks.endFrame()
+  })
+
+  it('samples the speckle texture with its own sampling metadata', () => {
+    const { renderer, device } = makeRenderer({
+      speckle: { width: 8, height: 8, bytes: new Uint8Array(8 * 8 * 4) },
+    })
+    const hooks = hooksOf(renderer)
+    const tex = renderer.createTexture(
+      { width: 2, height: 2, bytes: new Uint8Array(2 * 2 * 4) },
+      { magFilter: 0x2600, minFilter: 0x2600 },
+    ) as unknown as MockGPUTexture
+    hooks.beginFrame()
+    hooks.drawWorld()
+    hooks.drawGroup([legacyQuadItem({ speckleStrength: 0.3 })], [tex])
+    const group = lastBindGroup(device)
+    const desc = group.entries.find((e) => e.binding === ENGINE_BINDINGS.speckleSampler)!
+      .resource as { desc: Record<string, unknown> }
+    expect(desc.desc).toMatchObject({
+      addressModeU: 'repeat',
+      addressModeV: 'repeat',
+      minFilter: 'linear',
+      magFilter: 'linear',
+      mipmapFilter: 'linear',
+    })
+    hooks.endFrame()
+  })
+
+  it('honours wrap/filter options on the compressed upload path', () => {
+    const { renderer, device } = makeRenderer()
+    const hooks = hooksOf(renderer)
+    const tex = renderer.createTexture(
+      {
+        compressed: true,
+        width: 4,
+        height: 4,
+        glFormat: 0x93b0,
+        gpuFormat: 'astc-4x4-unorm',
+        levels: [{ data: new Uint8Array(16) }],
+      } as never,
+      { wrapS: 0x2901, wrapT: 0x2901, minFilter: 0x2701, magFilter: 0x2601 },
+    ) as unknown as MockGPUTexture
+    hooks.beginFrame()
+    hooks.drawWorld()
+    hooks.drawGroup([legacyQuadItem()], [tex])
+    const group = lastBindGroup(device)
+    const desc = group.entries.find((e) => e.binding === ENGINE_BINDINGS.sampler0)!
+      .resource as { desc: Record<string, unknown> }
+    expect(desc.desc).toMatchObject({
+      addressModeU: 'repeat',
+      addressModeV: 'repeat',
+      minFilter: 'linear',
+      mipmapFilter: 'nearest',
+      magFilter: 'linear',
+    })
+    hooks.endFrame()
+  })
+})
+
 /** A minimal legacy batch item (textured quad) that transformGroup accepts. */
-function legacyQuadItem(): BatchItem {
+function legacyQuadItem(overrides: Partial<BatchItem> = {}): BatchItem {
   const mat = new Float32Array(16)
   mat[0] = 1; mat[5] = 1; mat[15] = 1
   return {
@@ -391,7 +596,8 @@ function legacyQuadItem(): BatchItem {
     normals: undefined,
     packedColor: undefined,
     blendMode: 'normal',
-    layer: 0
+    layer: 0,
+    ...overrides,
   } as unknown as BatchItem
 }
 
@@ -439,3 +645,84 @@ function findLargestBuffer(device: MockGPUDevice, _kind: string): MockGPUBuffer 
   void _kind
   return device.buffers.reduce<MockGPUBuffer | undefined>((a, b) => (!a || b.size > a.size ? b : a), undefined)
 }
+
+/** The bind group recorded by the most recent draw. */
+function lastBindGroup(device: MockGPUDevice): { entries: { binding: number; resource: unknown }[] } {
+  // whiteTexture() creates its own encoder on first use, so `lastCommandEncoder`
+  // may not be the frame encoder — scan for the newest pass with a bound group.
+  for (let i = device.encoders.length - 1; i >= 0; i--) {
+    const passes = device.encoders[i].passes.filter((p) => p.bindGroups.length > 0)
+    if (passes.length > 0) {
+      const pass = passes[passes.length - 1]
+      return pass.bindGroups[pass.bindGroups.length - 1].group
+    }
+  }
+  throw new Error('no render pass with a bind group was recorded')
+}
+
+/** Decode the frame-uniform variant bound by the most recent draw. */
+function lastBoundUniform(device: MockGPUDevice): Float32Array {
+  const group = lastBindGroup(device)
+  const entry = group.entries.find((e) => e.binding === ENGINE_BINDINGS.uniforms)!
+  const buffer = (entry.resource as { buffer: MockGPUBuffer }).buffer
+  const writes = device.queue.writes.filter((w) => w.buffer === buffer && w.data)
+  expect(writes.length).toBeGreaterThan(0)
+  const data = writes[writes.length - 1].data!
+  return new Float32Array(new Uint8Array(data).buffer)
+}
+
+describe('WebGPU input colour-space contract (L-06)', () => {
+  const clearOfLastPass = (device: MockGPUDevice) => {
+    const e = device.lastCommandEncoder!
+    return e.renderPassDescriptors[e.renderPassDescriptors.length - 1].colorAttachments![0].clearValue!
+  }
+  const frameUniformWrite = (renderer: WebGPURenderer, device: MockGPUDevice): Float32Array => {
+    const buffer = (renderer as unknown as { uniforms: MockGPUBuffer }).uniforms
+    const writes = device.queue.writes.filter((w) => w.buffer === buffer && w.data)
+    expect(writes.length).toBeGreaterThan(0)
+    const data = writes[writes.length - 1].data!
+    return new Float32Array(new Uint8Array(data).buffer)
+  }
+
+  it('decodes CSS clear/fog/default lighting inputs when colorSpace is srgb', () => {
+    const { renderer, device } = makeRenderer({
+      colorSpace: 'srgb',
+      clearColor: '#808080',
+      fog: { color: '#808080', density: 0.01 },
+    })
+    const hooks = hooksOf(renderer)
+    hooks.beginFrame()
+    hooks.drawWorld()
+    hooks.endFrame()
+
+    const clear = clearOfLastPass(device)
+    expect(clear.r).toBeCloseTo(0.21586, 4)
+    expect(clear.g).toBeCloseTo(0.21586, 4)
+    expect(clear.b).toBeCloseTo(0.21586, 4)
+
+    const floats = frameUniformWrite(renderer, device)
+    expect(floats[FRAME_LAYOUT.fogColor / 4]).toBeCloseTo(0.21586, 4)
+    expect(floats[FRAME_LAYOUT.ambient / 4]).toBeCloseTo(srgbToLinearChannel(0.66), 6)
+    expect(floats[FRAME_LAYOUT.ambient / 4 + 1]).toBeCloseTo(srgbToLinearChannel(0.7), 6)
+    expect(floats[FRAME_LAYOUT.ambient / 4 + 2]).toBeCloseTo(srgbToLinearChannel(0.76), 6)
+    expect(floats[FRAME_LAYOUT.ground / 4]).toBeCloseTo(srgbToLinearChannel(0.66), 6)
+  })
+
+  it('leaves CSS inputs untouched for the default linear colour space', () => {
+    const { renderer, device } = makeRenderer({
+      clearColor: '#808080',
+      fog: { color: '#808080', density: 0.01 },
+    })
+    const hooks = hooksOf(renderer)
+    hooks.beginFrame()
+    hooks.drawWorld()
+    hooks.endFrame()
+
+    const clear = clearOfLastPass(device)
+    expect(clear.r).toBeCloseTo(128 / 255, 6)
+    const floats = frameUniformWrite(renderer, device)
+    expect(floats[FRAME_LAYOUT.fogColor / 4]).toBeCloseTo(128 / 255, 6)
+    expect(floats[FRAME_LAYOUT.ambient / 4]).toBeCloseTo(0.66, 6)
+    expect(floats[FRAME_LAYOUT.ground / 4]).toBeCloseTo(0.66, 6)
+  })
+})

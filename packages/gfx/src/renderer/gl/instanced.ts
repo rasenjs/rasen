@@ -25,6 +25,8 @@ export class InstancedRenderer {
 
   private instances: InstanceData[] = []
   private maxInstances = 10000
+  /** Vertex count of the base geometry uploaded by setBaseGeometry. */
+  private baseVertexCount = 0
 
   private viewMatrix: Mat4x4f
   private projectionMatrix: Mat4x4f
@@ -73,6 +75,7 @@ export class InstancedRenderer {
 
   setBaseGeometry(vertices: Float32Array) {
     const gl = this.gl
+    this.baseVertexCount = Math.floor(vertices.length / 3)
     gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer)
     gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
   }
@@ -148,8 +151,7 @@ export class InstancedRenderer {
     gl.vertexAttribPointer(this.colorLoc, 4, gl.FLOAT, false, 0, 0)
     gl.vertexAttribDivisor!(this.colorLoc, 1)
 
-    const vertexCount = (gl.getBufferParameter(gl.ARRAY_BUFFER, gl.BUFFER_SIZE) as number) / 12
-    gl.drawArraysInstanced!(gl.TRIANGLES, 0, vertexCount, count)
+    gl.drawArraysInstanced!(gl.TRIANGLES, 0, this.baseVertexCount, count)
 
     this.instances = []
   }

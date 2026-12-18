@@ -6,6 +6,7 @@ import type { Component3D } from '../../node'
 import type { MaybeRef, CommonDrawProps, Transform2DProps, Bounds } from '../../types'
 import { unref, parseColor } from '../../utils'
 import type { GfxNode } from '../../node'
+import { composeLocal2D } from '../../transform-stack'
 import { element } from '../element'
 
 /**
@@ -23,6 +24,7 @@ function createLineGeometry(
   const dx = x2 - x1
   const dy = y2 - y1
   const len = Math.sqrt(dx * dx + dy * dy)
+  if (len === 0) return new Float32Array(0)
   const nx = -dy / len * thickness / 2
   const ny = dx / len * thickness / 2
   
@@ -118,29 +120,8 @@ export const line: Component3D<LineProps> = (props: LineProps) => {
       const finalOpacity = opacity * transform.opacity
       color.a *= finalOpacity
       
-      const cos = Math.cos(transform.rotationZ)
-      const sin = Math.sin(transform.rotationZ)
-      const rotatedX = x1 * cos - y1 * sin
-      const rotatedY = x1 * sin + y1 * cos
-      
-      const finalTransform = {
-        tx: transform.tx + rotatedX * transform.scaleX,
-        ty: transform.ty + rotatedY * transform.scaleY,
-        tz: transform.tz + z * transform.scaleZ,
-        rotationX: transform.rotationX,
-        rotationY: transform.rotationY,
-        rotationZ: transform.rotationZ + rotation,
-        scaleX: transform.scaleX * scaleX,
-        scaleY: transform.scaleY * scaleY,
-        scaleZ: transform.scaleZ
-      }
-
-      node.addShape(
-        `line-${lineWidth}`,
-        cachedGeometry,
-        color,
-        finalTransform
-      )
+      const world = composeLocal2D(transform, x1, y1, z, rotation, scaleX, scaleY)
+      node.addShape(`line-${lineWidth}`, cachedGeometry, color, world)
     },
 
     deps: () => [

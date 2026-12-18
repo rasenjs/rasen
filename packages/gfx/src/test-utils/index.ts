@@ -16,6 +16,7 @@ export {
   MockGPUDevice,
   MockGPURenderPipeline,
   MockGPUShaderModule,
+  MockGPUTexture,
   MockQueue,
   MockRenderPassEncoder,
   type MockBindGroup,
@@ -86,6 +87,12 @@ export function createMockWebGLContext(): GlContext {
     texImage2D: vi.fn(),
     pixelStorei: vi.fn(),
     generateMipmap: vi.fn(),
+    createFramebuffer: vi.fn(() => ({})),
+    bindFramebuffer: vi.fn(),
+    deleteFramebuffer: vi.fn(),
+    framebufferTexture2D: vi.fn(),
+    checkFramebufferStatus: vi.fn(() => 0x8cd5),
+    readPixels: vi.fn(),
     getExtension: vi.fn(() => null),
     getError: vi.fn(() => 0),
     depthFunc: vi.fn(),
@@ -146,7 +153,16 @@ export function createMockWebGLContext(): GlContext {
     RENDERBUFFER: 0x8d41,
     DEPTH_COMPONENT16: 0x81a5,
     COLOR_ATTACHMENT0: 0x8ce0,
-    DEPTH_ATTACHMENT: 0x8d00
+    DEPTH_ATTACHMENT: 0x8d00,
+    FRAMEBUFFER_COMPLETE: 0x8cd5,
+    RGBA16F: 0x881a,
+    RGBA8: 0x8058,
+    R16F: 0x822d,
+    R8: 0x8229,
+    RED: 0x1903,
+    HALF_FLOAT: 0x140b,
+    DEPTH_COMPONENT24: 0x81a6,
+    DEPTH_COMPONENT: 0x1902
   }
 
   return mockGL as unknown as GlContext

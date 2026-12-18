@@ -26,14 +26,17 @@
 
 import type { Component3D, GfxNode } from '../../../node'
 import type { MaybeRef, CommonDrawProps, TransformProps } from '../../../types'
+import type { Mat4x4f } from '@rasenjs/math'
 import type {
   BlendMode,
   MaterialAttribute,
+  MaterialDraw,
   MaterialHandle,
   MaterialUniformDeclaration,
   MaterialWgslSource,
+  TextureHandle,
 } from '../../../renderer/base'
-import { unref, type BitmapSource } from '../../../utils'
+import { isReactiveValue, unref, type BitmapSource, type TextureOptions } from '../../../utils'
 import { localMatrix } from '../../../transform-stack'
 import { element } from '../../element'
 
@@ -65,13 +68,42 @@ export interface MaterialMeshProps extends CommonDrawProps, TransformProps {
   /** Sampler uniform names, bound from `textures` in order. */
   samplers?: readonly string[]
   /** Per-frame uniform values, keyed by name. */
-  values?: MaybeRef<Record<string, number | readonly number[]>>
-  /** Per-frame textures, in `samplers` order. */
-  textures?: MaybeRef<readonly (BitmapSource | undefined)[]>
+  values?: MaybeRef<Record<string, number | readonly number[] | Mat4x4f>>
+  /**
+   * Per-frame textures, in `samplers` order. A raw `WebGLTexture` is bound
+   * directly (used for render targets such as planar reflections).
+   */
+  textures?: MaybeRef<readonly (BitmapSource | WebGLTexture | undefined)[]>
+  /** Sampling options per texture, in `samplers` order. */
+  textureOptions?: MaybeRef<readonly (TextureOptions | undefined)[]>
   blend?: BlendMode
+  /**
+   * Alpha-blended material. With `blend="normal"` (the default) the material
+   * pass enables `GL_BLEND` (`SRC_ALPHA, ONE_MINUS_SRC_ALPHA`) only when this
+   * is true; opaque materials stay unblended.
+   */
+  transparent?: MaybeRef<boolean>
   depthWrite?: MaybeRef<boolean>
   depthTest?: MaybeRef<boolean>
   cull?: 'none' | 'back'
+  /**
+   * Submit this material into the shadow pass as a depth caster. Opt-in
+   * (default false). Uses the `a_position` attribute (or the first 3-component
+   * attribute) and the draw's world transform.
+   */
+  castShadow?: MaybeRef<boolean>
+  /**
+   * Exclude this draw from the renderer's pre-pass (planar reflection). When
+   * omitted, depth-write-off materials and the first-person view model
+   * (`uKind` uniform) are excluded automatically; pass `false` to force a
+   * depth-write-off material (the sky) into the reflection.
+   */
+  reflectionHidden?: MaybeRef<boolean>
+  /**
+   * Mark this material as a consumer of the pre-pass output (the wet apron /
+   * sea). The renderer's pre-pass only runs when one is present.
+   */
+  reflectionSource?: MaybeRef<boolean>
 }
 
 const DEFAULT_ATTRIBUTES: readonly MaterialAttribute[] = [
@@ -121,12 +153,43 @@ function interleave(
   return out
 }
 
+const EMPTY_ARRAY: readonly never[] = []
+
+function sameElements(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
 export const material: Component3D<MaterialMeshProps> = (props: MaterialMeshProps) => {
   let handle: MaterialHandle | null = null
   let compiled = false
   let cachedGeo: MaterialGeometry | null = null
   let cachedLayout: readonly MaterialAttribute[] | null = null
   let cachedVertices: Float32Array | null = null
+
+  // A static local transform lets the shadow pass keep the transformed depth
+  // buffer resident across frames (the shadow renderer still compares the
+  // full world matrix, so a moving parent invalidates the cache).
+  const transformStatic = ![
+    props.x, props.y, props.z,
+    props.rotation, props.rotationX, props.rotationY, props.rotationZ,
+    props.scale, props.scaleX, props.scaleY, props.scaleZ,
+  ].some(isReactiveValue)
+  const hasKindUniform = props.uniforms?.some((uniform) => uniform.name === 'uKind') ?? false
+
+  // Per-component caches: the material pass runs after traversal, so the
+  // objects handed to `drawMaterial` only need to stay valid for one frame.
+  let cachedLocal: Mat4x4f | null = null
+  let cachedWorld: Mat4x4f | null = null
+  const cachedTextureSources: unknown[] = []
+  const cachedTextureOptions: unknown[] = []
+  const cachedTextureHandles: (TextureHandle | null)[] = []
+  let cachedValues: Record<string, number | readonly number[] | Mat4x4f> | null = null
+  let cachedValueKeys: string[] = []
+  let cachedDraw: MaterialDraw | null = null
 
   return element({
     getBounds: () => null, // 3D — full redraw
@@ -149,6 +212,7 @@ export const material: Component3D<MaterialMeshProps> = (props: MaterialMeshProp
           uniforms: props.uniforms,
           samplers: props.samplers,
           blend: props.blend,
+          transparent: unref(props.transparent) ?? false,
           depthWrite: unref(props.depthWrite) ?? true,
           depthTest: unref(props.depthTest) ?? true,
           cull: props.cull,
@@ -163,32 +227,122 @@ export const material: Component3D<MaterialMeshProps> = (props: MaterialMeshProp
       }
       if (!cachedVertices) return
 
-      const x = unref(props.x) ?? 0
-      const y = unref(props.y) ?? 0
-      const z = unref(props.z) ?? 0
-      const s = unref(props.scale) ?? 1
-      const scaleX = (unref(props.scaleX) ?? 1) * s
-      const scaleY = (unref(props.scaleY) ?? 1) * s
-      const scaleZ = (unref(props.scaleZ) ?? 1) * s
-      const rotationX = unref(props.rotationX) ?? 0
-      const rotationY = unref(props.rotationY) ?? 0
-      const rotationZ = (unref(props.rotationZ) ?? 0) + (unref(props.rotation) ?? 0)
+      const parentStatic = node.parent?.staticBranch ?? true
+      let world: Mat4x4f
+      if (transformStatic && parentStatic) {
+        if (!cachedWorld) {
+          const local = localMatrix({
+            tx: unref(props.x) ?? 0,
+            ty: unref(props.y) ?? 0,
+            tz: unref(props.z) ?? 0,
+            rotationX: unref(props.rotationX) ?? 0,
+            rotationY: unref(props.rotationY) ?? 0,
+            rotationZ: (unref(props.rotationZ) ?? 0) + (unref(props.rotation) ?? 0),
+            scaleX: (unref(props.scaleX) ?? 1) * (unref(props.scale) ?? 1),
+            scaleY: (unref(props.scaleY) ?? 1) * (unref(props.scale) ?? 1),
+            scaleZ: (unref(props.scaleZ) ?? 1) * (unref(props.scale) ?? 1),
+          })
+          const parentMatrix = node.getCurrentMatrix ? node.getCurrentMatrix() : node.getCurrentTransform().matrix
+          cachedWorld = parentMatrix.multiply(local)
+        }
+        world = cachedWorld
+      } else {
+        let local = cachedLocal
+        if (!local) {
+          const s = unref(props.scale) ?? 1
+          local = localMatrix({
+            tx: unref(props.x) ?? 0,
+            ty: unref(props.y) ?? 0,
+            tz: unref(props.z) ?? 0,
+            rotationX: unref(props.rotationX) ?? 0,
+            rotationY: unref(props.rotationY) ?? 0,
+            rotationZ: (unref(props.rotationZ) ?? 0) + (unref(props.rotation) ?? 0),
+            scaleX: (unref(props.scaleX) ?? 1) * s,
+            scaleY: (unref(props.scaleY) ?? 1) * s,
+            scaleZ: (unref(props.scaleZ) ?? 1) * s,
+          })
+          if (transformStatic) cachedLocal = local
+        }
+        const parentMatrix = node.getCurrentMatrix ? node.getCurrentMatrix() : node.getCurrentTransform().matrix
+        world = parentMatrix.multiply(local)
+      }
 
-      const world = node.getCurrentTransform().matrix.multiply(
-        localMatrix({ tx: x, ty: y, tz: z, rotationX, rotationY, rotationZ, scaleX, scaleY, scaleZ }),
-      )
+      const textureSources = unref(props.textures) ?? EMPTY_ARRAY
+      const textureOptions = unref(props.textureOptions) ?? EMPTY_ARRAY
+      if (
+        !sameElements(cachedTextureSources, textureSources) ||
+        !sameElements(cachedTextureOptions, textureOptions)
+      ) {
+        cachedTextureSources.length = textureSources.length
+        for (let i = 0; i < textureSources.length; i++) cachedTextureSources[i] = textureSources[i]
+        cachedTextureOptions.length = textureOptions.length
+        for (let i = 0; i < textureOptions.length; i++) cachedTextureOptions[i] = textureOptions[i]
+        cachedTextureHandles.length = textureSources.length
+        for (let i = 0; i < textureSources.length; i++) {
+          const source = textureSources[i]
+          if (!source) {
+            cachedTextureHandles[i] = null
+          } else if (typeof WebGLTexture !== 'undefined' && source instanceof WebGLTexture) {
+            cachedTextureHandles[i] = source as unknown as TextureHandle
+          } else {
+            cachedTextureHandles[i] = node.createTexture(source as BitmapSource, textureOptions[i])
+          }
+        }
+      }
 
-      const textures = (unref(props.textures) ?? []).map((source) =>
-        source ? node.createTexture(source) : null,
-      )
+      const rawValues = unref(props.values)
+      let values: Record<string, number | readonly number[] | Mat4x4f> | undefined
+      if (rawValues) {
+        if (!cachedValues) {
+          cachedValues = {}
+          cachedValueKeys = []
+        }
+        if (rawValues !== cachedValues) {
+          for (const key in rawValues) {
+            if (!Object.prototype.hasOwnProperty.call(cachedValues, key)) cachedValueKeys.push(key)
+            cachedValues[key] = rawValues[key]
+          }
+          for (let i = cachedValueKeys.length - 1; i >= 0; i--) {
+            const key = cachedValueKeys[i]
+            if (!Object.prototype.hasOwnProperty.call(rawValues, key)) {
+              delete cachedValues[key]
+              cachedValueKeys.splice(i, 1)
+            }
+          }
+        }
+        values = cachedValues
+      }
 
-      node.drawMaterial({
-        material: handle,
-        vertices: cachedVertices,
-        transform: world,
-        uniforms: unref(props.values),
-        textures,
-      })
+      const reflectionHidden =
+        unref(props.reflectionHidden) ?? (hasKindUniform || unref(props.depthWrite) === false)
+      const castShadow = unref(props.castShadow) ?? false
+      const staticContent = transformStatic && parentStatic
+      const reflectionSource = unref(props.reflectionSource) ?? false
+
+      if (!cachedDraw) {
+        cachedDraw = {
+          material: handle,
+          vertices: cachedVertices,
+          transform: world,
+          uniforms: values,
+          textures: cachedTextureHandles,
+          castShadow,
+          staticContent,
+          reflectionHidden,
+          reflectionSource,
+        }
+      } else {
+        cachedDraw.material = handle
+        cachedDraw.vertices = cachedVertices
+        cachedDraw.transform = world
+        cachedDraw.uniforms = values
+        cachedDraw.textures = cachedTextureHandles
+        cachedDraw.castShadow = castShadow
+        cachedDraw.staticContent = staticContent
+        cachedDraw.reflectionHidden = reflectionHidden
+        cachedDraw.reflectionSource = reflectionSource
+      }
+      node.drawMaterial(cachedDraw)
     },
 
     deps: () => [
@@ -208,6 +362,10 @@ export const material: Component3D<MaterialMeshProps> = (props: MaterialMeshProp
       unref(props.rotationZ),
       unref(props.values),
       unref(props.textures),
+      unref(props.textureOptions),
+      unref(props.castShadow),
+      unref(props.reflectionHidden),
+      unref(props.reflectionSource),
     ],
   })
 }

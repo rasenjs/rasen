@@ -219,6 +219,8 @@ export interface GfxNode {
   // -- 场景状态（转发到所属后端） -------------------------------------------
 
   getCurrentTransform(): TransformState
+  /** Current composed world matrix without allocating a snapshot. */
+  getCurrentMatrix?(): Mat4x4f
   pushTransform(transform: Partial<TransformState>): void
   popTransform(): void
   getViewMatrix(): Mat4x4f
@@ -309,6 +311,7 @@ function attachNode(
     releaseMaterial: (material) => renderer.releaseMaterial(material),
 
     getCurrentTransform: () => renderer.getCurrentTransform(),
+    getCurrentMatrix: () => renderer.getCurrentMatrix(),
     pushTransform: (transform) => renderer.pushTransform(transform),
     popTransform: () => renderer.popTransform(),
     getViewMatrix: () => renderer.getViewMatrix(),

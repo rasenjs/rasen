@@ -5,6 +5,7 @@
 import type { MaybeRef, CommonDrawProps, Transform2DProps, Bounds } from '../../types'
 import { unref, parseColor } from '../../utils'
 import type { GfxNode } from '../../node'
+import { composeLocal2D } from '../../transform-stack'
 import { element } from '../element'
 import type { Component3D } from '../../node'
 
@@ -138,29 +139,8 @@ export const arc: Component3D<ArcProps> = (props: ArcProps) => {
         const finalOpacity = opacity * transform.opacity
         color.a *= finalOpacity
         
-        const cos = Math.cos(transform.rotationZ)
-        const sin = Math.sin(transform.rotationZ)
-        const rotatedX = x * cos - y * sin
-        const rotatedY = x * sin + y * cos
-        
-        const finalTransform = {
-          tx: transform.tx + rotatedX * transform.scaleX,
-          ty: transform.ty + rotatedY * transform.scaleY,
-          tz: transform.tz + z * transform.scaleZ,
-          rotationX: transform.rotationX,
-          rotationY: transform.rotationY,
-          rotationZ: transform.rotationZ + rotation,
-          scaleX: transform.scaleX * scaleX,
-          scaleY: transform.scaleY * scaleY,
-          scaleZ: transform.scaleZ
-        }
-        
-        node.addShape(
-          `arc-${radius}-${segments}`,
-          cachedGeometry,
-          color,
-          finalTransform
-        )
+        const world = composeLocal2D(transform, x, y, z, rotation, scaleX, scaleY)
+        node.addShape(`arc-${radius}-${segments}`, cachedGeometry, color, world)
       }
     },
 
